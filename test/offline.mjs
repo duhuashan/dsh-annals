@@ -162,6 +162,12 @@ function makeCtx(root, options = {}) {
     skills: { register(skill) { registered.skills.push(skill); return () => {}; } },
     systemPrompt: { section(section) { registered.sections.push(section); return () => {}; } },
     tools: { register(tool) { registered.tools.push(tool); return () => {}; } },
+    agentPresets: {
+      presetForSession(session) {
+        // 支持 options.preset 为字符串或 (session)=>string
+        return typeof options.preset === 'function' ? options.preset(session) : options.preset ?? null;
+      },
+    },
     fs: makeFs(root),
     shell: makeShell(),
     workingDirectory: { get() { return root; } },
@@ -200,7 +206,7 @@ function makeAgent(session, injects = []) {
 
 test('模块导出：名字与服务依赖', () => {
   assert.equal(name, 'annals');
-  assert.deepEqual(inject, ['skills', 'systemPrompt', 'tools', 'fs', 'shell', 'workingDirectory']);
+  assert.deepEqual(inject, ['skills', 'systemPrompt', 'tools', 'fs', 'shell', 'workingDirectory', 'agentPresets']);
 });
 
 test('Config：导出 Standard Schema，validate 填充默认值', () => {
@@ -673,6 +679,52 @@ test('提醒：改过文件且没写日志 → steer 一次，同轮不重复', 
   assert.equal(agent.steers.length, 1);
 });
 
+test('skipPresets：命中写作预设前缀 → 完全不提醒（写日志/环境/索引都不发）', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root, { preset: 'writing-persona-test' });
+  await initWorkspace(ctx, root);
+  apply(ctx, { skipPresets: ['writing-'] });
+
+  const session = { header: { origin: 'primary' } };
+  const agent = makeAgent(session);
+  emit(ctx, 'agent/created', { agent, source: 'startup' });
+  await tick();
+
+  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
+  mkdirSync(join(root, '正文'), { recursive: true });
+  writeFileSync(join(root, '正文', '第001章.md'), 'x\n', 'utf8');
+  emit(ctx, 'session/event', session, {
+    type: 'tool/call',
+    data: { name: 'write', arguments: JSON.stringify({ file_path: '正文/第001章.md' }) },
+  });
+  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
+  assert.equal(agent.steers.length, 0, '写作预设会话不该被 annals 提醒');
+});
+
+test('skipPresets：不命中前缀的预设照常提醒', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root, { preset: 'standard' });
+  await initWorkspace(ctx, root);
+  apply(ctx, { skipPresets: ['writing-'] });
+
+  const session = { header: { origin: 'primary' } };
+  const agent = makeAgent(session);
+  emit(ctx, 'agent/created', { agent, source: 'startup' });
+  await tick();
+
+  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
+  mkdirSync(join(root, 'src'), { recursive: true });
+  writeFileSync(join(root, 'src', 'a.js'), 'x\n', 'utf8');
+  emit(ctx, 'session/event', session, {
+    type: 'tool/call',
+    data: { name: 'write', arguments: JSON.stringify({ file_path: 'src/a.js' }) },
+  });
+  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
+  assert.equal(agent.steers.length, 1, '普通预设仍应提醒');
+});
+
 test('错过 agent/created 的会话：turn/start 补判状态后仍能提醒', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -840,7 +892,7 @@ test('提醒：未启用的工作区不提醒', async (t) => {
 // ---------------------------------------------------------------------------
 
 /** 造一个「已启用 + 今天日志刚写过」的工作区，并让 mock workingDirectory 指向它。 */
-function makeIndexFixture(config = {}) {
+function makeIndexFixture(config = {}, options = {}) {
   const root = makeRoot();
   const today = localDate();
   mkdirSync(join(root, '日志'), { recursive: true });
@@ -848,7 +900,7 @@ function makeIndexFixture(config = {}) {
   writeFileSync(join(root, '.dsh', 'log-system.json'), JSON.stringify({ version: 1, state: 'enabled' }), 'utf8');
   writeFileSync(join(root, '日志', 'build-index.mjs'), '// stub', 'utf8');
   writeFileSync(join(root, '日志', `${today}.md`), `# ${today}\n`, 'utf8');
-  const ctx = makeCtx(root);
+  const ctx = makeCtx(root, options);
   apply(ctx, config);
   return { root, today, ctx };
 }
