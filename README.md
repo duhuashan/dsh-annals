@@ -213,7 +213,7 @@ dsh plugin --profile web remove dsh-annals
 ## 测试
 
 ```powershell
-pnpm test    # 一条命令跑完全部 281 个用例
+pnpm test    # 一条命令跑完全部 286 个用例
 ```
 
 全部离线运行，不需要 DSH 宿主。五套各测什么、各自的覆盖与已知跳过项，见 [ARCHITECTURE.md](ARCHITECTURE.md#测试策略)。

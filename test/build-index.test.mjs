@@ -108,7 +108,12 @@ function e(num, title, body, ...items) {
 // 一整个日志文件：日期标题 + 若干条目（之间正好一个空行）。
 // 结尾把 seq 归零，让每个用例的第一个条目都从 00:00:00 起。
 function log(...blocks) {
-  const s = `# ${DAY}\n\n${blocks.join('\n\n')}\n`;
+  return logOn(DAY, ...blocks);
+}
+
+// 指定日期的日志文件（测索引窗口要跨天）。
+function logOn(date, ...blocks) {
+  const s = `# ${date}\n\n${blocks.join('\n\n')}\n`;
   seq = 0;
   return s;
 }
@@ -166,6 +171,51 @@ test('正常两条：索引 2 条、exit 0', () => {
   assert.equal(r.code, 0, r.out);
   assert.equal(entryCount(r.index), 2);
   assert.match(r.index, /甲 · 日志\\2026-10-22\.md 第 1 条/);
+});
+
+// 索引窗口：默认按条数截断，但第 n 条所在那一天必须完整保留。
+function many(date, n) {
+  return logOn(date, ...Array.from({ length: n }, (_, i) => e(i + 1, `**${date} 第 ${i + 1} 条**`, '正文。')));
+}
+
+test('默认索引窗口 100 条：第 100 条所在日整天保留', () => {
+  const ws = caseWs({
+    '2026-10-22.md': many('2026-10-22', 40),
+    '2026-10-23.md': many('2026-10-23', 40),
+    '2026-10-24.md': many('2026-10-24', 40),
+    '2026-10-25.md': many('2026-10-25', 40),
+  });
+  const r = run(ws);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(entryCount(r.index), 120, '100 条截到 10-23，10-23 当天 40 条全部保留');
+  assert.match(r.index, /全库 4 天 \/ 160 条/);
+  assert.match(r.index, /实际 120 条，截断日 10-23 当天全部保留/);
+});
+
+test('--max-entries 改窗口，--all 写全量', () => {
+  const files = {
+    '2026-10-22.md': many('2026-10-22', 40),
+    '2026-10-23.md': many('2026-10-23', 40),
+    '2026-10-24.md': many('2026-10-24', 40),
+    '2026-10-25.md': many('2026-10-25', 40),
+  };
+  const ws = caseWs(files);
+  const narrow = run(ws, { argv: ['--max-entries', '50'] });
+  assert.equal(narrow.code, 0, narrow.out);
+  assert.equal(entryCount(narrow.index), 80);
+  assert.match(narrow.index, /实际 80 条，截断日 10-24 当天全部保留/);
+
+  const all = run(ws, { argv: ['--all'] });
+  assert.equal(all.code, 0, all.out);
+  assert.equal(entryCount(all.index), 160);
+  assert.match(all.index, /共 4 天 \/ 160 条（全量）/);
+});
+
+test('--max-entries 非法时明确报错，不静默退回默认值', () => {
+  const ws = caseWs({ [`${DAY}.md`]: one() });
+  const r = run(ws, { argv: ['--max-entries', '0'] });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /--max-entries 需要正整数/);
 });
 
 test('子项是合法的（正文段之后的缩进 - ）', () => {
