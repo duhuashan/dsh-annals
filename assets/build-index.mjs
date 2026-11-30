@@ -1,13 +1,19 @@
 // 从工作区根的 `日志\` 生成 `_日志索引.md`。
-// 用法：node 日志\build-index.mjs            # 先尝试修复，再校验，再写索引
-//       node 日志\build-index.mjs --no-fix   # 只校验 + 写索引，不碰日志文件
-//       node 日志\build-index.mjs --explain  # 只报每行归属的行类型，不写索引
+// 用法：node 日志\build-index.mjs                  # 先尝试修复，再校验，再写最近 100 条
+//       node 日志\build-index.mjs --no-fix         # 只校验 + 写索引，不碰日志文件
+//       node 日志\build-index.mjs --explain        # 只报每行归属的行类型，不写索引
+//       node 日志\build-index.mjs --max-entries N  # 改默认窗口条数（默认 100）
+//       node 日志\build-index.mjs --all            # 全量写索引
 // 零依赖。
 //
 // 三个入口的分工：
 //   --explain  只报行类型归属（诊断用）
 //   --no-fix   纯只读校验 + 写索引 —— 日志文件一个字节都不碰
 //   默认       尝试性修复 → 用修复后的内容校验 → 写索引
+//
+// 索引窗口：默认从最新往下累计到 100 条；如果第 100 条落在某一天，
+// 那一天剩下的条目全部补齐（不把一天切成两半）。`--all` 写全量。
+// 窗口只影响输出，校验、FAIL、WARN 始终扫全部日志文件。
 //
 // 「尝试性修复」只修**答案唯一**的东西：缩进该是几个空格、空行该在哪，
 // 这些都有唯一解，而且都是空白维度 —— 一个字都不会被改。答案有两个以上的
@@ -51,8 +57,28 @@ import {
 const SELF_DIR = dirname(fileURLToPath(import.meta.url));
 const EXPLAIN = process.argv.includes('--explain');
 const NO_FIX = process.argv.includes('--no-fix');
+const ALL = process.argv.includes('--all');
 // --explain 是诊断入口，不该有副作用；--no-fix 是明确的「别碰日志」。
 const DO_FIX = !NO_FIX && !EXPLAIN;
+
+function argValue(flag) {
+  for (let i = 0; i < process.argv.length; i++) {
+    if (process.argv[i] === flag) return process.argv[i + 1];
+    if (process.argv[i].startsWith(`${flag}=`)) return process.argv[i].slice(flag.length + 1);
+  }
+  return undefined;
+}
+
+const MAX_ENTRIES = (() => {
+  const raw = argValue('--max-entries');
+  if (raw === undefined) return 100;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1) {
+    console.error(`--max-entries 需要正整数，收到：${raw}`);
+    process.exit(1);
+  }
+  return n;
+})();
 
 // 判据：目录里有 .md 文件。
 // 注意这里**不能**只认 YYYY-MM-DD.md —— 那样「日志目录里只有 2026-10-22-补充.md」
@@ -98,6 +124,7 @@ if (!EXPLAIN) {
   console.log(`✓ 工作区：${WORK_ROOT}`);
   console.log(`  日志目录：${LOG_DIR}`);
   console.log(`  输出：${OUT}`);
+  console.log(`  索引窗口：${ALL ? '--all（全量）' : `最近 ${MAX_ENTRIES} 条（截断日整天保留）`}`);
   if (!DO_FIX) console.log(`  模式：${NO_FIX ? '--no-fix' : '--explain'}（只读，不改日志文件）`);
 }
 
@@ -865,12 +892,30 @@ for (const e of entries) {
   if (!byDate.has(e.date)) byDate.set(e.date, []);
   byDate.get(e.date).push(e);
 }
-const dates = [...byDate.keys()].sort().reverse();
+const allDates = [...byDate.keys()].sort().reverse();
 
 // 同一天内部也倒序：全篇一个方向，从新到旧往下读。
 // 不这样就是「日期倒序 + 日内正序」—— 从顶上读下来是「今早 → 刚才 → 昨早 → 昨晚」，
 // 时间线来回跳。日志文件里必须正序（那是叙述），索引里必须同向。
 for (const list of byDate.values()) list.reverse();
+
+// 索引窗口：按条数，不按天数。条数直接对应阅读成本，日志写得多的一天不会
+// 因为「同一天」就白占一整页。截断日整天保留 —— 半天的标题列表比多几条更难读。
+let dates = allDates;
+let cutoffDate = null;
+let visibleEntries = entries.length;
+if (!ALL && entries.length > MAX_ENTRIES) {
+  let acc = 0;
+  for (let i = 0; i < allDates.length; i++) {
+    acc += byDate.get(allDates[i]).length;
+    if (acc >= MAX_ENTRIES) {
+      dates = allDates.slice(0, i + 1);
+      cutoffDate = allDates[i];
+      visibleEntries = acc;
+      break;
+    }
+  }
+}
 
 // 按月分组
 const byMonth = new Map();
@@ -886,7 +931,13 @@ out.push('# 日志索引');
 out.push('');
 out.push('> 自动生成，勿手改。生成：`node 日志\\build-index.mjs`');
 out.push('');
-out.push(`共 ${dates.length} 天 / ${entries.length} 条。**全篇从新到旧** —— 日期降序，同一天内也倒序。`);
+if (cutoffDate) {
+  out.push(
+    `全库 ${allDates.length} 天 / ${entries.length} 条。**本索引显示最近 ${MAX_ENTRIES} 条所在的 ${dates.length} 天（实际 ${visibleEntries} 条，截断日 ${cutoffDate.slice(5)} 当天全部保留）**；更早的用 \`annals_query\` 或 \`--all\`。`,
+  );
+} else {
+  out.push(`共 ${allDates.length} 天 / ${entries.length} 条（全量）。**全篇从新到旧** —— 日期降序，同一天内也倒序。`);
+}
 out.push('');
 
 for (const month of months) {
@@ -919,7 +970,10 @@ try {
 
 // 报告
 const chars = out.join('\n').length;
-console.log(`✓ ${files.length} 个文件 / ${dates.length} 天 / ${entries.length} 条 → _日志索引.md（${chars} 字符）`);
+console.log(`✓ ${files.length} 个文件 / 全库 ${allDates.length} 天 / ${entries.length} 条 → _日志索引.md（${chars} 字符）`);
+if (cutoffDate) {
+  console.log(`  索引窗口：最近 ${MAX_ENTRIES} 条（截断日 ${cutoffDate.slice(5)} 整天保留）→ 实际 ${visibleEntries} 条 / ${dates.length} 天`);
+}
 if (entries.length) {
   const total = tierChars.A + tierChars.B + tierChars.C;
   const pct = (n) => (total ? ((n / total) * 100).toFixed(1) : '0.0');

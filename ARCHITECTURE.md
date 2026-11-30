@@ -13,7 +13,7 @@ dsh-annals/
 ├── client/
 │   └── client.js       979 行 · 设置面板的「annals设置」页（web 端 client 半，含日志/人设两个 tab）
 ├── assets/
-│   ├── annals.md      341 行 · annals 技能的正文，运行时注册进技能系统
+│   ├── annals.md      344 行 · annals 技能的正文，运行时注册进技能系统
 │   ├── persona.md     小鲸鱼人设（标准版），`persona: true` 时作为独立 section 注入
 │   ├── persona-simple.md  小鲸鱼人设（精简版），同上
 │   ├── build-index.mjs  索引生成器，初始化时**复制**进用户工作区
@@ -21,7 +21,7 @@ dsh-annals/
 │   └── gitattributes    复制成 日志\.gitattributes
 ├── test/
 │   ├── offline.mjs      2718 行 · 122 个离线用例（另有 2 个 skip）
-│   ├── build-index.test.mjs  927 行 · 77 个生成器端到端用例
+│   ├── build-index.test.mjs  977 行 · 80 个生成器端到端用例
 │   ├── links.test.mjs        855 行 · 75 个双向链接用例
 │   ├── version.test.mjs       82 行 · 6 个版本号与打包清单一致性用例
 │   ├── e2e-sandbox.mjs       204 行 · 真实磁盘端到端脚本（自己 console.log、自己设退出码）
@@ -489,12 +489,12 @@ export function readFlag(config, field, fallback = true) {
 
 ## 测试策略
 
-五套测试，全部离线，不需要 DSH 宿主。`pnpm test` 一条命令跑完，合计 **281 项**（279 pass / 2 skip）。
+五套测试，全部离线，不需要 DSH 宿主。`pnpm test` 一条命令跑完，合计 **286 项**（284 pass / 2 skip）。
 
 | 文件 | 用例数 | 覆盖 |
 |---|---|---|
 | `test/offline.mjs` | **122**（另 2 个 skip） | 见下 |
-| `test/build-index.test.mjs` | **77** | 生成器端到端（真实临时目录 + 真实子进程） |
+| `test/build-index.test.mjs` | **80** | 生成器端到端（真实临时目录 + 真实子进程） |
 | `test/links.test.mjs` | **75** | 双向链接（纯函数 + 临时工作区夹具） |
 | `test/version.test.mjs` | **6** | 版本号一致性与打包清单（见下） |
 | `test/e2e-sandbox.test.mjs` | **1** | 包装 `e2e-sandbox.mjs`：真实磁盘初始化全流程 |
@@ -530,7 +530,7 @@ export function readFlag(config, field, fallback = true) {
 - **自指误报**：插件自己写的状态文件不能算「工作区改过」
 - **工作区忽略清单**：目录名规范化、快照整棵跳过、变化归属、连续两轮候选、`annals_ignore` 五个 action、初始化报告提示、轮尾自动发现
 
-`build-index.test.mjs` 覆盖：代码围栏屏蔽（含未闭合）、编号写法不规范（全角数字/顿号/缺空格）的 FAIL、编号重复/倒序/跳号的文案、BOM 剥离、日期不存在、非 UTF-8 WARN、同名目录与只读文件的友好报错、概览加粗变体、行尾 `\r\r\n` 收敛、幂等，以及 A/B 两种脚本位置。
+`build-index.test.mjs` 覆盖：代码围栏屏蔽（含未闭合）、编号写法不规范（全角数字/顿号/缺空格）的 FAIL、编号重复/倒序/跳号的文案、BOM 剥离、日期不存在、非 UTF-8 WARN、同名目录与只读文件的友好报错、概览加粗变体、行尾 `\r\r\n` 收敛、幂等、默认 100 条窗口与 `--max-entries`/`--all` 的边界，以及 A/B 两种脚本位置。
 
 ---
 
