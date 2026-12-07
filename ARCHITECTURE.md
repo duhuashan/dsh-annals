@@ -20,7 +20,7 @@ dsh-annals/
 │   ├── log-parse.mjs    生成器的解析模块，同样复制进工作区
 │   └── gitattributes    复制成 日志\.gitattributes
 ├── test/
-│   ├── offline.mjs      2718 行 · 122 个离线用例（另有 2 个 skip）
+│   ├── offline.mjs      2718 行 · 130 个离线用例（另有 2 个 skip）
 │   ├── build-index.test.mjs  977 行 · 80 个生成器端到端用例
 │   ├── links.test.mjs        855 行 · 75 个双向链接用例
 │   ├── version.test.mjs       82 行 · 6 个版本号与打包清单一致性用例
@@ -30,7 +30,7 @@ dsh-annals/
 └── package.json
 ```
 
-`lib/index.js` 之所以大，是因为它有 **8 个互不相关的能力块**（技能注册、常驻规矩、小鲸鱼人设、三个工具、引导注入、提醒引擎、漏查探测），并且带着大量「为什么不是另一种写法」的注释。它是单文件无内部依赖，拆成多个文件只会让人在 import 之间跳来跳去。
+`lib/index.js` 之所以大，是因为它有 **8 个互不相关的能力块**（技能注册、常驻规矩、小鲸鱼人设、五个工具、引导注入、提醒引擎、漏查探测），并且带着大量「为什么不是另一种写法」的注释。它是单文件无内部依赖，拆成多个文件只会让人在 import 之间跳来跳去。
 
 ---
 
@@ -46,7 +46,7 @@ export const inject = ['skills', 'systemPrompt', 'tools', 'fs', 'shell', 'workin
 |---|---|---|
 | `ctx.skills.register()` | 注册 `annals` 技能 | **必须带 `source`**，否则加载时抛 `loaded skill "annals" source must be a string` |
 | `ctx.systemPrompt.section()` | 注入常驻规矩，`order: 150`；`persona: true` 时按 `personaPreset` 选标准/精简/自定义文本，另注入人设 section，`order: 100` | 不依赖技能加载；每轮都在系统提示里 |
-| `ctx.tools.register()` | 注册 `annals_init` / `annals_query` / `annals_links` / `annals_ignore` | 描述文字是「装门」的一半 —— 模型只在读到它时才知道有这个工具 |
+| `ctx.tools.register()` | 注册 `annals_init` / `annals_query` / `annals_links` / `annals_ignore` / `annals_write` | 描述文字是「装门」的一半 —— 模型只在读到它时才知道有这个工具 |
 | `ctx.fs.*` | 读写文件、判存在 | 直调时**必须传沙箱策略**，否则退回 `workspace-write` + 进程 cwd |
 | `ctx.shell.resolve()/execute()` | 跑 `git init` | 同样必须传会话策略 |
 | `ctx.workingDirectory.get(session)` | 拿工作区根 | 拿不到时抛错，所有调用点都包了 try |
@@ -433,16 +433,22 @@ await writeStateFile(ctx, cwd, 'enabled', policy);
 
 五个 action：`scan`（一级目录 + 文件数 + 是否像源码 + 是否已忽略）、`list`、`add`、`remove`、`dismiss`。`add` 校验工作区内相对路径、拒绝 `..` / 盘符根 / `日志` 根；目录内有 `.js` / `.ts` / `.py` / `.md` 等源码或文档时警告但允许保存。
 
+### `annals_write`
+
+工具负责「机械那半」：读 `日志\<日期>.md` 现有条目算出下一个编号 → 用 `composeEntryBlock` 拼六行骨架（`W` = 编号位数 + 2）→ 用 `assets/log-parse.mjs` 的 `parseLog` / `tierOf` 算实测档位（与 `build-index.mjs` 同一套算法，两边不会打架）→ 转 CRLF 写入 → `runShell` 跑 `node 日志\build-index.mjs`，**exit 非 0 就把这条回滚**（存在则写回原文、不存在则删文件）。
+
+它**不判断该不该记、不代 `git commit`**。`tier` 由调用方给时必须与实测一致，不一致直接抛错、不落盘，避免「事后随手填个档位」。
+
 ---
 
 ## 配置系统
 
-### 十三个字段与 `.volatile()`
+### 十五个字段与 `.volatile()`
 
 ```js
 export const Config = z.object({
   enabled: z.boolean().default(true).volatile(),
-  // … 其余 12 个
+  // … 其余 14 个
 });
 ```
 
@@ -463,7 +469,7 @@ export function readFlag(config, field, fallback = true) {
 
 ### GUI 只渲染 5 个
 
-`client/client.js` 的 `FIELDS` 有 `enabled`、`probe`、`persona`、`personaPreset`、`personaCustoms`。其余九个字段（`skill` / `section` / `reminder` / `envReminder` / `initTool` / `skipSubagents` / `skipPresets` / `queryTool` / `linksTool`）只能改 `cordis.patch.yml`。
+`client/client.js` 的 `FIELDS` 有 `enabled`、`probe`、`persona`、`personaPreset`、`personaCustoms`。其余十个字段（`skill` / `section` / `reminder` / `envReminder` / `initTool` / `skipSubagents` / `skipPresets` / `queryTool` / `linksTool` / `writeTool`）只能改 `cordis.patch.yml`。
 
 这是有意的：前五个是日志系统与人设的基础行为，少一个插件就不完整，不该让用户以为「每个都该调」；`queryTool` / `linksTool` 是工具注册开关，同属基础能力。GUI 上摆太多开关，只会制造「关了也能用」的错觉。
 
@@ -489,17 +495,17 @@ export function readFlag(config, field, fallback = true) {
 
 ## 测试策略
 
-五套测试，全部离线，不需要 DSH 宿主。`pnpm test` 一条命令跑完，合计 **286 项**（284 pass / 2 skip）。
+五套测试，全部离线，不需要 DSH 宿主。`pnpm test` 一条命令跑完，合计 **292 项**（290 pass / 2 skip）。
 
 | 文件 | 用例数 | 覆盖 |
 |---|---|---|
-| `test/offline.mjs` | **122**（另 2 个 skip） | 见下 |
+| `test/offline.mjs` | **130**（另 2 个 skip） | 见下 |
 | `test/build-index.test.mjs` | **80** | 生成器端到端（真实临时目录 + 真实子进程） |
 | `test/links.test.mjs` | **75** | 双向链接（纯函数 + 临时工作区夹具） |
 | `test/version.test.mjs` | **6** | 版本号一致性与打包清单（见下） |
 | `test/e2e-sandbox.test.mjs` | **1** | 包装 `e2e-sandbox.mjs`：真实磁盘初始化全流程 |
 
-`pnpm test` 的 `scripts.test` 是**显式列出五个文件**，不是 glob。原因有两个：`offline.mjs` 不带 `.test` 后缀，`test/*.test.mjs` 匹配不到它，那 122 个用例会**静默地一条都不跑**；而 `node --test` 无参数时的默认发现规则又会把 `test/` 下所有 `.mjs` 都当测试文件执行，包括 `e2e-sandbox.mjs` —— 它是个独立脚本，被直接执行时目标目录是 `%TEMP%\annals-e2e-<pid>` 且不自删，每跑一次留一个垃圾目录。两个坑都只在「换个跑法」时才暴露，所以这里写死文件名。
+`pnpm test` 的 `scripts.test` 是**显式列出五个文件**，不是 glob。原因有两个：`offline.mjs` 不带 `.test` 后缀，`test/*.test.mjs` 匹配不到它，那 130 个用例会**静默地一条都不跑**；而 `node --test` 无参数时的默认发现规则又会把 `test/` 下所有 `.mjs` 都当测试文件执行，包括 `e2e-sandbox.mjs` —— 它是个独立脚本，被直接执行时目标目录是 `%TEMP%\annals-e2e-<pid>` 且不自删，每跑一次留一个垃圾目录。两个坑都只在「换个跑法」时才暴露，所以这里写死文件名。
 
 ### version.test.mjs：为什么需要它
 

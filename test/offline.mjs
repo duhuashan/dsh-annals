@@ -3,7 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync, statSync, utimesSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync, statSync, utimesSync, unlinkSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 
@@ -49,6 +49,10 @@ import {
   snapshotPathStamps,
   pathStampsChangedSince,
   recordProbe,
+  writeLogEntry,
+  composeEntryBlock,
+  isRealDate,
+  localTime,
 } from '../lib/index.js';
 import { tokenize, buildIdf, search, normalizeUserText } from '../lib/query.js';
 
@@ -93,6 +97,9 @@ function makeFs(root) {
       mkdirSync(dirname(target.path), { recursive: true });
       writeFileSync(target.path, content, 'utf8');
       return { operation: 'create' };
+    },
+    async deleteFile(target) {
+      if (existsSync(target.path)) unlinkSync(target.path);
     },
   };
 }
@@ -447,7 +454,7 @@ test('apply 注册技能、规矩、工具', (t) => {
   assert.match(ctx.registered.sections[0].text, /简单记/, '注入段缺「用户说简单记→A」这半句');
   assert.match(ctx.registered.sections[0].text, /详细记/, '注入段缺「用户说详细记→C」这半句');
 
-  assert.equal(ctx.registered.tools.length, 4);
+  assert.equal(ctx.registered.tools.length, 5);
   const tool = ctx.registered.tools.find((x) => x.name === 'annals_init');
   assert.equal(tool.name, 'annals_init');
   assert.equal(tool.parameters.type, 'object');
@@ -534,7 +541,7 @@ test('apply 配置开关能关掉每一项', (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root);
-  apply(ctx, { skill: false, section: false, initTool: false, queryTool: false, linksTool: false, reminder: false });
+  apply(ctx, { skill: false, section: false, initTool: false, queryTool: false, linksTool: false, writeTool: false, reminder: false });
   assert.equal(ctx.registered.skills.length, 0);
   assert.equal(ctx.registered.sections.length, 0);
   assert.deepEqual(ctx.registered.tools.map((t) => t.name), ['annals_ignore'], '忽略目录工具是常开的基础功能');
@@ -1096,6 +1103,108 @@ test('annals_init 没有 live agent 时报错', async (t) => {
   apply(ctx, {});
   const tool = ctx.registered.tools.find((x) => x.name === 'annals_init');
   await assert.rejects(() => tool.execute({ enabled: true }, {}), /live agent/);
+});
+
+// ---------------------------------------------------------------------------
+// annals_write：写一条日志（骨架 / 档位 / 生成器 / 回滚）
+// ---------------------------------------------------------------------------
+
+test('composeEntryBlock：缩进宽度 = 编号位数 + 2', () => {
+  const one = composeEntryBlock({ num: 1, time: '00:00:00', tier: 'A', title: 't', body: 'b', items: ['i'] });
+  assert.equal(one, '1. [time=00:00:00][tier=A] **t**\n\n   正文：b\n\n   - i');
+  const ten = composeEntryBlock({ num: 10, time: '00:00:00', tier: 'B', title: 't', body: 'b', items: [] });
+  assert.equal(ten, '10. [time=00:00:00][tier=B] **t**\n\n    正文：b');
+  // 子项之间不空行；条目行结尾没有任何多余内容。
+  const multi = composeEntryBlock({ num: 3, time: '01:02:03', tier: 'C', title: 'x', body: 'y', items: ['a', 'b', 'c'] });
+  assert.equal(multi.split('\n').filter((l) => l.startsWith('   - ')).length, 3);
+  assert.ok(multi.startsWith('3. [time=01:02:03][tier=C] **x**\n'));
+});
+
+test('isRealDate / localTime：边界', () => {
+  assert.equal(isRealDate('2026-12-07'), true);
+  assert.equal(isRealDate('2026-02-30'), false, '2 月没有 30 号');
+  assert.equal(isRealDate('2026-13-01'), false);
+  assert.equal(isRealDate('2026-1-1'), false, '必须零填充');
+  assert.equal(isRealDate('abc'), false);
+  assert.match(localTime(new Date(2026, 0, 2, 9, 5, 7)), /^09:05:07$/);
+});
+
+test('annals_write：默认注册，写入一条并落 CRLF、生成器后退出 0', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  apply(ctx, {});
+  const tool = ctx.registered.tools.find((x) => x.name === 'annals_write');
+  assert.ok(tool, 'annals_write 应默认注册');
+
+  const report = await tool.execute(
+    { title: '标题甲', body: '单行正文。', items: ['子项一', '子项二'], time: '01:02:03' },
+    { agent: makeAgent({ header: {} }) },
+  );
+  assert.match(report, /已写入/);
+
+  const file = join(root, '日志', `${localDate()}.md`);
+  const text = readFileSync(file, 'utf8');
+  assert.ok(text.includes('1. [time=01:02:03][tier=A] **标题甲**'), '条目行');
+  assert.ok(text.includes('\r\n'), '行尾应为 CRLF');
+  assert.ok(text.includes('   正文：单行正文。'), '正文段缩进 3');
+  assert.ok(text.includes('   - 子项一') && text.includes('   - 子项二'), '子项');
+  assert.equal(ctx.shell.calls.at(-1).command, 'node 日志\\build-index.mjs', '应跑一次生成器');
+});
+
+test('annals_write：tier 与实测不符时拒绝且不落盘', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  apply(ctx, {});
+  const tool = ctx.registered.tools.find((x) => x.name === 'annals_write');
+  const file = join(root, '日志', `${localDate()}.md`);
+
+  await assert.rejects(
+    () => tool.execute({ title: 'x', body: 'y', tier: 'C', time: '00:00:01' }, { agent: makeAgent({ header: {} }) }),
+    /声明 tier=C 与实测不符/,
+  );
+  assert.equal(existsSync(file), false, '被拒时不应创建文件');
+});
+
+test('annals_write：body 含换行被拒', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  apply(ctx, {});
+  const tool = ctx.registered.tools.find((x) => x.name === 'annals_write');
+  await assert.rejects(
+    () => tool.execute({ title: 'x', body: 'a\nb' }, { agent: makeAgent({ header: {} }) }),
+    /body 只能是一行/,
+  );
+});
+
+test('annals_write：build-index 非 0 时回滚本条', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  apply(ctx, {});
+  const tool = ctx.registered.tools.find((x) => x.name === 'annals_write');
+  const agent = makeAgent({ header: {} });
+  const file = join(root, '日志', `${localDate()}.md`);
+
+  await tool.execute({ title: '第一条', body: 'ok', time: '00:00:01' }, { agent });
+  const before = readFileSync(file, 'utf8');
+
+  // 让生成器这次失败。
+  ctx.shell.execute = async () => ({
+    result: async () => ({
+      exitCode: 1,
+      stdout: { text: 'FAIL 1\n  坏了' },
+      stderr: { text: '' },
+    }),
+  });
+
+  await assert.rejects(
+    () => tool.execute({ title: '第二条', body: 'now', time: '00:00:02' }, { agent }),
+    /build-index 校验未通过/,
+  );
+  assert.equal(readFileSync(file, 'utf8'), before, '回滚后应与写前完全一致');
 });
 
 // ---------------------------------------------------------------------------
