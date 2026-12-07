@@ -122,11 +122,11 @@
 
 ## 二、初始化与沙箱
 
-### 11. 初始化写入按会话沙箱策略解析
+### 12. 初始化写入按会话沙箱策略解析
 
 插件直调 `ctx.fs.writeText` 时传 `sandboxPolicy.resolve({session})` 的策略；省略的话 fs-sandbox 后端会退回默认 `workspace-write` + 进程 cwd，在「打开的其他目录工作区」里初始化会被拒（`file access denied under workspace-write mode`）。已实测并修复。
 
-### 12. 初始化不在工作区根创建文件
+### 13. 初始化不在工作区根创建文件
 
 只写 `日志\` 与 `.dsh\log-system.json`。
 
@@ -134,7 +134,7 @@
 
 **注意**：位置校验的实际判据是「自己所在目录」或「自己的 `日志\` 子目录」里有 `.md` 文件 —— 若把脚本复制到一个同时也有 `日志\` 子目录的无关路径下，它会把那里当成独立工作区正常生成。后者在语义上是合法的（子目录确实可以是另一个工作区），所以只加了一条「祖先目录下也有 `日志\`」的 WARN 提示，不阻断。
 
-### 13. 初始化里的 `git init` 同样按会话沙箱策略执行
+### 14. 初始化里的 `git init` 同样按会话沙箱策略执行
 
 `ctx.shell.resolve` 不传 `sandboxPolicy` 时，`dsh-pwsh-sandbox` 会退回默认 `workspace-write` 并尝试 ACL 沙箱；本机 ACL 后端初始化失败（`windows-acl-run: AclSandbox init failed`），`git init` 被拒。
 
@@ -144,7 +144,7 @@
 
 ## 三、注册与宿主契约
 
-### 14. 技能注册必须带 `source`
+### 15. 技能注册必须带 `source`
 
 `ctx.skills.register()` 的 `validateRuntimeSkill` 不查 `source`，但 skill 工具加载时 `skills.get()` 会 `validateDefinition`，缺 `source` 抛：
 
@@ -154,11 +154,15 @@ loaded skill "annals" source must be a string
 
 已补 `source: 'dsh-annals'`。
 
-### 15. GUI 开关页来自 client 半
+### 16. GUI 开关页来自 client 半
 
 插件在 `package.json` 声明 `dsh.client.platform: "web"` 并导出 `./client`，宿主把它编进浏览器入口图（`/plugins` 路由，`window.__DSH_BOOT__` 里能看到 `dsh-annals` 条目）。
 
-**非 web profile 没有这一页**，只能改 `cordis.patch.yml`。设置页分「日志设置」「人设」两个 tab，共露 `enabled`、`probe`、`persona`、`personaPreset`、`personaCustoms` 五个控件；其余八个字段走 YAML。
+**非 web profile 没有这一页**，只能改 `cordis.patch.yml`。设置页分「日志设置」「人设」两个 tab，共露 `enabled`、`probe`、`persona`、`personaPreset`、`personaCustoms` 五个控件；其余十个字段走 YAML。
+
+### 17. `annals_write` 只做机械那半
+
+工具算编号、拼六行骨架、写 CRLF、跑 `node 日志\build-index.mjs`，非 0 就回滚这条。它**不判断该不该记、不代 commit**；`tier` 传了就必须与实测档位一致，不一致直接抛错、不落盘。前提是日志系统已初始化（`日志\build-index.mjs` 存在），否则报错；宿主没有 `node` 时生成器跑不起来，同样回滚。
 
 ---
 

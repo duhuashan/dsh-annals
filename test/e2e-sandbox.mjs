@@ -13,11 +13,11 @@
 // 目标目录默认 %TEMP%\annals-e2e-<pid>，可用第一个参数指定。
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve as resolvePath } from 'node:path';
 
-import { initWorkspace, localDate } from '../lib/index.js';
+import { initWorkspace, writeLogEntry, localDate } from '../lib/index.js';
 
 const root = process.argv[2] ?? join(tmpdir(), `annals-e2e-${process.pid}`);
 rmSync(root, { recursive: true, force: true });
@@ -62,6 +62,9 @@ function makeFs(sink) {
       mkdirSync(dirname(target.path), { recursive: true });
       writeFileSync(target.path, content, 'utf8');
       return { operation: 'create' };
+    },
+    async deleteFile(target) {
+      if (existsSync(target.path)) unlinkSync(target.path);
     },
   };
 }
@@ -186,6 +189,29 @@ check('created 清单不含 _文档架构.md', !created.includes('_文档架构.
   check('_日志索引.md 已生成', existsSync(join(root, '_日志索引.md')));
   const index = existsSync(join(root, '_日志索引.md')) ? readFileSync(join(root, '_日志索引.md'), 'utf8') : '';
   check('_日志索引.md 含日期标题', index.includes(today.slice(5)));
+}
+
+// ---------------------------------------------------------------------------
+// 3b. annals_write：真实追加一条，并真跑 build-index（不是 mock）
+// ---------------------------------------------------------------------------
+{
+  const logPath = join(root, '日志', `${today}.md`);
+  const report = await writeLogEntry(ctx, root, { id: 'e2e-session' }, {
+    title: '写入工具条目',
+    body: '端到端写入验证。',
+    items: ['其一', '其二'],
+    time: '01:02:03',
+  });
+  const text = readFileSync(logPath, 'utf8');
+  check('annals_write 报告成功', /已写入/.test(report), report.split('\n')[0]);
+  check(
+    'annals_write 追加为第 2 条且档位自动算对',
+    /2\. \[time=01:02:03\]\[tier=A\] \*\*写入工具条目\*\*/.test(text),
+    '',
+  );
+  check('annals_write 正文段缩进正确', text.includes('   正文：端到端写入验证。'));
+  const index2 = existsSync(join(root, '_日志索引.md')) ? readFileSync(join(root, '_日志索引.md'), 'utf8') : '';
+  check('annals_write 后索引含新标题', index2.includes('写入工具条目'));
 }
 
 // ---------------------------------------------------------------------------
