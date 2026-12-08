@@ -20,7 +20,7 @@
 3. 每条写成三行：`N. [time=HH:MM:SS][tier=B] **标题**` / 空行 / `W 空格 + 正文：…`（`W` = 编号位数 + 2），之后才是 `-` 子项。编号当天从 1 连续往下排。见 §2.1。
 4. 正文四条硬要求（§2.4）：给具体标识符、给证据、写否定面（四类占一即可）、引用要能兑现。
 5. `node 日志\build-index.mjs` —— 有 FAIL 就修（命令退出码 1）；WARN 看一眼。它会顺手修行尾和 BOM，不用管。默认只写最近 100 条（截断日整天保留），要全量加 `--all`。
-6. `cd 日志; git add -A; git commit -m "docs: YYYY-MM-DD 一句话"`。**`docs:` 前缀不能省** —— 只有改代码才用 `fix:`/`feat:`，日志和文档一律 `docs:`。见 §3。
+6. `cd 日志; git add -- YYYY-MM-DD.md; git commit -m "docs: YYYY-MM-DD 一句话"`。**`docs:` 前缀不能省** —— 只有改代码才用 `fix:`/`feat:`，日志和文档一律 `docs:`。见 §3。
 
 ## 1. 该不该写
 
@@ -283,7 +283,7 @@ cd D:\AI\deepseek2
 node 日志\build-index.mjs        # 先修能修的，再报修不了的；默认写最近 100 条
 node 日志\build-index.mjs --all  # 全量索引（排查旧条目时用）
 cd 日志
-git add -A
+git add -- YYYY-MM-DD.md
 git commit -m "docs: YYYY-MM-DD 一句话"
 ```
 
