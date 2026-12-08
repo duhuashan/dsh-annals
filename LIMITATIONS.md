@@ -162,7 +162,7 @@ loaded skill "annals" source must be a string
 
 ### 17. `annals_write` 只做机械那半
 
-工具算编号、拼六行骨架、写 CRLF、跑 `node 日志\build-index.mjs`，非 0 就回滚这条。它**不判断该不该记、不代 commit**；`tier` 传了就必须与实测档位一致，不一致直接抛错、不落盘。前提是日志系统已初始化（`日志\build-index.mjs` 存在），否则报错；宿主没有 `node` 时生成器跑不起来，同样回滚。
+工具算编号、拼六行骨架、写 CRLF、跑 `node 日志\build-index.mjs`，非 0 就回滚这条。它**不判断该不该记**；写完默认只提交当日这一个文件（`commit:false` 可关）；`tier` 传了就必须与实测档位一致，不一致直接抛错、不落盘。前提是日志系统已初始化（`日志\build-index.mjs` 存在），否则报错；宿主没有 `node` 时生成器跑不起来，同样回滚。
 
 ---
 
