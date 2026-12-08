@@ -1149,7 +1149,52 @@ test('annals_write：默认注册，写入一条并落 CRLF、生成器后退出
   assert.ok(text.includes('\r\n'), '行尾应为 CRLF');
   assert.ok(text.includes('   正文：单行正文。'), '正文段缩进 3');
   assert.ok(text.includes('   - 子项一') && text.includes('   - 子项二'), '子项');
-  assert.equal(ctx.shell.calls.at(-1).command, 'node 日志\\build-index.mjs', '应跑一次生成器');
+  assert.ok(ctx.shell.calls.some((c) => c.command === 'node 日志\\build-index.mjs'), '应跑一次生成器');
+  // 默认代 commit：只 add / commit 当日这一个文件，路径限定。
+  const addCall = ctx.shell.calls.find((c) => c.command.startsWith('git add -- '));
+  const commitCall = ctx.shell.calls.find((c) => c.command.startsWith('git commit -m '));
+  assert.ok(addCall, '应 git add 当日文件');
+  assert.ok(addCall.command.includes(`${localDate()}.md`), 'add 的应是当日文件');
+  assert.ok(commitCall, '应 git commit');
+  assert.ok(commitCall.command.includes(`docs: ${localDate()} 标题甲`), 'commit 标题应是 docs: 日期 标题');
+  assert.match(report, /已提交/, '报告应说明已提交');
+});
+
+test('annals_write：commit:false 只写不提交', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  apply(ctx, {});
+  const tool = ctx.registered.tools.find((x) => x.name === 'annals_write');
+  const report = await tool.execute(
+    { title: '不提交', body: '正文。', time: '00:00:09', commit: false },
+    { agent: makeAgent({ header: {} }) },
+  );
+  assert.match(report, /已写入/);
+  assert.equal(ctx.shell.calls.some((c) => c.command.startsWith('git add')), false, 'commit:false 不应调 git add');
+  assert.equal(ctx.shell.calls.some((c) => c.command.startsWith('git commit')), false, 'commit:false 不应调 git commit');
+  assert.match(report, /commit:false/);
+});
+
+test('annals_write：提交失败时条目保留、报告降级不抛错', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  apply(ctx, {});
+  const tool = ctx.registered.tools.find((x) => x.name === 'annals_write');
+  const file = join(root, '日志', `${localDate()}.md`);
+  // 生成器成功，但 git commit 失败。
+  const realExecute = ctx.shell.execute;
+  ctx.shell.execute = async (spec) => {
+    if (spec.command.startsWith('git commit')) {
+      return { result: async () => ({ exitCode: 1, stdout: { text: '' }, stderr: { text: 'fatal: 没配身份' } }) };
+    }
+    return realExecute.call(ctx.shell, spec);
+  };
+  const report = await tool.execute({ title: '提交必败', body: '正文。', time: '00:00:08' }, { agent: makeAgent({ header: {} }) });
+  assert.match(report, /已写入/, '条目应仍写入');
+  assert.match(report, /提交失败/, '应报告提交失败');
+  assert.ok(existsSync(file) && readFileSync(file, 'utf8').includes('提交必败'), '文件应保留该条');
 });
 
 test('annals_write：tier 与实测不符时拒绝且不落盘', async (t) => {

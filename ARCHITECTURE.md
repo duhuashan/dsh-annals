@@ -437,7 +437,7 @@ await writeStateFile(ctx, cwd, 'enabled', policy);
 
 工具负责「机械那半」：读 `日志\<日期>.md` 现有条目算出下一个编号 → 用 `composeEntryBlock` 拼六行骨架（`W` = 编号位数 + 2）→ 用 `assets/log-parse.mjs` 的 `parseLog` / `tierOf` 算实测档位（与 `build-index.mjs` 同一套算法，两边不会打架）→ 转 CRLF 写入 → `runShell` 跑 `node 日志\build-index.mjs`，**exit 非 0 就把这条回滚**（存在则写回原文、不存在则删文件）。
 
-它**不判断该不该记、不代 `git commit`**。`tier` 由调用方给时必须与实测一致，不一致直接抛错、不落盘，避免「事后随手填个档位」。
+它**不判断该不该记**；写完默认只提交当日这一个文件（`commit:false` 可关）。`tier` 由调用方给时必须与实测一致，不一致直接抛错、不落盘，避免「事后随手填个档位」。
 
 ---
 
@@ -495,7 +495,7 @@ export function readFlag(config, field, fallback = true) {
 
 ## 测试策略
 
-五套测试，全部离线，不需要 DSH 宿主。`pnpm test` 一条命令跑完，合计 **292 项**（290 pass / 2 skip）。
+五套测试，全部离线，不需要 DSH 宿主。`pnpm test` 一条命令跑完，合计 **294 项**（292 pass / 2 skip）。
 
 | 文件 | 用例数 | 覆盖 |
 |---|---|---|

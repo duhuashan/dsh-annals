@@ -96,9 +96,9 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 |---|---|
 | 这一轮改了文件，但没写今天的日志 | 催它判断该不该记、该记就写 |
 | 这一轮装了/卸了插件、改了 DSH 配置，但没写日志 | 这类写入在工作区外，「改了文件」那条看不见，单独催一次 |
-| 日志写了，但 `_日志索引.md` 没更新 | 催它跑生成器、提交（若这条是 `annals_write` 写的，工具自己会跑生成器，只剩 commit 要补） |
+| 日志写了，但 `_日志索引.md` 没更新 | 催它跑生成器、提交（若这条是 `annals_write` 写的，工具自己会跑生成器、默认也把当日文件提交了，这两步都不用补） |
 
-默认只提醒，不代劳。该不该记、记什么，模型判断，插件不替它决定。想让插件把「写文件」也包了，可以开 `annals_write`（见「能力一览」）：它负责排版、算档位、跑生成器校验、失败回滚。仍然不判断该不该记，也不代 `git commit`。
+默认只提醒，不代劳。该不该记、记什么，模型判断，插件不替它决定。想让插件把「写文件」也包了，可以开 `annals_write`（见「能力一览」）：它负责排版、算档位、跑生成器校验、失败回滚，并**默认只提交当日这一个文件**（`commit:false` 可关）。仍然不判断该不该记。
 
 ### 工作区的三种状态
 
@@ -186,7 +186,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 | `skipPresets` | `[]` | 这些 preset 前缀的会话不提醒、不注入引导、不探针（如前缀 `writing-` 跳过所有写作预设） | ❌ 只能改 YAML |
 | `queryTool` | `true` | 注册 `annals_query` 工具 | ❌ 只能改 YAML |
 | `linksTool` | `true` | 注册 `annals_links` 工具 | ❌ 只能改 YAML |
-| `writeTool` | `true` | 注册 `annals_write` 工具（写一条、算档位、跑生成器校验、失败回滚；不代 commit） | ❌ 只能改 YAML |
+| `writeTool` | `true` | 注册 `annals_write` 工具（写一条、算档位、跑生成器校验、失败回滚、默认只提交当日文件；`commit:false` 可关） | ❌ 只能改 YAML |
 
 ### 人设页
 
@@ -217,7 +217,7 @@ dsh plugin --profile web remove dsh-annals
 ## 测试
 
 ```powershell
-pnpm test    # 一条命令跑完全部 292 个用例
+pnpm test    # 一条命令跑完全部 294 个用例
 ```
 
 全部离线运行，不需要 DSH 宿主。五套各测什么、覆盖到哪、跳过了什么，见 [ARCHITECTURE.md](ARCHITECTURE.md#测试策略)。
@@ -238,7 +238,7 @@ node --test test/e2e-sandbox.test.mjs   # 真实磁盘端到端
 
 下面这些是你真会撞上的。纯内部实现（为什么这么判、踩过什么坑）在 [LIMITATIONS.md](LIMITATIONS.md)。
 
-- **默认不自动写日志，也不自动跑生成器**。只提醒；该不该记、记什么、什么时候跑生成器，由模型判断。开了 `annals_write` 并由模型调用，它负责写一条并跑生成器校验，但仍然不判断该不该记，也不代 commit。
+- **默认不自动写日志，也不自动跑生成器**。只提醒；该不该记、记什么、什么时候跑生成器，由模型判断。开了 `annals_write` 并由模型调用，它负责写一条、跑生成器校验，并默认提交当日这一个文件（`commit:false` 可关），但仍然不判断该不该记。
 - **索引新鲜度靠文件 mtime 判定，同秒可能漏报**。判据是「今天日志的 mtime 晚于 `_日志索引.md` 的 mtime」，同秒写入时不成立。NTFS 精度到 100ns，实际几乎撞不上。
 - **不扫历史**。不读已完成会话，不生成摘要。
 - **状态是工作区级的**。同一工作区多个会话共享一个状态文件，不同工作区互不影响。
