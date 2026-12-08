@@ -686,12 +686,12 @@ test('提醒：改过文件且没写日志 → steer 一次，同轮不重复', 
   assert.equal(agent.steers.length, 1);
 });
 
-test('skipPresets：命中写作预设前缀 → 完全不提醒（写日志/环境/索引都不发）', async (t) => {
+test('disabledPresets：命中预设前缀 → 完全不提醒（写日志/环境/索引都不发）', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const ctx = makeCtx(root, { preset: 'writing-persona-test' });
+  const ctx = makeCtx(root, { preset: 'demo-persona-test' });
   await initWorkspace(ctx, root);
-  apply(ctx, { skipPresets: ['writing-'] });
+  apply(ctx, { disabledPresets: ['demo-'] });
 
   const session = { header: { origin: 'primary' } };
   const agent = makeAgent(session);
@@ -709,12 +709,12 @@ test('skipPresets：命中写作预设前缀 → 完全不提醒（写日志/环
   assert.equal(agent.steers.length, 0, '写作预设会话不该被 annals 提醒');
 });
 
-test('skipPresets：不命中前缀的预设照常提醒', async (t) => {
+test('disabledPresets：不命中前缀的预设照常提醒', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root, { preset: 'standard' });
   await initWorkspace(ctx, root);
-  apply(ctx, { skipPresets: ['writing-'] });
+  apply(ctx, { disabledPresets: ['demo-'] });
 
   const session = { header: { origin: 'primary' } };
   const agent = makeAgent(session);
@@ -730,6 +730,29 @@ test('skipPresets：不命中前缀的预设照常提醒', async (t) => {
   });
   emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
   assert.equal(agent.steers.length, 1, '普通预设仍应提醒');
+});
+
+test('disabledPresets：glob 模式 demo-* 命中 → 不提醒', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root, { preset: 'demo-persona-test' });
+  await initWorkspace(ctx, root);
+  apply(ctx, { disabledPresets: ['demo-*'] });
+
+  const session = { header: { origin: 'primary' } };
+  const agent = makeAgent(session);
+  emit(ctx, 'agent/created', { agent, source: 'startup' });
+  await tick();
+
+  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
+  mkdirSync(join(root, '正文'), { recursive: true });
+  writeFileSync(join(root, '正文', '第002章.md'), 'x\n', 'utf8');
+  emit(ctx, 'session/event', session, {
+    type: 'tool/call',
+    data: { name: 'write', arguments: JSON.stringify({ file_path: '正文/第002章.md' }) },
+  });
+  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
+  assert.equal(agent.steers.length, 0, 'glob 命中应不提醒');
 });
 
 test('错过 agent/created 的会话：turn/start 补判状态后仍能提醒', async (t) => {

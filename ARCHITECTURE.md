@@ -472,7 +472,7 @@ export function readFlag(config, field, fallback = true) {
 
 ### GUI 只渲染 5 个
 
-`client/client.js` 的 `FIELDS` 有 `enabled`、`probe`、`persona`、`personaPreset`、`personaCustoms`。其余十个字段（`skill` / `section` / `reminder` / `envReminder` / `initTool` / `skipSubagents` / `skipPresets` / `queryTool` / `linksTool` / `writeTool`）只能改 `cordis.patch.yml`。
+`client/client.js` 的 `FIELDS` 有 `enabled`、`probe`、`persona`、`personaPreset`、`personaCustoms`。其余十个字段（`skill` / `section` / `reminder` / `envReminder` / `initTool` / `skipSubagents` / `disabledPresets` / `queryTool` / `linksTool` / `writeTool`）只能改 `cordis.patch.yml`。
 
 这是有意的：前五个是日志系统与人设的基础行为，少一个插件就不完整，不该让用户以为「每个都该调」；`queryTool` / `linksTool` 是工具注册开关，同属基础能力。GUI 上摆太多开关，只会制造「关了也能用」的错觉。
 

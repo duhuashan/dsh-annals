@@ -4,7 +4,7 @@
 
 给 AI 一份跟着每个工作区走的跨会话记忆。这一轮工作区真变了，收尾时落一条日志；日志旁边有一份能检索的索引，和一个独立 git 仓库。
 
-> DSH（DeepSeek Harness）插件 | 版本 0.8.0 | [Releases](https://github.com/duhuashan/dsh-annals/releases)
+> DSH（DeepSeek Harness）插件 | 版本 0.8.1 | [Releases](https://github.com/duhuashan/dsh-annals/releases)
 
 ## 为什么装它
 
@@ -44,7 +44,7 @@ AI 开一个新会话，之前的事一件不剩。上一轮定下的方案、�
 从 [Releases](https://github.com/duhuashan/dsh-annals/releases) 下载最新的 `dsh-annals-<版本>.tgz`，然后：
 
 ```powershell
-dsh plugin --profile web add C:\path\to\dsh-annals-0.8.0.tgz
+dsh plugin --profile web add C:\path\to\dsh-annals-0.8.1.tgz
 ```
 
 装完重启 DSH 生效。
@@ -183,7 +183,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 | `envReminder` | `true` | 环境变更提醒（装/卸插件、改 DSH 配置但没写日志） | ❌ 只能改 YAML |
 | `initTool` | `true` | 注册 `annals_init` 工具 | ❌ 只能改 YAML |
 | `skipSubagents` | `true` | 子代理会话不提醒 | ❌ 只能改 YAML |
-| `skipPresets` | `[]` | 这些 preset 前缀的会话不提醒、不注入引导、不探针（如前缀 `writing-` 跳过所有写作预设） | ❌ 只能改 YAML |
+| `disabledPresets` | `[]` | 在这些 preset 的会话里不启用本插件（不提醒/不注入/不探针）；按 preset id 前缀匹配，含 `*` 时按 glob，具体预设名在 `cordis.patch.yml` 里配 | ❌ 只能改 YAML |
 | `queryTool` | `true` | 注册 `annals_query` 工具 | ❌ 只能改 YAML |
 | `linksTool` | `true` | 注册 `annals_links` 工具 | ❌ 只能改 YAML |
 | `writeTool` | `true` | 注册 `annals_write` 工具（写一条、算档位、跑生成器校验、失败回滚、默认只提交当日文件；`commit:false` 可关） | ❌ 只能改 YAML |
