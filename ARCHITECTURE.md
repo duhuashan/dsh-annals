@@ -7,30 +7,30 @@
 ```
 dsh-annals/
 ├── lib/
-│   ├── index.js        2915 行 · 插件主体：注册、状态机、提醒引擎、路径判定
-│   ├── query.js         604 行 · 检索算法，纯函数、不碰 ctx、可单测
-│   └── links.js         892 行 · 双向链接：解析反引号引用、建索引、出链入链
+│   ├── index.js        · 插件主体：注册、状态机、提醒引擎、路径判定
+│   ├── query.js        · 检索算法，纯函数、不碰 ctx、可单测
+│   └── links.js        · 双向链接：解析反引号引用、建索引、出链入链
 ├── client/
-│   └── client.js       979 行 · 设置面板的「annals设置」页（web 端 client 半，含日志/人设两个 tab）
+│   └── client.js       · 设置面板的「annals设置」页（web 端 client 半，含日志/人设两个 tab）
 ├── assets/
-│   ├── annals.md      344 行 · annals 技能的正文，运行时注册进技能系统
-│   ├── persona.md     小鲸鱼人设（标准版），`persona: true` 时作为独立 section 注入
+│   ├── annals.md       · annals 技能的正文，运行时注册进技能系统
+│   ├── persona.md      小鲸鱼人设（标准版），`persona: true` 时作为独立 section 注入
 │   ├── persona-simple.md  小鲸鱼人设（精简版），同上
 │   ├── build-index.mjs  索引生成器，初始化时**复制**进用户工作区
 │   ├── log-parse.mjs    生成器的解析模块，同样复制进工作区
 │   └── gitattributes    复制成 日志\.gitattributes
 ├── test/
-│   ├── offline.mjs      2718 行 · 130 个离线用例（另有 2 个 skip）
-│   ├── build-index.test.mjs  977 行 · 80 个生成器端到端用例
-│   ├── links.test.mjs        855 行 · 75 个双向链接用例
-│   ├── version.test.mjs       82 行 · 6 个版本号与打包清单一致性用例
-│   ├── e2e-sandbox.mjs       204 行 · 真实磁盘端到端脚本（自己 console.log、自己设退出码）
-│   └── e2e-sandbox.test.mjs   39 行 · 上者的 node:test 包装器（断言退出码 + 清理临时目录）
+│   ├── offline.mjs      · 离线用例套件（数量以 pnpm test 为准）
+│   ├── build-index.test.mjs  · 生成器端到端用例
+│   ├── links.test.mjs        · 双向链接用例
+│   ├── version.test.mjs      · 版本号与打包清单一致性用例
+│   ├── e2e-sandbox.mjs       · 真实磁盘端到端脚本（自己 console.log、自己设退出码）
+│   └── e2e-sandbox.test.mjs  · 上者的 node:test 包装器（断言退出码 + 清理临时目录）
 ├── cordis.patch.yml    让插件进入 DSH 配置树的 patch
 └── package.json
 ```
 
-`lib/index.js` 之所以大，是因为它有 **8 个互不相关的能力块**（技能注册、常驻规矩、小鲸鱼人设、五个工具、引导注入、提醒引擎、漏查探测），并且带着大量「为什么不是另一种写法」的注释。它是单文件无内部依赖，拆成多个文件只会让人在 import 之间跳来跳去。
+`lib/index.js` 之所以大，是因为它有 **几块互不相关的能力**（技能注册、常驻规矩、小鲸鱼人设、五个工具、引导注入、提醒引擎、漏查探测），并且带着大量「为什么不是另一种写法」的注释。它是单文件无内部依赖，拆成多个文件只会让人在 import 之间跳来跳去。
 
 ---
 
@@ -111,7 +111,7 @@ return (await pathExists(ctx, cwd, `${LOG_DIR}/${INDEX_SCRIPT}`)) ? 'enabled' : 
 
 ---
 
-## 提醒引擎：四条证据的并集
+## 提醒引擎：三条证据 + 日志 mtime
 
 这是整个插件最复杂的部分。它要回答两个问题：**这轮改了文件吗？这轮写日志了吗？**
 
@@ -126,7 +126,9 @@ return (await pathExists(ctx, cwd, `${LOG_DIR}/${INDEX_SCRIPT}`)) ? 'enabled' : 
 
 每修一个就要加一条正则，而新的写法（`[System.IO.File]::WriteAllText`、`node -e "..."`）永远漏得掉。所以后来改成**拍快照比差异**。
 
-### 四条证据
+### 三条证据（与日志 mtime）
+
+下表首行回答「这轮写没写日志」（mtime）；其余三行是判断「这轮改没改文件」的客观证据，判改文件时只对后三条取并集。
 
 | 证据 | 看得见什么 | 盲区 |
 |---|---|---|
@@ -161,7 +163,7 @@ if (byWorkspace !== undefined || official !== undefined || byPathsVote) {
 | `.git` | `git status` / `git add` 本身会重写 `.git\index`，不跳会把自己扫成「改过」 |
 | `.dsh\log-system.json`、`日志\annals-probe.jsonl`、`.dsh\annals.json` | **插件自己写的**。不跳就是自指误报：调一次 `annals_query` 追加一行探测记录，轮尾快照判「改过」，当场催写日志 —— 查得越多被催得越勤，正好打在本工具要治的病上 |
 
-只跳过这两个文件，**不整个跳过 `.dsh\`，也不整个跳过 `日志\`** —— 用户或模型可能在 `.dsh\skills\` 或 `日志\` 里干正事，那些改动该照常算数。
+只跳过 `.git` 和这三个插件自写文件，**不整个跳过 `.dsh\`，也不整个跳过 `日志\`** —— 用户或模型可能在 `.dsh\skills\` 或 `日志\` 里干正事，那些改动该照常算数。
 
 ### `SKIP_RE`：用户说「不用记」
 
@@ -170,9 +172,10 @@ const SKIP_RE =
   /不[用要]记|不记(?!得|录)|不记录(?!一下)|不[用要]?[写记碰动]日志|别[记写碰动](?!不)|无需记录|不需要记录|跳过日志|免记/;
 ```
 
-两处负向断言是踩出来的：
+三处负向断言是踩出来的：
 
 - `不记(?!得|录)` —— 挡「不记得」，否则「我不记得那个了」会被当成不让记
+- `不记录(?!一下)` —— 挡「不记录一下的话…请写」，否则会被当成整轮不让记
 - `别[记写碰动](?!不)` —— 挡「动不动」，否则「别动不动就改我代码」会被当成不让碰日志
 
 取向是**宁可漏压也不误压**：漏压只多提醒一次，误压是该提醒时不提醒。
@@ -495,28 +498,29 @@ export function readFlag(config, field, fallback = true) {
 
 ## 测试策略
 
-五套测试，全部离线，不需要 DSH 宿主。`pnpm test` 一条命令跑完，合计 **294 项**（292 pass / 2 skip）。
+六套测试，全部离线，不需要 DSH 宿主。`pnpm test` 一条命令跑完（具体 pass / skip 数以输出为准）。
 
-| 文件 | 用例数 | 覆盖 |
-|---|---|---|
-| `test/offline.mjs` | **130**（另 2 个 skip） | 见下 |
-| `test/build-index.test.mjs` | **80** | 生成器端到端（真实临时目录 + 真实子进程） |
-| `test/links.test.mjs` | **75** | 双向链接（纯函数 + 临时工作区夹具） |
-| `test/version.test.mjs` | **6** | 版本号一致性与打包清单（见下） |
-| `test/e2e-sandbox.test.mjs` | **1** | 包装 `e2e-sandbox.mjs`：真实磁盘初始化全流程 |
+| 文件 | 覆盖 |
+|---|---|
+| `test/offline.mjs` | 插件本体（分节见下） |
+| `test/build-index.test.mjs` | 生成器端到端（真实临时目录 + 真实子进程） |
+| `test/links.test.mjs` | 双向链接（纯函数 + 临时工作区夹具） |
+| `test/version.test.mjs` | 版本号一致性与打包清单（见下） |
+| `test/e2e-sandbox.test.mjs` | 包装 `e2e-sandbox.mjs`：真实磁盘初始化全流程 |
+| `test/docs.test.mjs` | 文档一致性：行数标注、工具数、字段数、交叉引用锚点、证据口径 |
 
-`pnpm test` 的 `scripts.test` 是**显式列出五个文件**，不是 glob。原因有两个：`offline.mjs` 不带 `.test` 后缀，`test/*.test.mjs` 匹配不到它，那 130 个用例会**静默地一条都不跑**；而 `node --test` 无参数时的默认发现规则又会把 `test/` 下所有 `.mjs` 都当测试文件执行，包括 `e2e-sandbox.mjs` —— 它是个独立脚本，被直接执行时目标目录是 `%TEMP%\annals-e2e-<pid>` 且不自删，每跑一次留一个垃圾目录。两个坑都只在「换个跑法」时才暴露，所以这里写死文件名。
+`pnpm test` 的 `scripts.test` 是**显式列出六个文件**，不是 glob。原因有两个：`offline.mjs` 不带 `.test` 后缀，`test/*.test.mjs` 匹配不到它，那些用例会**静默地一条都不跑**；而 `node --test` 无参数时的默认发现规则又会把 `test/` 下所有 `.mjs` 都当测试文件执行，包括 `e2e-sandbox.mjs` —— 它是个独立脚本，被直接执行时目标目录是 `%TEMP%\annals-e2e-<pid>` 且不自删，每跑一次留一个垃圾目录。两个坑都只在「换个跑法」时才暴露，所以这里写死文件名。
 
 ### version.test.mjs：为什么需要它
 
-仓库没有 CI。`version` 这个数字同时存在于三处字面量里 —— `package.json:3`、`README.md:7` 的横幅、`README.md:45` 那条安装命令里的 `dsh-annals-X.Y.Z.tgz`。升版本时漏改任何一处**都不会报错**：
+这类不一致靠测试钉住，比人事先记着可靠。`version` 这个数字同时存在于三处字面量里 —— `package.json:3`、`README.md:7` 的横幅、`README.md:45` 那条安装命令里的 `dsh-annals-X.Y.Z.tgz`。升版本时漏改任何一处**都不会报错**：
 
 - README 横幅留着旧版本号 → 读者以为自己在装旧版
 - 安装命令里的 tgz 名对不上 → 用户照着抄一个不存在的文件名
 
 同理 `files` 白名单：列了不存在的文件，打包静默缺内容；漏列新文档，从 tgz 安装的人点 README 里的链接会 404。这两类都属于「沉默地错」，最该用测试钉住。
 
-六条断言：版本形状合法 / README 横幅与 `package.json` 一致 / 安装命令里的 tgz 名一致 / `files` 每一项真实存在 / `files` 覆盖三个对外文档 / 白名单里的 `.md` 不是空文件。
+断言覆盖：版本形状合法 / README 横幅与 `package.json` 一致 / 安装命令里的 tgz 名一致 / `files` 每一项真实存在 / `files` 覆盖三个对外文档 / 白名单里的 `.md` 不是空文件。
 
 这三条版本相关断言都做过反向验证：分别把 README 横幅改回 `0.4.0`、把 tgz 名改回 `0.4.0`、从 `files` 里删掉 `ARCHITECTURE.md`，每次都**精确命中对应的那一条**并给出说明性报错，而不是笼统失败。永远通过的测试等于没写。
 
