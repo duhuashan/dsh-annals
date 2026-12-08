@@ -21,6 +21,9 @@ on:
   # 打 tag 自动发：以后 version 升完、推 v* tag 就走这条路。
   push:
     tags: ['v*']
+    branches: [main]
+
+  pull_request:
 
 jobs:
   # 先跑测试。测试不过就不该占用版本号 —— npm 的版本一旦发布不可撤回
@@ -44,6 +47,9 @@ jobs:
 
   publish:
     needs: test
+    # 只在打 tag 或手动触发时发布。日常 push main / PR 只跑 test 这一关，
+    # 绝不能走到 publish —— npm 版本一旦发布不可撤回，误发只能升版本补救。
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
     # id-token 写在 job 级而不是顶层：只让真正发布的那一步拿到 OIDC 令牌，
     # test job 不需要这个权限，给了反而是多余的暴露面。

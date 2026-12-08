@@ -217,10 +217,10 @@ dsh plugin --profile web remove dsh-annals
 ## 测试
 
 ```powershell
-pnpm test    # 一条命令跑完全部 294 个用例
+pnpm test    # 一条命令跑完全部用例
 ```
 
-全部离线运行，不需要 DSH 宿主。五套各测什么、覆盖到哪、跳过了什么，见 [ARCHITECTURE.md](ARCHITECTURE.md#测试策略)。
+全部离线运行，不需要 DSH 宿主。各套分别测什么、覆盖到哪、跳过了什么，见 [ARCHITECTURE.md](ARCHITECTURE.md#测试策略)。
 
 仓库里没有 commit lock 文件，刚 clone 下来也没有 `node_modules`。`pnpm test` 会先自动装依赖再跑（pnpm 11 默认行为），一行命令即可；`npm test` 不会自动装，得先 `npm install`。
 
@@ -232,6 +232,7 @@ node --test test/build-index.test.mjs   # 索引生成器
 node --test test/links.test.mjs         # 双向链接
 node --test test/version.test.mjs       # 版本号与打包清单一致性
 node --test test/e2e-sandbox.test.mjs   # 真实磁盘端到端
+node --test test/docs.test.mjs           # 文档一致性（行数/计数/锚点）
 ```
 
 ## 已知边界
@@ -252,7 +253,7 @@ node --test test/e2e-sandbox.test.mjs   # 真实磁盘端到端
 
 ## 延伸阅读
 
-- [ARCHITECTURE.md](ARCHITECTURE.md)：宿主契约、状态机、四条证据的提醒引擎、检索算法、双向链接的取舍。
+- [ARCHITECTURE.md](ARCHITECTURE.md)：宿主契约、状态机、三条证据与日志 mtime 的提醒引擎、检索算法、双向链接的取舍。
 - [LIMITATIONS.md](LIMITATIONS.md)：每一处「为什么不那么做」，17 条内部实现的推演与实测记录。
 
 ## 许可证
