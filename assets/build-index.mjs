@@ -151,7 +151,7 @@ const fixedEol = [];
 const strippedBom = [];
 const explainLines = [];
 const fixes = [];
-const kindCount = { date: 0, blank: 0, entry: 0, body: 0, item: 0, fence: 0, fenceInner: 0, unclassified: 0 };
+const kindCount = { date: 0, blank: 0, entry: 0, title: 0, body: 0, item: 0, fence: 0, fenceInner: 0, unclassified: 0 };
 
 // ---- 尝试性修复 ----
 // 硬线：只修**答案唯一**的东西，而且只动空白。一个字都不改。
@@ -500,7 +500,9 @@ for (const fobj of files) {
   // （不再要求「正文：」前缀、不再逐行认 body/item/fence/blank 种类与缩进）。
   // 用显式 [fmt=v3] 标记（而非「没有正文段」）是为了把 v3 与「v2 漏写正文段」区分开：
   // 后者没有标记，仍按 v2 校验并 FAIL。v2 存量文件全无 fmt，v3 数组全 false，零影响。
+  const V3_ENTRY = /^(\d+)\.\s+(?:\[[a-z][a-z0-9-]*=[^\]]*\]\s*)+$/;
   const v3 = new Array(tailIdx).fill(false);
+  const v3title = new Array(tailIdx).fill(false);
   {
     let inF = false;
     const entryStarts = [];
@@ -508,14 +510,15 @@ for (const fobj of files) {
       const l = lines2[i];
       if (FENCE.test(l)) { inF = !inF; continue; }
       if (inF) continue;
-      if (ENTRY.test(l)) entryStarts.push(i);
+      if (ENTRY.test(l) || (V3_ENTRY.test(l) && /\[fmt=v3\]/.test(l))) entryStarts.push(i);
     }
     for (let s = 0; s < entryStarts.length; s++) {
       const from = entryStarts[s];
       const to = s + 1 < entryStarts.length ? entryStarts[s + 1] : tailIdx;
       const fm = FMT_FIELD.exec(lines2[from]);
-      if (fm && fm[1] === 'v3') {
-        for (let j = from + 1; j < to; j++) v3[j] = true;
+      if (fm && fm[1] === 'v3' && V3_ENTRY.test(lines2[from])) {
+        v3title[from + 1] = true; // 标题行（**标题**），单独标记，不计入正文
+        for (let j = from + 2; j < to; j++) v3[j] = true;
       }
     }
   }
@@ -550,6 +553,12 @@ for (const fobj of files) {
 
   for (let i = 0; i < tailIdx; i++) {
     const line = lines2[i];
+
+    // v3 标题行（条目行下一行的 **标题**）：单独标记，既不算正文也不校验缩进。
+    if (v3title[i]) {
+      kinds[i] = 'title';
+      continue;
+    }
 
     // v3 自由正文块：块内非条目行一律当正文，不做种类/缩进/空行校验（结构层改造）。
     if (v3[i]) {
@@ -618,7 +627,14 @@ for (const fobj of files) {
       continue;
     }
 
-    const hit = ENTRY.exec(line);
+    let hit = ENTRY.exec(line);
+    if (!hit) {
+      const vh = V3_ENTRY.exec(line);
+      if (vh && /\[fmt=v3\]/.test(line)) {
+        const tl = /^\s*\*\*(.+?)\*\*\s*$/.exec(lines2[i + 1] ?? '');
+        hit = ENTRY.exec(line + ' **' + (tl ? tl[1].trim() : '') + '**');
+      }
+    }
     if (hit) {
       const num = Number(hit[1]);
       const w = hit[1].length + 2;
@@ -716,7 +732,8 @@ for (const fobj of files) {
       }
       lastNum = Math.max(lastNum, num);
       lastEntryLine = i;
-      entries.push({ date: dateFromName, file, line: i + 1, num, title, time, tier, project, id });
+      const fmtv = V3_ENTRY.test(line) && /\[fmt=v3\]/.test(line) ? 'v3' : '';
+      entries.push({ date: dateFromName, file, line: i + 1, num, title, time, tier, project, id, fmt: fmtv });
       continue;
     }
 
@@ -880,7 +897,7 @@ for (const fobj of files) {
         break;
       }
     }
-    if (bodyFound === -1) {
+    if (bodyFound === -1 && e.fmt !== 'v3') {
       errors.push(`${file}:${e.line} 第 ${e.num} 条「${e.title}」没有正文段（条目行下面要缩进写一行 \`正文：…\`）`);
     }
     // 每条的字数（口径见 TIER_A_MAX 处：只算正文段 + 子项 + 围栏内行，
@@ -939,13 +956,13 @@ for (const fobj of files) {
 
     let prevKind = null;
     for (let j = i - 1; j >= 0; j--) {
-      if (kinds[j] === 'blank' || kinds[j] === 'unclassified' || v3[j]) continue;
+      if (kinds[j] === 'blank' || kinds[j] === 'unclassified' || v3[j] || kinds[j] === 'title') continue;
       prevKind = kinds[j];
       break;
     }
     let nextKind = null;
     for (let j = i + 1; j < tailIdx; j++) {
-      if (kinds[j] === 'blank' || kinds[j] === 'unclassified' || v3[j]) continue;
+      if (kinds[j] === 'blank' || kinds[j] === 'unclassified' || v3[j] || kinds[j] === 'title') continue;
       nextKind = kinds[j];
       break;
     }
@@ -967,6 +984,7 @@ for (const fobj of files) {
   // 判据与上面完全对称：相邻两行若是 BLANK_OK 里的组合，中间必须恰好一个空行。
   for (let i = 0; i + 1 < tailIdx; i++) {
     if (v3[i] || v3[i + 1]) continue; // v3 自由正文块不强制空行
+    if (kinds[i] === 'title' || kinds[i + 1] === 'title') continue; // 标题行不参与空行配对
     if (kinds[i] === 'blank' || kinds[i] === 'unclassified') continue;
     if (kinds[i + 1] === 'blank' || kinds[i + 1] === 'unclassified') continue;
     const pair = `${kinds[i]}→${kinds[i + 1]}`;

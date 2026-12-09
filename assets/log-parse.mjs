@@ -69,6 +69,10 @@ export const ID_SHAPE = /^[0-9a-f]{6,16}$/;
 // 显式标记是为了把 v3 与「v2 漏写正文段」区分开 —— 后者仍按 v2 校验并 FAIL。
 export const FMT_FIELD = /\[fmt=([^\]]*)\]/;
 
+// v3 条目头：`N. [字段…]`（**标题在下一行**）。
+// 与 v2 区分：v2 的标题在同一行（`N. [字段] **标题**`），v3 标题另起一行。
+export const V3_ENTRY = /^(\d+)\.\s+(?:\[[a-z][a-z0-9-]*=[^\]]*\]\s*)+$/;
+
 // 方括号字段注册表：核心键 time/tier/project，迁移补的 id，以及 2026-12 结构层
 // 改造新增的多值元数据键（可重复出现，解析时同名聚合为列表）：
 //   tag        标签（可多个）
@@ -231,8 +235,35 @@ export function parseLog(text) {
   const entries = [];
   let cur = null;
 
+  let skipTitleLine = -1;
   for (let i = 0; i < lines.length; i++) {
+    if (i === skipTitleLine) { skipTitleLine = -1; continue; }
     const k = kinds[i];
+    const v3m = V3_ENTRY.exec(lines[i]);
+    if (v3m && /\[fmt=v3\]/.test(lines[i])) {
+      const tl = /^\s*\*\*(.+?)\*\*\s*$/.exec(lines[i + 1] ?? '');
+      const tm3 = TIME_FIELD.exec(lines[i]);
+      const tr3 = TIER_FIELD.exec(lines[i]);
+      const pm3 = PROJECT_FIELD.exec(lines[i]);
+      const idm3 = ID_FIELD.exec(lines[i]);
+      cur = {
+        num: Number(v3m[1]),
+        line: i + 1,
+        title: tl ? tl[1].trim() : '',
+        time: tm3 ? tm3[1] : '',
+        tier: tr3 ? tr3[1] : '',
+        project: pm3 ? pm3[1] : '',
+        id: idm3 ? idm3[1] : '',
+        fmt: 'v3',
+        chars: 0,
+        body: [],
+        items: [],
+        fence: [],
+      };
+      entries.push(cur);
+      skipTitleLine = i + 1;
+      continue;
+    }
     if (k === 'entry') {
       const m = ENTRY.exec(lines[i]);
       const tm = TIME_FIELD.exec(lines[i]);
