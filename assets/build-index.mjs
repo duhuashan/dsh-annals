@@ -30,7 +30,7 @@
 // 其中 W = 编号位数 + 2（`1. ` → 3 空格，`10. ` → 4 空格）。
 // 归不进这 6 类的行一律 FAIL「未归类行」—— 这是「每一行都有定义」的机器保证。
 
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 // 词法定义只有一份，在 log-parse.mjs —— 检索、看板、一致性测试都读同一份。
@@ -52,6 +52,9 @@ import {
   ITEM_PREFIX,
   BLANK_OK,
   lightKinds,
+  PROJECT_FIELD,
+  parseVocab,
+  normVocabKey,
 } from './log-parse.mjs';
 
 const SELF_DIR = dirname(fileURLToPath(import.meta.url));
@@ -295,6 +298,20 @@ for (const name of readdirSync(LOG_DIR)) {
   }
 }
 files.sort();
+
+// 项目键词表：条目行里的 `[project=KEY]` 必须能在这里找到。文件可以不存在（项目键功能未启用时）。
+// 词表本身不是日志：它的文件名不带日期，下面的日志文件筛查不会把它收进来。
+let vocabKeys = new Set();
+{
+  const vocabPath = join(LOG_DIR, '_项目词表.md');
+  if (existsSync(vocabPath)) {
+    try {
+      vocabKeys = parseVocab(readFileSync(vocabPath, 'utf8')).normalized;
+    } catch (err) {
+      warnings.push(`_项目词表.md 读不出来（项目键将全部按「未知」报）：${err.code || err.name}`);
+    }
+  }
+}
 
 if (files.length === 0) {
   console.error(`日志目录里没有 YYYY-MM-DD.md：${LOG_DIR}`);
@@ -545,6 +562,18 @@ for (const file of files) {
           `${file}:${i + 1} 第 ${num} 条的详略档位「${tier}」不合法（只认大写 \`A\` / \`B\` / \`C\` 三个字母）`,
         );
       }
+
+      // 项目键（可选）：空/缺省 = 未归类，放行；非空必须在词表里，否则 FAIL。
+      // 词表由 annals 自动晋升维护（日志\_项目词表.md）。未知键多半是 AI 编的，
+      // 拦住它，别让一个不存在的项目名静默进索引。
+      const pm = PROJECT_FIELD.exec(hit[0]);
+      const project = pm ? pm[1].trim() : '';
+      if (project !== '' && !vocabKeys.has(normVocabKey(project))) {
+        errors.push(
+          `${file}:${i + 1} 第 ${num} 条的项目键「${project}」不在词表里（见 _项目词表.md；可手工加行或留空）`,
+        );
+      }
+
       // 标题只有空白：`(.+?)` 允许纯空格，`trim()` 之后就成空串，索引里会多出一条
       // 「- 10-22   · 日志\2026-10-22.md:3」—— 一条没有标题的条目。
       // 真空 `****` 反而进不来（被 `\s*$` 挡下、落到「条目未加粗」那条），所以只查这一种。
