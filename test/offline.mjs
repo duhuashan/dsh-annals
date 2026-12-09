@@ -54,6 +54,7 @@ import {
   isRealDate,
   localTime,
 } from '../lib/index.js';
+import { idFor } from '../lib/migrate.js';
 import { tokenize, buildIdf, search, normalizeUserText } from '../lib/query.js';
 
 // ---------------------------------------------------------------------------
@@ -1114,7 +1115,7 @@ test('annals_init 一次调用全办好：首条日志 + 空词表 + 跑生成�
 
   // 首条日志已落地、是 A 档、标题正确
   const logText = readFileSync(join(root, '日志', `${today}.md`), 'utf8');
-  assert.match(logText, /1\. \[time=\d{2}:\d{2}:\d{2}\]\[tier=A\] \*\*本工作区启用日志系统\*\*/);
+  assert.match(logText, /1\. \[id=[0-9a-f]{8}\] \[time=\d{2}:\d{2}:\d{2}\]\[tier=A\] \*\*本工作区启用日志系统\*\*/);
   // 空词表已建、含表头
   const vocab = readFileSync(join(root, '日志', '_项目词表.md'), 'utf8');
   assert.match(vocab, /^# 项目词表/);
@@ -1130,7 +1131,7 @@ test('annals_init 一次调用全办好：首条日志 + 空词表 + 跑生成�
   // 幂等：再调一次不重复写首条
   await tool.execute({ enabled: true }, { agent: makeAgent({ header: {} }) });
   const logText2 = readFileSync(join(root, '日志', `${today}.md`), 'utf8');
-  const numEntries = (logText2.match(/^\d+\. \[time=/gm) || []).length;
+  const numEntries = (logText2.match(/^\d+\. \[id=/gm) || []).length;
   assert.equal(numEntries, 1, '重复初始化不应重复写首条');
 });
 
@@ -1170,14 +1171,14 @@ test('annals_init 没有 live agent 时报错', async (t) => {
 // ---------------------------------------------------------------------------
 
 test('composeEntryBlock：缩进宽度 = 编号位数 + 2', () => {
-  const one = composeEntryBlock({ num: 1, time: '00:00:00', tier: 'A', title: 't', body: 'b', items: ['i'] });
-  assert.equal(one, '1. [time=00:00:00][tier=A] **t**\n\n   正文：b\n\n   - i');
-  const ten = composeEntryBlock({ num: 10, time: '00:00:00', tier: 'B', title: 't', body: 'b', items: [] });
-  assert.equal(ten, '10. [time=00:00:00][tier=B] **t**\n\n    正文：b');
+  const one = composeEntryBlock({ num: 1, date: '2026-10-24', time: '00:00:00', tier: 'A', title: 't', body: 'b', items: ['i'] });
+  assert.equal(one, '1. [id=' + idFor('2026-10-24', '1', 't') + '] [time=00:00:00][tier=A] **t**\n\n   正文：b\n\n   - i');
+  const ten = composeEntryBlock({ num: 10, date: '2026-10-24', time: '00:00:00', tier: 'B', title: 't', body: 'b', items: [] });
+  assert.equal(ten, '10. [id=' + idFor('2026-10-24', '10', 't') + '] [time=00:00:00][tier=B] **t**\n\n    正文：b');
   // 子项之间不空行；条目行结尾没有任何多余内容。
-  const multi = composeEntryBlock({ num: 3, time: '01:02:03', tier: 'C', title: 'x', body: 'y', items: ['a', 'b', 'c'] });
+  const multi = composeEntryBlock({ num: 3, date: '2026-10-24', time: '01:02:03', tier: 'C', title: 'x', body: 'y', items: ['a', 'b', 'c'] });
   assert.equal(multi.split('\n').filter((l) => l.startsWith('   - ')).length, 3);
-  assert.ok(multi.startsWith('3. [time=01:02:03][tier=C] **x**\n'));
+  assert.ok(multi.startsWith('3. [id=' + idFor('2026-10-24', '3', 'x') + '] [time=01:02:03][tier=C] **x**\n'));
 });
 
 test('isRealDate / localTime：边界', () => {
@@ -1205,7 +1206,7 @@ test('annals_write：默认注册，写入一条并落 CRLF、生成器后退出
 
   const file = join(root, '日志', `${localDate()}.md`);
   const text = readFileSync(file, 'utf8');
-  assert.ok(text.includes('1. [time=01:02:03][tier=A] **标题甲**'), '条目行');
+  assert.match(text, /1\. \[id=[0-9a-f]{8}\] \[time=01:02:03\]\[tier=A\] \*\*标题甲\*\*/, '条目行');
   assert.ok(text.includes('\r\n'), '行尾应为 CRLF');
   assert.ok(text.includes('   正文：单行正文。'), '正文段缩进 3');
   assert.ok(text.includes('   - 子项一') && text.includes('   - 子项二'), '子项');
