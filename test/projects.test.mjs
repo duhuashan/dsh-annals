@@ -1,9 +1,13 @@
 // 项目键晋升逻辑的单测：只需要 assets/log-parse.mjs 与 lib/projects.js，不碰 ctx。
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { parseLog, parseVocab, normVocabKey } from '../assets/log-parse.mjs';
 import { extractTitleTerms, planPromotion, renderVocabTable } from '../lib/projects.js';
+import { promoteProjects } from '../lib/index.js';
 
 const V = (rows) => ['| 键 | 别名 | 一句话 |', '| --- | --- | --- |', ...rows.map((r) => `| ${r} |  |  |`)].join('\n');
 
@@ -110,4 +114,35 @@ test('renderVocabTable 与 parseVocab 对称（往返一致）', () => {
   const rows = [{ key: 'annals', aliases: ['日志'], desc: 'x' }, { key: '插件', aliases: [], desc: 'y' }];
   const { rows: back } = parseVocab(renderVocabTable(rows));
   assert.deepEqual(back.map((r) => r.key), ['annals', '插件']);
+});
+
+test('promoteProjects：真实落盘会写词表（防 writeFileSync 未导入回归）', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'annals-promo-'));
+  try {
+    const logDir = join(root, '日志');
+    mkdirSync(logDir);
+    writeFileSync(
+      join(logDir, '_项目词表.md'),
+      '# 项目词表\n\n| 键 | 别名 | 一句话 |\n| --- | --- | --- |\n| annals |  | x |\n',
+      'utf8',
+    );
+    const mk = (d, t) =>
+      writeFileSync(join(logDir, `${d}.md`), `# ${d}\n\n1. [time=09:00:00][tier=A] **${t}**\n\n   正文：x\n`, 'utf8');
+    mk('2026-12-01', '登录崩溃甲');
+    mk('2026-12-02', '登录崩溃乙');
+    mk('2026-12-03', '登录崩溃丙');
+    const ctx = {
+      fs: { resolve: async (rel, { cwd }) => join(cwd, rel), processPath: (p) => p },
+      shell: {
+        resolve: ({ command }) => ({ command }),
+        execute: async () => ({ result: async () => ({ exitCode: 0, stdout: { text: '[main abc1234] ' }, stderr: { text: '' } }) }),
+      },
+    };
+    const report = await promoteProjects(ctx, root, 'policy', '2026-12-09');
+    assert.ok(report && report.includes('登录崩溃'), `报告应提到晋升的键，实际：${report}`);
+    const vocab = readFileSync(join(logDir, '_项目词表.md'), 'utf8');
+    assert.ok(vocab.includes('登录崩溃'), '词表应被写入新键');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
