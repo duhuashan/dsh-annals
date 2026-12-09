@@ -59,6 +59,30 @@ export const PROJECT_FIELD = /\[project=([^\]]*)\]/;
 /** 词表键的归一化：去首尾空白、转小写、压掉内部空白。成员判定两边都用它。 */
 export const normVocabKey = (s) => String(s ?? '').trim().toLowerCase().replace(/\s+/g, '');
 
+// 稳定条目 id：`[id=xxxxxxxx]`，可选字段。内容寻址（`日期#编号#标题` 的哈希前 8 位），
+// 迁移时补一次、之后永不变；用于「引用永不指错」——编号重排/拆合都不影响已有引用。
+export const ID_FIELD = /\[id=([^\]]*)\]/;
+export const ID_SHAPE = /^[0-9a-f]{6,16}$/;
+
+// 方括号字段注册表：已知键只有这 4 个。未知键过去被当「预留」静默吞掉，
+// 现在由 build-index 报 WARN（拼错的 `[tierr=]` 不再无声消失）。
+export const KNOWN_FIELD_KEYS = new Set(['time', 'tier', 'project', 'id']);
+const FIELD_TOKEN = /\[([a-z][a-z0-9-]*)=([^\]]*)\]/g;
+
+/** 收集一行里出现的所有方括号字段 key。纯函数。 */
+export function collectFieldKeys(line) {
+  const keys = new Set();
+  FIELD_TOKEN.lastIndex = 0;
+  let m;
+  while ((m = FIELD_TOKEN.exec(String(line ?? '')))) keys.add(m[1]);
+  return keys;
+}
+
+/** 一行里不在注册表内的方括号字段 key（可能拼错）。纯函数。 */
+export function unknownFieldKeys(line) {
+  return [...collectFieldKeys(line)].filter((k) => !KNOWN_FIELD_KEYS.has(k));
+}
+
 /**
  * 解析 `日志\_项目词表.md` 的一张 markdown 表。**纯函数**：不读文件、不校验、不写。
  *
@@ -182,6 +206,7 @@ export function parseLog(text) {
       const tm = TIME_FIELD.exec(lines[i]);
       const tr = TIER_FIELD.exec(lines[i]);
       const pm = PROJECT_FIELD.exec(lines[i]);
+      const idm = ID_FIELD.exec(lines[i]);
       cur = {
         num: Number(m[1]),
         line: i + 1,
@@ -189,6 +214,7 @@ export function parseLog(text) {
         time: tm ? tm[1] : '',
         tier: tr ? tr[1] : '',
         project: pm ? pm[1] : '',
+        id: idm ? idm[1] : '',
         chars: 0,
         body: [],
         items: [],

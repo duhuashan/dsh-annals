@@ -19,7 +19,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test test/offline.mjs test/build-index.test.mjs test/links.test.mjs test/version.test.mjs test/e2e-sandbox.test.mjs test/docs.test.mjs test/localdenylist.test.mjs test/projects.test.mjs test/project-keys.test.mjs"
+    "test": "node --test test/offline.mjs test/build-index.test.mjs test/links.test.mjs test/version.test.mjs test/e2e-sandbox.test.mjs test/docs.test.mjs test/localdenylist.test.mjs test/projects.test.mjs test/project-keys.test.mjs test/migrate.test.mjs"
   },
   "repository": {
     "type": "git",
