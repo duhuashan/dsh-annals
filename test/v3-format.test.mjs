@@ -64,11 +64,11 @@ test('v3：标题独立成行 + 自由正文（含子项、箭头、任意缩进
   assert.match(r.index, /甲/, '索引应收录标题「甲」');
 });
 
-test('v3：多值元数据键 tag/attach 重复出现被接受（不再报未知字段）', () => {
+test('v3：多值元数据键 ref/supersedes 重复出现被接受（不再报未知字段）', () => {
   const content = [
     `# ${DAY}`,
     '',
-    '1. [id=abcdef02][time=00:00:00][tier=A][fmt=v3][tag=infra][tag=monitor][attach=a.mjs]',
+    '1. [id=abcdef02][time=00:00:00][tier=A][fmt=v3][ref=a][ref=b][supersedes=c]',
     '   **乙**',
     '',
     '   正文。',
