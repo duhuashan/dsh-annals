@@ -58,6 +58,7 @@ import {
   ID_FIELD,
   ID_SHAPE,
   unknownFieldKeys,
+  FMT_FIELD,
 } from './log-parse.mjs';
 
 const SELF_DIR = dirname(fileURLToPath(import.meta.url));
@@ -494,6 +495,31 @@ for (const fobj of files) {
 
   const lines2 = body;
 
+  // ---- v3 条目识别（2026-12 结构层改造）----
+  // v3：条目行带 [fmt=v3]，其后到下一个条目之间的正文是**自由 Markdown**
+  // （不再要求「正文：」前缀、不再逐行认 body/item/fence/blank 种类与缩进）。
+  // 用显式 [fmt=v3] 标记（而非「没有正文段」）是为了把 v3 与「v2 漏写正文段」区分开：
+  // 后者没有标记，仍按 v2 校验并 FAIL。v2 存量文件全无 fmt，v3 数组全 false，零影响。
+  const v3 = new Array(tailIdx).fill(false);
+  {
+    let inF = false;
+    const entryStarts = [];
+    for (let i = 0; i < tailIdx; i++) {
+      const l = lines2[i];
+      if (FENCE.test(l)) { inF = !inF; continue; }
+      if (inF) continue;
+      if (ENTRY.test(l)) entryStarts.push(i);
+    }
+    for (let s = 0; s < entryStarts.length; s++) {
+      const from = entryStarts[s];
+      const to = s + 1 < entryStarts.length ? entryStarts[s + 1] : tailIdx;
+      const fm = FMT_FIELD.exec(lines2[from]);
+      if (fm && fm[1] === 'v3') {
+        for (let j = from + 1; j < to; j++) v3[j] = true;
+      }
+    }
+  }
+
   // 校验第一个非空行是日期标题、且与文件名一致（自证）
   const firstContent = lines2.findIndex((l, i) => i < tailIdx && l.trim() !== '');
   if (firstContent === -1) {
@@ -524,6 +550,13 @@ for (const fobj of files) {
 
   for (let i = 0; i < tailIdx; i++) {
     const line = lines2[i];
+
+    // v3 自由正文块：块内非条目行一律当正文，不做种类/缩进/空行校验（结构层改造）。
+    if (v3[i]) {
+      if (line.length === 0) kinds[i] = 'blank';
+      else { kinds[i] = 'body'; if (curEntry) curEntry.bodyCount = 1; }
+      continue;
+    }
 
     // 代码围栏：``` 或 ~~~ 之间的一切都是「给别人看的示例」，不是条目。
     // 不屏蔽的话，日志里贴一段格式示例（非常常见）就会被当成真条目收进索引 ——
@@ -889,6 +922,7 @@ for (const fobj of files) {
   // 未归类行的身份本来就未定，拿它去判空行位置只会连出一串假报。
   for (let i = 0; i < tailIdx; i++) {
     if (kinds[i] !== 'blank') continue;
+    if (v3[i]) continue; // v3 自由正文块内不校验空行位置
     if (i === 0) {
       errors.push(`${file}:1 文件开头的空行（首部不许有空行）`);
       continue;
@@ -905,13 +939,13 @@ for (const fobj of files) {
 
     let prevKind = null;
     for (let j = i - 1; j >= 0; j--) {
-      if (kinds[j] === 'blank' || kinds[j] === 'unclassified') continue;
+      if (kinds[j] === 'blank' || kinds[j] === 'unclassified' || v3[j]) continue;
       prevKind = kinds[j];
       break;
     }
     let nextKind = null;
     for (let j = i + 1; j < tailIdx; j++) {
-      if (kinds[j] === 'blank' || kinds[j] === 'unclassified') continue;
+      if (kinds[j] === 'blank' || kinds[j] === 'unclassified' || v3[j]) continue;
       nextKind = kinds[j];
       break;
     }
@@ -932,6 +966,7 @@ for (const fobj of files) {
   // 「正文段」这个结构当场失效，而生成器一声不响。
   // 判据与上面完全对称：相邻两行若是 BLANK_OK 里的组合，中间必须恰好一个空行。
   for (let i = 0; i + 1 < tailIdx; i++) {
+    if (v3[i] || v3[i + 1]) continue; // v3 自由正文块不强制空行
     if (kinds[i] === 'blank' || kinds[i] === 'unclassified') continue;
     if (kinds[i + 1] === 'blank' || kinds[i + 1] === 'unclassified') continue;
     const pair = `${kinds[i]}→${kinds[i + 1]}`;

@@ -206,10 +206,10 @@ check('created 清单不含 _文档架构.md', !created.includes('_文档架构.
   check('annals_write 报告成功', /已写入/.test(report), report.split('\n')[0]);
   check(
     'annals_write 追加为第 2 条且档位自动算对',
-    /2\. \[id=[0-9a-f]{8}\] \[time=01:02:03\]\[tier=A\] \*\*写入工具条目\*\*/.test(text),
+    /2\. \[id=[0-9a-f]{8}\] \[time=01:02:03\]\[tier=A\]\[fmt=v3\] \*\*写入工具条目\*\*/.test(text),
     '',
   );
-  check('annals_write 正文段缩进正确', text.includes('   正文：端到端写入验证。'));
+  check('annals_write 正文段缩进正确', text.includes('   端到端写入验证。'));
   const index2 = existsSync(join(root, '_日志索引.md')) ? readFileSync(join(root, '_日志索引.md'), 'utf8') : '';
   check('annals_write 后索引含新标题', index2.includes('写入工具条目'));
 }

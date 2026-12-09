@@ -64,6 +64,11 @@ export const normVocabKey = (s) => String(s ?? '').trim().toLowerCase().replace(
 export const ID_FIELD = /\[id=([^\]]*)\]/;
 export const ID_SHAPE = /^[0-9a-f]{6,16}$/;
 
+// 条目格式版本标记：2026-12 结构层改造起，v3 条目行带 `[fmt=v3]`，
+// 其正文改为「到下一个条目之间的自由 Markdown」（不再要求 `正文：` 前缀与逐行种类）。
+// 显式标记是为了把 v3 与「v2 漏写正文段」区分开 —— 后者仍按 v2 校验并 FAIL。
+export const FMT_FIELD = /\[fmt=([^\]]*)\]/;
+
 // 方括号字段注册表：核心键 time/tier/project，迁移补的 id，以及 2026-12 结构层
 // 改造新增的多值元数据键（可重复出现，解析时同名聚合为列表）：
 //   tag        标签（可多个）
@@ -73,7 +78,7 @@ export const ID_SHAPE = /^[0-9a-f]{6,16}$/;
 //   related     相关条目 id（可多个）
 // 未知键过去被当「预留」静默吞掉，现在由 build-index 报 WARN（拼错的 `[tierr=]` 不再无声消失）。
 export const KNOWN_FIELD_KEYS = new Set([
-  'time', 'tier', 'project', 'id',
+  'time', 'tier', 'project', 'id', 'fmt',
   'tag', 'attach', 'ref', 'supersedes', 'related',
 ]);
 const FIELD_TOKEN = /\[([a-z][a-z0-9-]*)=([^\]]*)\]/g;
@@ -234,6 +239,7 @@ export function parseLog(text) {
       const tr = TIER_FIELD.exec(lines[i]);
       const pm = PROJECT_FIELD.exec(lines[i]);
       const idm = ID_FIELD.exec(lines[i]);
+      const fm = FMT_FIELD.exec(lines[i]);
       cur = {
         num: Number(m[1]),
         line: i + 1,
@@ -242,6 +248,7 @@ export function parseLog(text) {
         tier: tr ? tr[1] : '',
         project: pm ? pm[1] : '',
         id: idm ? idm[1] : '',
+        fmt: fm ? fm[1] : '',
         chars: 0,
         body: [],
         items: [],
@@ -254,7 +261,8 @@ export function parseLog(text) {
     if (k === 'body') cur.body.push(lines[i]);
     else if (k === 'item') cur.items.push(lines[i]);
     else if (k === 'fence' || k === 'fenceInner') cur.fence.push(lines[i]);
-    // blank / date / unclassified：不属于任何条目的内容，不计入。
+    else if (k === 'unclassified' && cur.fmt === 'v3' && lines[i].trim() !== '') cur.body.push(lines[i]); // v3 自由正文
+    // blank / date / 非 v3 的 unclassified：不属于任何条目的内容，不计入。
   }
 
   // 字数口径：只算正文段行 + 子项行 + 围栏内行，不算编号、方括号字段、标题、

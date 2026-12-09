@@ -1,0 +1,125 @@
+// v3（2026-12 结构层改造）用例：
+//  - v3 = 条目行带 [fmt=v3]，其正文到下一个条目之间是**自由 Markdown**，
+//    build-index 不再逐行认 body/item/fence/blank 种类与缩进。
+//  - v2 存量（无 fmt）仍按老规则校验；「没写正文段」的 v2 仍应 FAIL（与 v3 区分）。
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, copyFileSync, existsSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import { parseLog } from '../assets/log-parse.mjs';
+import { composeEntryBlock } from '../lib/index.js';
+import { idFor } from '../lib/migrate.js';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SCRIPT = join(HERE, '..', 'assets', 'build-index.mjs');
+const PARSE = join(HERE, '..', 'assets', 'log-parse.mjs');
+const DAY = '2026-12-09';
+
+function makeWs(files) {
+  const root = mkdtempSync(join(tmpdir(), 'v3-'));
+  const logDir = join(root, '日志');
+  mkdirSync(logDir, { recursive: true });
+  for (const [name, content] of Object.entries(files)) writeFileSync(join(logDir, name), content);
+  copyFileSync(SCRIPT, join(logDir, 'build-index.mjs'));
+  copyFileSync(PARSE, join(logDir, 'log-parse.mjs'));
+  return { root, logDir };
+}
+function run(ws) {
+  let code = 0;
+  let out = '';
+  try {
+    out = execFileSync(process.execPath, [join(ws.logDir, 'build-index.mjs')], { encoding: 'utf8', stdio: 'pipe' });
+  } catch (err) {
+    code = err.status ?? 1;
+    out = `${err.stdout || ''}${err.stderr || ''}`;
+  }
+  const idx = join(ws.root, '_日志索引.md');
+  const index = existsSync(idx) ? readFileSync(idx, 'utf8') : null;
+  return { code, out, index };
+}
+
+test('v3：自由正文（含子项、箭头、任意缩进）通过，不再要求「正文：」', () => {
+  const content = [
+    `# ${DAY}`,
+    '',
+    '1. [id=abcdef01][time=00:00:00][tier=A][fmt=v3] **甲**',
+    '',
+    '   这是自由正文，第一段可以有任意内容。',
+    '   → 甚至一条箭头推理',
+    '',
+    '   - 子项照样写',
+    '   - 第二项',
+    '',
+  ].join('\n');
+  const ws = makeWs({ [`${DAY}.md`]: content });
+  const r = run(ws);
+  rmSync(ws.root, { recursive: true, force: true });
+  assert.equal(r.code, 0, `应 exit 0，实际输出：\n${r.out}`);
+  assert.doesNotMatch(r.out, /FAIL/);
+  assert.equal((r.index.split('\n').filter((l) => l.startsWith('- ')) || []).length, 1);
+});
+
+test('v3：多值元数据键 tag/attach 重复出现被接受（不再报未知字段）', () => {
+  const content = [
+    `# ${DAY}`,
+    '',
+    '1. [id=abcdef02][time=00:00:00][tier=A][fmt=v3][tag=infra][tag=monitor][attach=a.mjs] **乙**',
+    '',
+    '   正文。',
+    '',
+  ].join('\n');
+  const ws = makeWs({ [`${DAY}.md`]: content });
+  const r = run(ws);
+  rmSync(ws.root, { recursive: true, force: true });
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /未知方括号字段/);
+});
+
+test('回归：v2 条目「没写正文段」仍 FAIL（不会被当成 v3 放过）', () => {
+  const content = [
+    `# ${DAY}`,
+    '',
+    '1. [id=abcdef03][time=00:00:00][tier=A] **丙**',
+    '',
+    '   - 只有子项，没有正文段',
+    '',
+  ].join('\n');
+  const ws = makeWs({ [`${DAY}.md`]: content });
+  const r = run(ws);
+  rmSync(ws.root, { recursive: true, force: true });
+  assert.notEqual(r.code, 0, '缺正文段的 v2 应 FAIL');
+  assert.match(r.out, /没有正文段/);
+});
+
+test('parseLog 读取 v3 自由正文并计入字数', () => {
+  const text = [
+    `# ${DAY}`,
+    '',
+    '1. [id=abcdef04][time=00:00:00][tier=A][fmt=v3] **丁**',
+    '',
+    '   自由第一行。',
+    '   自由第二行。',
+    '',
+  ].join('\n');
+  const { entries } = parseLog(text);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].fmt, 'v3');
+  // 两行自由正文都应进 body（按 v3 兜底），chars 应 > 0
+  assert.ok(entries[0].body.length >= 2, `body=${JSON.stringify(entries[0].body)}`);
+  assert.ok(entries[0].chars > 0);
+});
+
+test('composeEntryBlock 产出 v3：带 [fmt=v3] 且正文无「正文：」前缀，可被 parseLog 回读', () => {
+  const block = composeEntryBlock({
+    num: 1, date: DAY, time: '08:00:00', tier: 'A', title: '戊', body: '自由正文。', items: ['一', '二'],
+  });
+  assert.ok(block.includes('[fmt=v3]'), block);
+  assert.ok(!block.includes('正文：'), block);
+  const { entries } = parseLog(block);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].fmt, 'v3');
+  assert.ok(entries[0].chars > 0);
+});
