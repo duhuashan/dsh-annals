@@ -299,19 +299,40 @@ for (const name of readdirSync(LOG_DIR)) {
 }
 files.sort();
 
-// 项目键词表：条目行里的 `[project=KEY]` 必须能在这里找到。文件可以不存在（项目键功能未启用时）。
+// 项目键词表 = 历史日志里出现过的 project 值的去重汇总（供 AI 归队参考、供检索分组）。
+// 它不再是准入白名单：条目里的 `[project=KEY]` 只校验语法，合法即放行；词表里没有的键
+// 只提示一句「新键，待后台归并」，不拦。文件可以不存在（项目键功能未启用时）。
 // 词表本身不是日志：它的文件名不带日期，下面的日志文件筛查不会把它收进来。
 let vocabKeys = new Set();
+let vocabPresent = false;
 {
   const vocabPath = join(LOG_DIR, '_项目词表.md');
   if (existsSync(vocabPath)) {
+    vocabPresent = true;
     try {
       vocabKeys = parseVocab(readFileSync(vocabPath, 'utf8')).normalized;
     } catch (err) {
-      warnings.push(`_项目词表.md 读不出来（项目键将全部按「未知」报）：${err.code || err.name}`);
+      warnings.push(`_项目词表.md 读不出来（本次不做「新键」提示）：${err.code || err.name}`);
     }
   }
 }
+
+// 项目键的语法校验：只认「层级路径」形状——用 / 分段，每段非空，字符限于字母/数字/
+// 下划线/连字符/中文（中文键也放行），不含空白与方括号。语法不合法才 FAIL；语法合法的
+// 陌生键交给后台归并。这是「任意合法父/子键都能写」的落点。
+const PROJECT_KEY_MAX = 80;
+const PROJECT_SEG_MAX = 40;
+const PROJECT_SEG_RE = /^[\p{L}\p{N}_-]+$/u;
+function projectKeySyntaxError(key) {
+  if (key.length > PROJECT_KEY_MAX) return `太长（>${PROJECT_KEY_MAX} 字符）`;
+  for (const s of key.split('/')) {
+    if (s === '') return '有空段（不能以 / 开头或结尾，也不能出现 //）';
+    if (!PROJECT_SEG_RE.test(s)) return `段「${s}」含不允许的字符（只能字母/数字/下划线/连字符/中文）`;
+    if (s.length > PROJECT_SEG_MAX) return `段「${s}」太长（>${PROJECT_SEG_MAX} 字符）`;
+  }
+  return '';
+}
+const newProjectKeys = new Set();
 
 if (files.length === 0) {
   console.error(`日志目录里没有 YYYY-MM-DD.md：${LOG_DIR}`);
@@ -563,15 +584,19 @@ for (const file of files) {
         );
       }
 
-      // 项目键（可选）：空/缺省 = 未归类，放行；非空必须在词表里，否则 FAIL。
-      // 词表由 annals 自动晋升维护（日志\_项目词表.md）。未知键多半是 AI 编的，
-      // 拦住它，别让一个不存在的项目名静默进索引。
+      // 项目键（可选）：空/缺省 = 未归类，放行。键是「持续项目的层级名」（如 dsh、dsh/annals），
+      // 词表 = 历史 project 值的自动去重汇总，不作准入白名单。这里只校验**键的语法**：
+      // 语法合法即放行；词表里没有的陌生键只记一次「新键」提示，等后台归并，不 FAIL。
       const pm = PROJECT_FIELD.exec(hit[0]);
       const project = pm ? pm[1].trim() : '';
-      if (project !== '' && !vocabKeys.has(normVocabKey(project))) {
-        errors.push(
-          `${file}:${i + 1} 第 ${num} 条的项目键「${project}」不在词表里（见 _项目词表.md；可手工加行或留空）`,
-        );
+      if (project !== '') {
+        const bad = projectKeySyntaxError(project);
+        if (bad) {
+          errors.push(`${file}:${i + 1} 第 ${num} 条的项目键「${project}」不合法：${bad}`);
+        } else if (vocabPresent && !vocabKeys.has(normVocabKey(project)) && !newProjectKeys.has(project)) {
+          newProjectKeys.add(project);
+          warnings.push(`项目键「${project}」不在当前词表（按新键放行，待后台归并；词表见 _项目词表.md）`);
+        }
       }
 
       // 标题只有空白：`(.+?)` 允许纯空格，`trim()` 之后就成空串，索引里会多出一条

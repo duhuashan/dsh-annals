@@ -40,9 +40,9 @@ test('三份文档里没有手写的源码行数标注（“NNN 行 ·”）', (
 test('工具数与 ctx.tools.register 实际注册数一致', () => {
   const idx = read('lib/index.js');
   const n = (idx.match(/ctx\.tools\.register\s*\(/g) || []).length;
-  assert.equal(n, 5, `lib/index.js 实际注册了 ${n} 个工具，文档预期 5 —— 改了工具数要同步文档`);
-  const mentioned = DOCS.some(([, t]) => /五(个|种)工具|5\s*(个|种)?\s*工具/.test(t));
-  assert.ok(mentioned, '三份文档里找不到「五个工具」的计数表述');
+  assert.equal(n, 7, `lib/index.js 实际注册了 ${n} 个工具，文档预期 7 —— 改了工具数要同步文档`);
+  const mentioned = DOCS.some(([, t]) => /七(个|种)工具|7\s*(个|种)?\s*工具/.test(t));
+  assert.ok(mentioned, '三份文档里找不到「七个工具」的计数表述');
 });
 
 test('配置字段数：Config schema 与文档总数一致', () => {
@@ -52,9 +52,9 @@ test('配置字段数：Config schema 与文档总数一致', () => {
   const end = idx.indexOf('\n});', start);
   const block = idx.slice(start, end + 4);
   const count = (block.match(/^\s{2}[a-zA-Z][a-zA-Z0-9]*:\s*z\b/gm) || []).length;
-  assert.equal(count, 15, `Config 实际有 ${count} 个字段，文档说十五个 —— 改了 schema 要同步`);
-  const docTotal = /十五个字段/.test(A + L + M) || /15\s*个字段/.test(A + L + M);
-  assert.ok(docTotal, '文档里找不到「十五个字段」的总数表述');
+  assert.equal(count, 16, `Config 实际有 ${count} 个字段，文档说十六个 —— 改了 schema 要同步`);
+  const docTotal = /十六个字段/.test(A + L + M) || /16\s*个字段/.test(A + L + M);
+  assert.ok(docTotal, '文档里找不到「十六个字段」的总数表述');
 });
 
 test('「N 条证据」全文只有一个口径', () => {
