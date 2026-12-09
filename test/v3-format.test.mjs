@@ -147,3 +147,16 @@ test('composeEntryBlock 产出 v3：标题独立成行、正文无「正文：�
   assert.equal(entries[0].title, '己');
   assert.ok(entries[0].chars > 0);
 });
+
+test('composeEntryBlock：ref/supersedes 多值键写进条目头并可回读', () => {
+  const block = composeEntryBlock({
+    num: 3, date: DAY, time: '09:00:00', tier: 'A', title: '庚', body: '正文。',
+    ref: ['aaaa0001', 'bbbb0002'], supersedes: ['cccc0003'],
+  });
+  assert.ok(block.includes('[ref=aaaa0001]'), block);
+  assert.ok(block.includes('[ref=bbbb0002]'), block);
+  assert.ok(block.includes('[supersedes=cccc0003]'), block);
+  const { entries } = parseLog(block);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].title, '庚');
+});
