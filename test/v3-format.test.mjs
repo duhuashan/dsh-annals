@@ -140,7 +140,7 @@ test('composeEntryBlock 产出 v3：标题独立成行、正文无「正文：�
   assert.ok(!block.includes('正文：'), block);
   const ls = block.split('\n');
   assert.ok(ls[0].includes('[fmt=v3]') && !ls[0].includes('**己**'), `条目行不应含标题：${ls[0]}`);
-  assert.equal(ls[1].trim(), '**己**', `第二行应是标题：${ls[1]}`);
+  assert.equal(ls[2].trim(), '**己**', `第三行应是标题（第二行是空行）：${ls[2]}`);
   const { entries } = parseLog(block);
   assert.equal(entries.length, 1);
   assert.equal(entries[0].fmt, 'v3');

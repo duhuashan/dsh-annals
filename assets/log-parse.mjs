@@ -241,7 +241,9 @@ export function parseLog(text) {
     const k = kinds[i];
     const v3m = V3_ENTRY.exec(lines[i]);
     if (v3m && /\[fmt=v3\]/.test(lines[i])) {
-      const tl = /^\s*\*\*(.+?)\*\*\s*$/.exec(lines[i + 1] ?? '');
+      let ts = i + 1;
+      while (ts < lines.length && lines[ts].trim() === "") ts += 1;
+      const tl = /^\s*\*\*(.+?)\*\*\s*$/.exec(lines[ts] ?? '');
       const tm3 = TIME_FIELD.exec(lines[i]);
       const tr3 = TIER_FIELD.exec(lines[i]);
       const pm3 = PROJECT_FIELD.exec(lines[i]);
@@ -261,7 +263,7 @@ export function parseLog(text) {
         fence: [],
       };
       entries.push(cur);
-      skipTitleLine = i + 1;
+      skipTitleLine = ts;
       continue;
     }
     if (k === 'entry') {
