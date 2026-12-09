@@ -64,9 +64,18 @@ export const normVocabKey = (s) => String(s ?? '').trim().toLowerCase().replace(
 export const ID_FIELD = /\[id=([^\]]*)\]/;
 export const ID_SHAPE = /^[0-9a-f]{6,16}$/;
 
-// 方括号字段注册表：已知键只有这 4 个。未知键过去被当「预留」静默吞掉，
-// 现在由 build-index 报 WARN（拼错的 `[tierr=]` 不再无声消失）。
-export const KNOWN_FIELD_KEYS = new Set(['time', 'tier', 'project', 'id']);
+// 方括号字段注册表：核心键 time/tier/project，迁移补的 id，以及 2026-12 结构层
+// 改造新增的多值元数据键（可重复出现，解析时同名聚合为列表）：
+//   tag        标签（可多个）
+//   attach     附件/关联文件路径（可多个）
+//   ref        指向其它条目/文档的引用（可多个）
+//   supersedes 本条取代的旧条目 id（可多个）
+//   related     相关条目 id（可多个）
+// 未知键过去被当「预留」静默吞掉，现在由 build-index 报 WARN（拼错的 `[tierr=]` 不再无声消失）。
+export const KNOWN_FIELD_KEYS = new Set([
+  'time', 'tier', 'project', 'id',
+  'tag', 'attach', 'ref', 'supersedes', 'related',
+]);
 const FIELD_TOKEN = /\[([a-z][a-z0-9-]*)=([^\]]*)\]/g;
 
 /** 收集一行里出现的所有方括号字段 key。纯函数。 */
@@ -81,6 +90,24 @@ export function collectFieldKeys(line) {
 /** 一行里不在注册表内的方括号字段 key（可能拼错）。纯函数。 */
 export function unknownFieldKeys(line) {
   return [...collectFieldKeys(line)].filter((k) => !KNOWN_FIELD_KEYS.has(k));
+}
+
+/**
+ * 收集一行里所有方括号字段的 key→值数组（**同名键聚合为列表**，用于多值元数据）。纯函数。
+ * 例：`2. [time=…][tag=infra][tag=monitor][attach=a.mjs] **t**`
+ *   → { time:['…'], tag:['infra','monitor'], attach:['a.mjs'] }
+ * @param {string} line
+ * @returns {Record<string, string[]>}
+ */
+export function collectFields(line) {
+  const out = {};
+  FIELD_TOKEN.lastIndex = 0;
+  let m;
+  while ((m = FIELD_TOKEN.exec(String(line ?? '')))) {
+    const k = m[1];
+    (out[k] ||= []).push(m[2]);
+  }
+  return out;
 }
 
 /**
