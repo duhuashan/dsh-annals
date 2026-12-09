@@ -1099,6 +1099,41 @@ test('annals_init(enabled=true)：初始化并让本会话可提醒', async (t) 
   assert.equal(agent.steers.length, 1);
 });
 
+test('annals_init 一次调用全办好：首条日志 + 空词表 + 跑生成器 + 只提交日志仓', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  apply(ctx, {});
+  const tool = ctx.registered.tools.find((x) => x.name === 'annals_init');
+  const today = localDate();
+  const session = { header: {} };
+
+  const report = await tool.execute({ enabled: true }, { agent: makeAgent(session) });
+  assert.match(report, /日志系统已在本工作区启用/);
+  assert.match(report, /首条日志/);
+
+  // 首条日志已落地、是 A 档、标题正确
+  const logText = readFileSync(join(root, '日志', `${today}.md`), 'utf8');
+  assert.match(logText, /1\. \[time=\d{2}:\d{2}:\d{2}\]\[tier=A\] \*\*本工作区启用日志系统\*\*/);
+  // 空词表已建、含表头
+  const vocab = readFileSync(join(root, '日志', '_项目词表.md'), 'utf8');
+  assert.match(vocab, /^# 项目词表/);
+  // 跑过生成器、git add/commit 都在（只提交日志仓）
+  const cmds = ctx.shell.calls.map((c) => c.command);
+  assert.ok(cmds.some((c) => c.includes('build-index.mjs')), '初始化应跑过 build-index');
+  assert.ok(cmds.includes('git add -A'), '应执行 git add -A');
+  assert.ok(cmds.some((c) => c.startsWith('git commit')), '应执行 git commit');
+  // 提交的 workdir 是 日志/ 而不是工作区根（不碰主仓）
+  const commitCall = ctx.shell.calls.find((c) => c.command.startsWith('git commit'));
+  assert.ok(String(commitCall.workdir).replace(/\\/g, '/').endsWith('/日志'), 'git commit 必须在 日志/ 目录内执行');
+
+  // 幂等：再调一次不重复写首条
+  await tool.execute({ enabled: true }, { agent: makeAgent({ header: {} }) });
+  const logText2 = readFileSync(join(root, '日志', `${today}.md`), 'utf8');
+  const numEntries = (logText2.match(/^\d+\. \[time=/gm) || []).length;
+  assert.equal(numEntries, 1, '重复初始化不应重复写首条');
+});
+
 test('annals_init(enabled=false)：写拒绝记录，之后静默', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
