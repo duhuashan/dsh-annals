@@ -163,7 +163,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 
 1. 让 AI 读工作区 `_日志索引.md`（已含 日期#N + 标题 + 项目标记 `[@键]`），把归属定成 `mapping.json`：`[{ "key": "dsh/annals", "targets": ["2026-12-09#11", ...] }]`
 2. 预览（不落盘）：`node <插件目录>/scripts/apply-project-keys.mjs mapping.json --dry-run`
-3. 落库：`... mapping.json --commit`（跑 `日志/build-index.mjs` 校验，失败自动回滚；日志目录是 git 仓库才提交，返回 commit 与回滚命令）
+3. 落库：`... mapping.json --commit`（跑 `日志/_生成器/build-index.mjs` 校验，失败自动回滚；日志目录是 git 仓库才提交，返回 commit 与回滚命令）
 4. 回滚：`git -C 日志 revert <hash>`
 
 脚本复用 `lib/project-keys.js` 的纯函数。`--cwd` 指定工作区（默认当前目录），`--message` 自定义提交信息。（原来的 `annals_keys_apply` 工具已删除，回填只走这个脚本。）

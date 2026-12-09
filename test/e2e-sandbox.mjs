@@ -151,8 +151,8 @@ check('所有写入都带了 sandboxPolicy', ctx.writes.length > 0 && ctx.writes
 check('git init 带了 sandboxPolicy', shell.calls.length > 0 && shell.calls.every((c) => c.sandboxPolicy !== undefined && c.sandboxPolicy.workspaceRoot === root), `calls=${shell.calls.length}`);
 check('日志目录已建', existsSync(join(root, '日志')), '');
 check('.gitattributes 已建', existsSync(join(root, '日志', '.gitattributes')), '');
-check('build-index.mjs 已建', existsSync(join(root, '日志', 'build-index.mjs')), '');
-check('当天日志骨架已建', existsSync(join(root, '日志', `${today}.md`)));
+check('build-index.mjs 已建', existsSync(join(root, '日志', '_生成器', 'build-index.mjs')), '');
+check('当天日志骨架已建', existsSync(join(root, '日志', today.slice(0, 7), `${today}.md`)));
 check('不创建 _文档架构.md', !existsSync(join(root, '_文档架构.md')));
 check('状态文件 state=enabled', (() => {
   const state = JSON.parse(readFileSync(join(root, '.dsh', 'log-system.json'), 'utf8'));
@@ -168,14 +168,14 @@ check('created 清单不含 _文档架构.md', !created.includes('_文档架构.
   // 夹具必须按当前格式写：0.2.0 起正文段独立成行，条目行还得带 [time=] 与 [tier=]。
   // 用旧写法（标题行程 ` —— ` 带正文）会让生成器判 FAIL，测的就不是初始化而是过期夹具。
   writeFileSync(
-    join(root, '日志', `${today}.md`),
+    join(root, '日志', today.slice(0, 7), `${today}.md`),
     `# ${today}\n\n1. [time=00:00:00][tier=A] **测试条目**\n\n   正文：端到端验证。\n`,
     'utf8',
   );
   let exitCode = -1;
   let output = '';
   try {
-    output = execFileSync(process.execPath, [join(root, '日志', 'build-index.mjs')], {
+    output = execFileSync(process.execPath, [join(root, '日志', '_生成器', 'build-index.mjs')], {
       cwd: root,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -195,7 +195,7 @@ check('created 清单不含 _文档架构.md', !created.includes('_文档架构.
 // 3b. annals_write：真实追加一条，并真跑 build-index（不是 mock）
 // ---------------------------------------------------------------------------
 {
-  const logPath = join(root, '日志', `${today}.md`);
+  const logPath = join(root, '日志', today.slice(0, 7), `${today}.md`);
   const report = await writeLogEntry(ctx, root, { id: 'e2e-session' }, {
     title: '写入工具条目',
     body: '端到端写入验证。',
@@ -220,7 +220,7 @@ check('created 清单不含 _文档架构.md', !created.includes('_文档架构.
 {
   const ctx2 = makeCtx();
   const second = await initWorkspace(ctx2, root, { id: 'e2e-session' });
-  check('二次初始化不覆盖已存在文件', second.kept.includes('日志/build-index.mjs'));
+  check('二次初始化不覆盖已存在文件', second.kept.includes('日志/_生成器/build-index.mjs'));
   check('二次初始化不重复 git init', second.created.every((p) => p !== '日志/.git'));
 }
 
