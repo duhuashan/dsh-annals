@@ -517,8 +517,10 @@ for (const fobj of files) {
       const to = s + 1 < entryStarts.length ? entryStarts[s + 1] : tailIdx;
       const fm = FMT_FIELD.exec(lines2[from]);
       if (fm && fm[1] === 'v3' && V3_ENTRY.test(lines2[from])) {
-        v3title[from + 1] = true; // 标题行（**标题**），单独标记，不计入正文
-        for (let j = from + 2; j < to; j++) v3[j] = true;
+        let ts = from + 1;
+        while (ts < to && lines2[ts].trim() === "") ts += 1;
+        v3title[ts] = true; // 标题行（**标题**，可与上方隔一空行），单独标记，不计入正文
+        for (let j = from + 1; j < to; j++) v3[j] = true;
       }
     }
   }
@@ -631,7 +633,9 @@ for (const fobj of files) {
     if (!hit) {
       const vh = V3_ENTRY.exec(line);
       if (vh && /\[fmt=v3\]/.test(line)) {
-        const tl = /^\s*\*\*(.+?)\*\*\s*$/.exec(lines2[i + 1] ?? '');
+        let ts = i + 1;
+        while (ts < tailIdx && lines2[ts].trim() === "") ts += 1;
+        const tl = /^\s*\*\*(.+?)\*\*\s*$/.exec(lines2[ts] ?? '');
         hit = ENTRY.exec(line + ' **' + (tl ? tl[1].trim() : '') + '**');
       }
     }
@@ -939,6 +943,7 @@ for (const fobj of files) {
   // 未归类行的身份本来就未定，拿它去判空行位置只会连出一串假报。
   for (let i = 0; i < tailIdx; i++) {
     if (kinds[i] !== 'blank') continue;
+    if (v3[i]) continue; // v3 自由正文块内的空行不参与 v2 空行位置校验
     if (v3[i]) continue; // v3 自由正文块内不校验空行位置
     if (i === 0) {
       errors.push(`${file}:1 文件开头的空行（首部不许有空行）`);
@@ -983,6 +988,7 @@ for (const fobj of files) {
   // 「正文段」这个结构当场失效，而生成器一声不响。
   // 判据与上面完全对称：相邻两行若是 BLANK_OK 里的组合，中间必须恰好一个空行。
   for (let i = 0; i + 1 < tailIdx; i++) {
+    if (v3[i] || v3[i + 1] || v3title[i] || v3title[i + 1]) continue; // v3 块内不计
     if (v3[i] || v3[i + 1]) continue; // v3 自由正文块不强制空行
     if (kinds[i] === 'title' || kinds[i + 1] === 'title') continue; // 标题行不参与空行配对
     if (kinds[i] === 'blank' || kinds[i] === 'unclassified') continue;
