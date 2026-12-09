@@ -267,7 +267,7 @@ node --test test/docs.test.mjs           # 文档一致性（行数/计数/锚�
 - **状态是工作区级的**。同一工作区多个会话共享一个状态文件，不同工作区互不影响。
 - **工作区自带同名技能会盖过插件版**。DSH 的技能优先级是「工作区 `.dsh\skills`（rank 100）高于插件运行时注册（rank 250）」。想让插件版成为唯一来源，就别在工作区放 `.dsh\skills\annals\SKILL.md`。
 - **提醒不进 GUI 对话流**。它走 `agent.steer()`，不会变成对话气泡。想确认提醒发生过，看会话记录里 `source.kind === "annals"` 的消息，或从下一轮行为反推。
-- **日志目录名固定为 `日志`（v0.9 起正文按月放 `日志\YYYY-MM\YYYY-MM-DD.md`，系统件在 `日志\_生成器\`）**。插件按 `日志\build-index.mjs`、`日志\YYYY-MM-DD.md` 定位，改成 `logs` 会被判「未启用」，得重新初始化。
+- **日志目录名固定为 `日志`（v0.9 起正文按月放 `日志\YYYY-MM\YYYY-MM-DD.md`，系统件在 `日志\_生成器\`）**。插件按 `日志\_生成器\build-index.mjs`、`日志\YYYY-MM\YYYY-MM-DD.md`（及版本戳 `日志\.annals-version.json`）定位，改成 `logs` 会被判「未启用」，得重新初始化。
 - **拒绝只停主动询问，不锁死**。拒绝后插件完全静默；反悔时 `annals_init(enabled=true)` 照常初始化。
 - **`annals_links` 会截断带空格的 Windows 路径**。`` `D:\Program Files\DSH\DSH.exe` `` 被解析成 `Files\DSH\DSH.exe`。反引号里的路径没有引号可配对，按空格取「最后一个带扩展名的片段」时会把前面的目录丢掉。要精确引用，别让路径带空格。
 - **`annals_links` 不校验引用是否还有效**。日志是历史快照，当时确实存在就够了。代价是文件改名或删除后，反查仍会列出那些引用，读的时候自己留意。

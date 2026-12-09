@@ -1204,7 +1204,7 @@ test('annals_write：默认注册，写入一条并落 CRLF、生成器后退出
   );
   assert.match(report, /已写入/);
 
-  const file = join(root, '日志', `${localDate()}.md`);
+  const file = join(root, '日志', localDate().slice(0, 7), `${localDate()}.md`); // 严写：按月布局
   const text = readFileSync(file, 'utf8');
   assert.match(text, /1\. \[id=[0-9a-f]{8}\] \[time=01:02:03\]\[tier=A\]\[fmt=v3\]\r?\n\r?\n\s+\*\*标题甲\*\*/, '条目行');
   assert.ok(text.includes('\r\n'), '行尾应为 CRLF');
@@ -1243,7 +1243,7 @@ test('annals_write：提交失败时条目保留、报告降级不抛错', async
   const ctx = makeCtx(root);
   apply(ctx, {});
   const tool = ctx.registered.tools.find((x) => x.name === 'annals_write');
-  const file = join(root, '日志', `${localDate()}.md`);
+  const file = join(root, '日志', localDate().slice(0, 7), `${localDate()}.md`); // 严写：按月布局
   // 生成器成功，但 git commit 失败。
   const realExecute = ctx.shell.execute;
   ctx.shell.execute = async (spec) => {
@@ -1292,7 +1292,7 @@ test('annals_write：build-index 非 0 时回滚本条', async (t) => {
   apply(ctx, {});
   const tool = ctx.registered.tools.find((x) => x.name === 'annals_write');
   const agent = makeAgent({ header: {} });
-  const file = join(root, '日志', `${localDate()}.md`);
+  const file = join(root, '日志', localDate().slice(0, 7), `${localDate()}.md`); // 严写：按月布局
 
   await tool.execute({ title: '第一条', body: 'ok', time: '00:00:01' }, { agent });
   const before = readFileSync(file, 'utf8');
