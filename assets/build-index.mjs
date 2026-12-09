@@ -629,7 +629,7 @@ for (const file of files) {
       }
       lastNum = Math.max(lastNum, num);
       lastEntryLine = i;
-      entries.push({ date: dateFromName, file, line: i + 1, num, title, time, tier });
+      entries.push({ date: dateFromName, file, line: i + 1, num, title, time, tier, project });
       continue;
     }
 
@@ -1007,7 +1007,7 @@ for (const month of months) {
       // 日期、时刻、档位各自加方括号：三列都是定宽骨架，括起来才一眼分得清哪段是什么，
       // 也不会跟标题里的字黏在一起。日期不带年份 —— 上面已经有 `## 2026-10` 分组头了。
       out.push(
-        `- [${date.slice(5)}] [${e.time || '--:--:--'}] [${e.tier || '?'}]  ${e.title} · 日志\\${e.file} 第 ${e.num} 条`,
+        `- [${date.slice(5)}] [${e.time || '--:--:--'}] [${e.tier || '?'}]${e.project ? ` [@${e.project}]` : ''}  ${e.title} · 日志\\${e.file} 第 ${e.num} 条`,
       );
     }
   }

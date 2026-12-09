@@ -143,8 +143,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 | `annals_links` | 按关系找：知道是哪一条，看它引了谁、谁引了它 | 改文件前想知道以前哪些条目碰过它 |
 | `annals_ignore` | 把「别的插件在自动写」的目录加进工作区忽略清单 | 某个目录总被误报成「你改过工作区」时 |
 | `annals_write` | 按固定骨架写一条日志：自动取时间、算编号与档位、转 CRLF、跑生成器校验、失败回滚 | 模型判断「该记」之后，想少出错地落盘时 |
-| `annals_keys_review` | 审视未归类条目，按条数列出标题候选供 AI 判项目归属（只列不写） | 要按项目整理历史日志、看有哪些持续项目没归类时 |
-| `annals_keys_apply` | 把 AI 定好的 {键 → 条目} 机械回填 `[project=键]`：跑生成器、失败回滚、可选提交 | 审完候选、定好归属之后 |
+| `annals_keys_apply` | 把 AI 定好的 {键 → 条目} 机械回填 `[project=键]`：跑生成器、失败回滚、可选提交 | AI 定好归属、给出 mapping 之后 |
 
 `annals_query` 和 `annals_links` 分工不同。前者是「记得做过、忘了在哪」，后者是「知道是哪条、想看它牵到谁」。
 
@@ -189,7 +188,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 | `queryTool` | `true` | 注册 `annals_query` 工具 | ❌ 只能改 YAML |
 | `linksTool` | `true` | 注册 `annals_links` 工具 | ❌ 只能改 YAML |
 | `writeTool` | `true` | 注册 `annals_write` 工具（写一条、算档位、跑生成器校验、失败回滚、默认只提交当日文件；`commit:false` 可关） | ❌ 只能改 YAML |
-| `projectKeysTool` | `true` | 注册 `annals_keys_review` / `annals_keys_apply` 工具（项目键候选审阅 + 机械回填；不自动 apply） | ❌ 只能改 YAML |
+| `projectKeysTool` | `true` | 注册 `annals_keys_apply` 工具（项目键机械回填；不自动 apply，需显式 mapping） | ❌ 只能改 YAML |
 
 ### 人设页
 

@@ -40,9 +40,9 @@ test('三份文档里没有手写的源码行数标注（“NNN 行 ·”）', (
 test('工具数与 ctx.tools.register 实际注册数一致', () => {
   const idx = read('lib/index.js');
   const n = (idx.match(/ctx\.tools\.register\s*\(/g) || []).length;
-  assert.equal(n, 7, `lib/index.js 实际注册了 ${n} 个工具，文档预期 7 —— 改了工具数要同步文档`);
-  const mentioned = DOCS.some(([, t]) => /七(个|种)工具|7\s*(个|种)?\s*工具/.test(t));
-  assert.ok(mentioned, '三份文档里找不到「七个工具」的计数表述');
+  assert.equal(n, 6, `lib/index.js 实际注册了 ${n} 个工具，文档预期 6 —— 改了工具数要同步文档`);
+  const mentioned = DOCS.some(([, t]) => /六(个|种)工具|6\s*(个|种)?\s*工具/.test(t));
+  assert.ok(mentioned, '三份文档里找不到「六个工具」的计数表述');
 });
 
 test('配置字段数：Config schema 与文档总数一致', () => {
