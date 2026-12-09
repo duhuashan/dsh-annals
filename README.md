@@ -4,7 +4,7 @@
 
 给 AI 一份跟着每个工作区走的跨会话记忆。这一轮工作区真变了，收尾时落一条日志；日志旁边有一份能检索的索引，和一个独立 git 仓库。
 
-> DSH（DeepSeek Harness）插件 | 版本 0.8.1 | [Releases](https://github.com/duhuashan/dsh-annals/releases)
+> DSH（DeepSeek Harness）插件 | 版本 0.9.0 | [Releases](https://github.com/duhuashan/dsh-annals/releases)
 
 ## 为什么装它
 
@@ -44,7 +44,7 @@ AI 开一个新会话，之前的事一件不剩。上一轮定下的方案、�
 从 [Releases](https://github.com/duhuashan/dsh-annals/releases) 下载最新的 `dsh-annals-<版本>.tgz`，然后：
 
 ```powershell
-dsh plugin --profile web add C:\path\to\dsh-annals-0.8.1.tgz
+dsh plugin --profile web add C:\path\to\dsh-annals-0.9.0.tgz
 ```
 
 装完重启 DSH 生效。
@@ -80,13 +80,20 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 1. `日志\.gitattributes`：`*.md` 用 CRLF、`*.mjs` 用 LF
 2. `日志\build-index.mjs`：索引生成器，零依赖
 3. `日志\log-parse.mjs`：生成器用的解析模块
-4. `日志\YYYY-MM-DD.md`：今天的日志骨架
+4. `日志\YYYY-MM-DD.md`：今天的日志骨架（v0.9 起正文按月放 `日志\YYYY-MM\YYYY-MM-DD.md`）
 5. 在 `日志\` 里 `git init`
 6. `.dsh\log-system.json`：状态文件
 
 只碰 `日志\` 和 `.dsh\`，不在工作区根创建任何文件。
 
 > 顺带一个坑：插件跑的是裸 `git init`。全局没设 `init.defaultBranch` 时，新仓叫 `master`，想要 `main` 就自己 `git branch -m main`。
+
+### v0.9 按月布局与迁移
+
+日志正文按月放进 `日志\YYYY-MM\YYYY-MM-DD.md`；生成器 `build-index.mjs` 与解析器 `log-parse.mjs` 归到 `日志\_生成器\`；`_日志索引.md`、`_项目词表.md` 留 `日志\` 根；`日志\.annals-version.json` 是仓级版本戳。解析器双读，扁平旧布局与按月新布局都能读。
+
+老工作区一次性迁移：`node scripts/annals-migrate.mjs --cwd <工作区>` 先看 dry-run diff，确认后加 `--apply` 落盘——事务式，任一步失败整体回滚，并顺带把日志正文里的旧锚点改成新路径。新增 `[id=]` 稳定 id 与方括号字段注册表：未知字段名会在索引生成时报 WARN，不再静默。
+
 
 ### 干活的时候：三条提醒
 
@@ -256,7 +263,7 @@ node --test test/docs.test.mjs           # 文档一致性（行数/计数/锚�
 - **状态是工作区级的**。同一工作区多个会话共享一个状态文件，不同工作区互不影响。
 - **工作区自带同名技能会盖过插件版**。DSH 的技能优先级是「工作区 `.dsh\skills`（rank 100）高于插件运行时注册（rank 250）」。想让插件版成为唯一来源，就别在工作区放 `.dsh\skills\annals\SKILL.md`。
 - **提醒不进 GUI 对话流**。它走 `agent.steer()`，不会变成对话气泡。想确认提醒发生过，看会话记录里 `source.kind === "annals"` 的消息，或从下一轮行为反推。
-- **日志目录名固定为 `日志`**。插件按 `日志\build-index.mjs`、`日志\YYYY-MM-DD.md` 定位，改成 `logs` 会被判「未启用」，得重新初始化。
+- **日志目录名固定为 `日志`（v0.9 起正文按月放 `日志\YYYY-MM\YYYY-MM-DD.md`，系统件在 `日志\_生成器\`）**。插件按 `日志\build-index.mjs`、`日志\YYYY-MM-DD.md` 定位，改成 `logs` 会被判「未启用」，得重新初始化。
 - **拒绝只停主动询问，不锁死**。拒绝后插件完全静默；反悔时 `annals_init(enabled=true)` 照常初始化。
 - **`annals_links` 会截断带空格的 Windows 路径**。`` `D:\Program Files\DSH\DSH.exe` `` 被解析成 `Files\DSH\DSH.exe`。反引号里的路径没有引号可配对，按空格取「最后一个带扩展名的片段」时会把前面的目录丢掉。要精确引用，别让路径带空格。
 - **`annals_links` 不校验引用是否还有效**。日志是历史快照，当时确实存在就够了。代价是文件改名或删除后，反查仍会列出那些引用，读的时候自己留意。
