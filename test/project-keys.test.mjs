@@ -11,12 +11,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, cpSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { spawnSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { applyProjectKeys, projectKeySyntaxError } from '../lib/project-keys.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ASSETS = join(HERE, '..', 'assets');
+const SCRIPT = join(HERE, '..', 'scripts', 'apply-project-keys.mjs');
 
 function mkws() {
   const root = mkdtempSync(join(tmpdir(), 'annals-pk-'));
@@ -113,6 +115,42 @@ test('applyProjectKeys：目标对不上时整体不动', () => {
     assert.equal(r.ok, false);
     assert.ok(r.errors.some((e) => e.includes('找不到第 9 条')), JSON.stringify(r.errors));
     assert.equal(readFileSync(f, 'utf8'), before);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('CLI（scripts/apply-project-keys.mjs）：--dry-run 预览、退出 0、不写盘', () => {
+  const { root, dir } = mkws();
+  try {
+    cpSync(join(ASSETS, 'build-index.mjs'), join(dir, 'build-index.mjs'));
+    cpSync(join(ASSETS, 'log-parse.mjs'), join(dir, 'log-parse.mjs'));
+    const f = join(dir, '2026-12-06.md');
+    writeFileSync(f, logFile('2026-12-06', [{ time: '10:00:00', tier: 'A', title: '命令行回填' }]), 'utf8');
+    const before = readFileSync(f, 'utf8');
+    const mapFile = join(root, 'mapping.json');
+    writeFileSync(mapFile, JSON.stringify([{ key: 'dsh/annals', targets: ['2026-12-06#1'] }]), 'utf8');
+    const r = spawnSync(process.execPath, [SCRIPT, mapFile, '--cwd', root, '--dry-run'], { encoding: 'utf8' });
+    assert.equal(r.status, 0, `退出码应 0：${r.stdout}\n${r.stderr}`);
+    assert.ok(/DRY-RUN/.test(r.stdout), `应打印 DRY-RUN：${r.stdout}`);
+    assert.equal(readFileSync(f, 'utf8'), before, 'dry-run 不应改动文件');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('CLI（scripts/apply-project-keys.mjs）：真回填写入 [project=键] 且退出 0', () => {
+  const { root, dir } = mkws();
+  try {
+    cpSync(join(ASSETS, 'build-index.mjs'), join(dir, 'build-index.mjs'));
+    cpSync(join(ASSETS, 'log-parse.mjs'), join(dir, 'log-parse.mjs'));
+    const f = join(dir, '2026-12-07.md');
+    writeFileSync(f, logFile('2026-12-07', [{ time: '09:00:00', tier: 'A', title: '真写一条' }]), 'utf8');
+    const mapFile = join(root, 'mapping.json');
+    writeFileSync(mapFile, JSON.stringify([{ key: 'dsh', targets: ['2026-12-07#1'] }]), 'utf8');
+    const r = spawnSync(process.execPath, [SCRIPT, mapFile, '--cwd', root], { encoding: 'utf8' });
+    assert.equal(r.status, 0, `退出码应 0：${r.stdout}\n${r.stderr}`);
+    assert.ok(/\[project=dsh\]/.test(readFileSync(f, 'utf8')), '应写入 project');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
