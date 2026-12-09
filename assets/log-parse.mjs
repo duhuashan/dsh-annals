@@ -73,17 +73,15 @@ export const FMT_FIELD = /\[fmt=([^\]]*)\]/;
 // 与 v2 区分：v2 的标题在同一行（`N. [字段] **标题**`），v3 标题另起一行。
 export const V3_ENTRY = /^(\d+)\.\s+(?:\[[a-z][a-z0-9-]*=[^\]]*\]\s*)+$/;
 
-// 方括号字段注册表：核心键 time/tier/project，迁移补的 id，以及 2026-12 结构层
-// 改造新增的多值元数据键（可重复出现，解析时同名聚合为列表）：
-//   tag        标签（可多个）
-//   attach     附件/关联文件路径（可多个）
+// 方括号字段注册表：核心键 time/tier/project，迁移补的 id，格式标记 fmt；
+// 多值元数据键只剩 ref / supersedes（可重复出现，解析时同名聚合为列表）：
 //   ref        指向其它条目/文档的引用（可多个）
 //   supersedes 本条取代的旧条目 id（可多个）
-//   related     相关条目 id（可多个）
+// （tag/attach/related 已于 2026-12-09 移除：无消费端、易沦为自由文本噪声。）
 // 未知键过去被当「预留」静默吞掉，现在由 build-index 报 WARN（拼错的 `[tierr=]` 不再无声消失）。
 export const KNOWN_FIELD_KEYS = new Set([
   'time', 'tier', 'project', 'id', 'fmt',
-  'tag', 'attach', 'ref', 'supersedes', 'related',
+  'ref', 'supersedes',
 ]);
 const FIELD_TOKEN = /\[([a-z][a-z0-9-]*)=([^\]]*)\]/g;
 
@@ -103,8 +101,8 @@ export function unknownFieldKeys(line) {
 
 /**
  * 收集一行里所有方括号字段的 key→值数组（**同名键聚合为列表**，用于多值元数据）。纯函数。
- * 例：`2. [time=…][tag=infra][tag=monitor][attach=a.mjs] **t**`
- *   → { time:['…'], tag:['infra','monitor'], attach:['a.mjs'] }
+ * 例：`2. [time=…][ref=x][ref=y][supersedes=z] **t**`
+ *   → { time:['…'], ref:['x','y'], supersedes:['z'] }
  * @param {string} line
  * @returns {Record<string, string[]>}
  */
