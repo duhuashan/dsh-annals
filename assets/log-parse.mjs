@@ -51,6 +51,45 @@ export const TIME_SHAPE = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/;
 export const TIER_FIELD = /\[tier=([^\]]*)\]/;
 export const TIER_SHAPE = /^[ABC]$/;
 
+// 项目键：条目行里可选的 `[project=KEY]`，放在 `[tier=]` 之后。缺省或空 = 未归类。
+// 值必须能在 `日志\_项目词表.md` 里找到（成员校验在 build-index.mjs 里做）。
+// 这里只给词法与词表解析，不判「词表里到底有没有这个键」—— 那是校验方的事。
+export const PROJECT_FIELD = /\[project=([^\]]*)\]/;
+
+/** 词表键的归一化：去首尾空白、转小写、压掉内部空白。成员判定两边都用它。 */
+export const normVocabKey = (s) => String(s ?? '').trim().toLowerCase().replace(/\s+/g, '');
+
+/**
+ * 解析 `日志\_项目词表.md` 的一张 markdown 表。**纯函数**：不读文件、不校验、不写。
+ *
+ * 期望形态（表头行与分隔行自动跳过）：
+ *   | 键 | 别名 | 一句话 |
+ *   | --- | --- | --- |
+ *   | annals | 日志系统,日志 | ... |
+ *
+ * @param {string} text 词表文件全文。
+ * @returns {{rows: {key:string, aliases:string[], desc:string}[], normalized: Set<string>}}
+ *   `normalized` 是「键 + 全部别名」归一化后的集合，成员校验直接拿它判。
+ */
+export function parseVocab(text) {
+  const rows = [];
+  const normalized = new Set();
+  for (const raw of String(text ?? '').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line.startsWith('|')) continue;
+    const cells = line.replace(/^\|/, '').replace(/\|$/, '').split('|').map((s) => s.trim());
+    if (cells.length === 0) continue;
+    const key = cells[0];
+    if (!key || /^[-: ]+$/.test(key)) continue; // 分隔行 |---|---|
+    if (/^(键|key)$/i.test(key)) continue; // 表头
+    const aliases = String(cells[1] ?? '').split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+    rows.push({ key, aliases, desc: String(cells[2] ?? '') });
+    normalized.add(normVocabKey(key));
+    for (const a of aliases) normalized.add(normVocabKey(a));
+  }
+  return { rows, normalized };
+}
+
 // 三档详略的字数边界。技能正文 §2.3 写的是同一组数字 —— 改一处必须改两处，
 // 没有第二份定义（这里算，正文只是照抄给模型看）。
 // 两个都是**上限**，比较符都用 `<=`：原来写成 A_MAX 600 / C_MIN 1501，一个配 `<=`
@@ -121,7 +160,7 @@ export function lightKinds(lines) {
  *
  * @param {string} text 日志文件全文。
  * @returns {{lines: string[], kinds: string[], entries: object[]}}
- *   entries 每项：`{ num, line, title, time, tier, chars, body, items, fence }`
+ *   entries 每项：`{ num, line, title, time, tier, project, chars, body, items, fence }`
  *   —— `body` / `items` / `fence` 都是原始行（不含行尾换行）。
  */
 export function parseLog(text) {
@@ -142,12 +181,14 @@ export function parseLog(text) {
       const m = ENTRY.exec(lines[i]);
       const tm = TIME_FIELD.exec(lines[i]);
       const tr = TIER_FIELD.exec(lines[i]);
+      const pm = PROJECT_FIELD.exec(lines[i]);
       cur = {
         num: Number(m[1]),
         line: i + 1,
         title: m[2].trim(),
         time: tm ? tm[1] : '',
         tier: tr ? tr[1] : '',
+        project: pm ? pm[1] : '',
         chars: 0,
         body: [],
         items: [],
