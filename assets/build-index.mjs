@@ -1,9 +1,9 @@
 // 从工作区根的 `日志\` 生成 `_日志索引.md`。
-// 用法：node 日志\build-index.mjs                  # 先尝试修复，再校验，再写最近 100 条
-//       node 日志\build-index.mjs --no-fix         # 只校验 + 写索引，不碰日志文件
-//       node 日志\build-index.mjs --explain        # 只报每行归属的行类型，不写索引
-//       node 日志\build-index.mjs --max-entries N  # 改默认窗口条数（默认 100）
-//       node 日志\build-index.mjs --all            # 全量写索引
+// 用法：node 日志\_生成器\build-index.mjs                  # 先尝试修复，再校验，再写最近 100 条
+//       node 日志\_生成器\build-index.mjs --no-fix         # 只校验 + 写索引，不碰日志文件
+//       node 日志\_生成器\build-index.mjs --explain        # 只报每行归属的行类型，不写索引
+//       node 日志\_生成器\build-index.mjs --max-entries N  # 改默认窗口条数（默认 100）
+//       node 日志\_生成器\build-index.mjs --all            # 全量写索引
 // 零依赖。
 //
 // 三个入口的分工：
@@ -101,7 +101,7 @@ function hasMdFile(dir) {
 
 // 工作区锚点就是脚本自己：只认两种合法位置，别处一律报错。
 // 不猜、不错建 —— 脚本被挪到无关目录时立刻失败，而不是把索引写到某个碰巧有 日志\ 的目录。
-//   A. <工作区>\日志\build-index.mjs  → 工作区根 = 上级目录
+//   A. <工作区>\日志\_生成器\build-index.mjs  → 工作区根 = 上级目录
 //   B. <工作区>\build-index.mjs       → 工作区根 = 自己所在目录
 let WORK_ROOT = null;
 let LOG_DIR = null;
@@ -110,7 +110,7 @@ if (basename(SELF_DIR) === '日志' && hasMdFile(SELF_DIR)) {
   WORK_ROOT = dirname(SELF_DIR);
   LOG_DIR = SELF_DIR;
   baseCase = 'A';
-} else if (basename(SELF_DIR) === '_生成器' && basename(dirname(SELF_DIR)) === '日志' && hasMdFile(dirname(SELF_DIR))) {
+} else if (basename(SELF_DIR) === '_生成器' && basename(dirname(SELF_DIR)) === '日志') {
   // v2 托管布局：生成器在 <工作区>\日志\_生成器\build-index.mjs，日志正文在其父目录 日志\。
   LOG_DIR = dirname(SELF_DIR);
   WORK_ROOT = dirname(LOG_DIR);
@@ -123,8 +123,9 @@ if (basename(SELF_DIR) === '日志' && hasMdFile(SELF_DIR)) {
 
 if (!WORK_ROOT) {
   console.error('找不到工作区。build-index.mjs 只允许放在：');
-  console.error('  1) <工作区>\\日志\\build-index.mjs');
-  console.error('  2) <工作区>\\build-index.mjs');
+  console.error('  1) <工作区>\\日志\\_生成器\\build-index.mjs  (v2 默认布局)');
+  console.error('  2) <工作区>\\日志\\build-index.mjs  (v1 扁平布局)');
+  console.error('  3) <工作区>\\build-index.mjs');
   console.error(`当前：${SELF_DIR}`);
   console.error('工作区必须包含 日志\\ 目录，且其中至少一个 .md 文件。');
   process.exit(1);
@@ -1096,7 +1097,7 @@ const months = [...byMonth.keys()].sort().reverse();
 const out = [];
 out.push('# 日志索引');
 out.push('');
-out.push('> 自动生成，勿手改。生成：`node 日志\\build-index.mjs`');
+out.push('> 自动生成，勿手改。生成：`node 日志\\_生成器\\build-index.mjs`');
 out.push('');
 if (cutoffDate) {
   out.push(

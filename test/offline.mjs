@@ -399,8 +399,8 @@ test('initWorkspace 建齐文件、幂等、不覆盖用户改动', async (t) =>
 
   const first = await initWorkspace(ctx, root, { id: 'offline-session' });
   assert.ok(existsSync(join(root, '日志', '.gitattributes')));
-  assert.ok(existsSync(join(root, '日志', 'build-index.mjs')));
-  assert.ok(existsSync(join(root, '日志', `${today}.md`)));
+  assert.ok(existsSync(join(root, '日志', '_生成器', 'build-index.mjs')));
+  assert.ok(existsSync(join(root, '日志', today.slice(0, 7), `${today}.md`)));
   assert.ok(existsSync(join(root, '.dsh', 'log-system.json')));
   // 初始化只碰 日志\ 和 .dsh\：不往工作区根创建任何文档架构文件
   assert.ok(!existsSync(join(root, '_文档架构.md')), '初始化不应创建 _文档架构.md');
@@ -420,14 +420,14 @@ test('initWorkspace 建齐文件、幂等、不覆盖用户改动', async (t) =>
   assert.ok(first.created.includes('日志/.gitattributes'));
 
   // 用户改过的生成器不能被覆盖
-  writeFileSync(join(root, '日志', 'build-index.mjs'), '// user-modified', 'utf8');
+  writeFileSync(join(root, '日志', '_生成器', 'build-index.mjs'), '// user-modified', 'utf8');
   const second = await initWorkspace(ctx, root, { id: 'offline-session' });
-  assert.equal(readFileSync(join(root, '日志', 'build-index.mjs'), 'utf8'), '// user-modified');
-  assert.ok(second.kept.includes('日志/build-index.mjs'));
+  assert.equal(readFileSync(join(root, '日志', '_生成器', 'build-index.mjs'), 'utf8'), '// user-modified');
+  assert.ok(second.kept.includes('日志/_生成器/build-index.mjs'));
   // 已有 .git 就不重复 init
   assert.equal(ctx.shell.calls.length, 1);
   // 当天的日志骨架也不能被重写
-  assert.ok(second.kept.includes(`日志/${today}.md`));
+  assert.ok(second.kept.includes(`日志/${today.slice(0, 7)}/${today}.md`));
 });
 
 // ---------------------------------------------------------------------------
@@ -1091,7 +1091,7 @@ test('annals_init(enabled=true)：初始化并让本会话可提醒', async (t) 
   const report = await tool.execute({ enabled: true }, { agent });
 
   assert.match(report, /日志系统已在本工作区启用/);
-  assert.ok(existsSync(join(root, '日志', 'build-index.mjs')));
+  assert.ok(existsSync(join(root, '日志', '_生成器', 'build-index.mjs')));
 
   emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
   writeFileSync(join(root, 'a.txt'), 'x\n', 'utf8');
@@ -1114,7 +1114,7 @@ test('annals_init 一次调用全办好：首条日志 + 空词表 + 跑生成�
   assert.match(report, /首条日志/);
 
   // 首条日志已落地、是 A 档、标题正确
-  const logText = readFileSync(join(root, '日志', `${today}.md`), 'utf8');
+  const logText = readFileSync(join(root, '日志', today.slice(0, 7), `${today}.md`), 'utf8');
   assert.match(logText, /1\. \[id=[0-9a-f]{8}\] \[time=\d{2}:\d{2}:\d{2}\]\[tier=A\]\[fmt=v3\]\r?\n\r?\n\s+\*\*本工作区启用日志系统\*\*/);
   // 空词表已建、含表头
   const vocab = readFileSync(join(root, '日志', '_项目词表.md'), 'utf8');
@@ -1130,7 +1130,7 @@ test('annals_init 一次调用全办好：首条日志 + 空词表 + 跑生成�
 
   // 幂等：再调一次不重复写首条
   await tool.execute({ enabled: true }, { agent: makeAgent({ header: {} }) });
-  const logText2 = readFileSync(join(root, '日志', `${today}.md`), 'utf8');
+  const logText2 = readFileSync(join(root, '日志', today.slice(0, 7), `${today}.md`), 'utf8');
   const numEntries = (logText2.match(/^\d+\. \[id=/gm) || []).length;
   assert.equal(numEntries, 1, '重复初始化不应重复写首条');
 });
@@ -2016,7 +2016,7 @@ test('官方清单看不见 shell 写的日志 → 靠 mtime 认出来，别催�
   });
   await initWorkspace(ctx, root);
   apply(ctx, {});
-  const logFile = join(root, '日志', `${localDate()}.md`);
+  const logFile = join(root, '日志', localDate().slice(0, 7), `${localDate()}.md`);
 
   const session = {
     id: 'session-offline',
@@ -2234,7 +2234,7 @@ test('写日志用关键词认不出的写法，靠 mtime 也能认出来', asyn
   const ctx = makeCtx(root);
   await initWorkspace(ctx, root);
   apply(ctx, {});
-  const logFile = join(root, '日志', `${localDate()}.md`);
+  const logFile = join(root, '日志', localDate().slice(0, 7), `${localDate()}.md`);
 
   const session = { header: { origin: 'primary' } };
   const agent = makeAgent(session);
@@ -2265,7 +2265,7 @@ test('只读过日志、没写 → 仍然催写', async (t) => {
   const ctx = makeCtx(root);
   await initWorkspace(ctx, root);
   apply(ctx, {});
-  const logFile = join(root, '日志', `${localDate()}.md`);
+  const logFile = join(root, '日志', localDate().slice(0, 7), `${localDate()}.md`);
 
   const session = { header: { origin: 'primary' } };
   const agent = makeAgent(session);
@@ -2296,7 +2296,7 @@ test('写了又还原：git 里看不出、mtime 变了，仍判成写过', asyn
   const ctx = makeCtx(root);
   await initWorkspace(ctx, root);
   apply(ctx, {});
-  const logFile = join(root, '日志', `${localDate()}.md`);
+  const logFile = join(root, '日志', localDate().slice(0, 7), `${localDate()}.md`);
 
   const session = { header: { origin: 'primary' } };
   const agent = makeAgent(session);
