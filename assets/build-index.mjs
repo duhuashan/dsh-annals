@@ -58,6 +58,7 @@ import {
   ID_FIELD,
   ID_SHAPE,
   unknownFieldKeys,
+  collectFields,
   FMT_FIELD,
 } from './log-parse.mjs';
 
@@ -737,8 +738,9 @@ for (const fobj of files) {
       }
       lastNum = Math.max(lastNum, num);
       lastEntryLine = i;
+      const cf = collectFields(hit[0]);
       const fmtv = V3_ENTRY.test(line) && /\[fmt=v3\]/.test(line) ? 'v3' : '';
-      entries.push({ date: dateFromName, file, line: i + 1, num, title, time, tier, project, id, fmt: fmtv });
+      entries.push({ date: dateFromName, file, line: i + 1, num, title, time, tier, project, id, fmt: fmtv, ref: cf.ref || [], supersedes: cf.supersedes || [] });
       continue;
     }
 
@@ -1017,6 +1019,24 @@ for (const fobj of files) {
   }
 }
 
+// 悬空关系：ref/supersedes 里的 id 指向本库不存在的条目。只 WARN 不 FAIL（旧条目可无 [id=]）。
+{
+  const idSet = new Set(entries.map((e) => e.id).filter(Boolean));
+  const seenDangle = new Set();
+  for (const e of entries) {
+    for (const key of ['ref', 'supersedes']) {
+      for (const v of e[key] || []) {
+        if (!/^[0-9a-f]{6,16}$/.test(v)) continue;
+        if (idSet.has(v)) continue;
+        const dk = `${e.file}:${e.line}:${key}:${v}`;
+        if (seenDangle.has(dk)) continue;
+        seenDangle.add(dk);
+        warnings.push(`${e.file}:${e.line} 第 ${e.num} 条的 [${key}=${v}] 指向的 id 在本库不存在（悬空引用）`);
+      }
+    }
+  }
+}
+
 // 档位分布按**声明**统计（声明与实测不一致的已在上面的循环里 FAIL，所以两者恒等）。
 // 只统计、不判定：2026-10-22 曾取消过一条 20,000 字符的长度 WARN，理由是
 // 「历史文件一旦超线就永久报警、修不掉，只会训练出对 WARN 的麻木」。那条理由
@@ -1121,7 +1141,7 @@ for (const month of months) {
       // 日期、时刻、档位各自加方括号：三列都是定宽骨架，括起来才一眼分得清哪段是什么，
       // 也不会跟标题里的字黏在一起。日期不带年份 —— 上面已经有 `## 2026-10` 分组头了。
       out.push(
-        `- [${date.slice(5)}] [${e.time || '--:--:--'}] [${e.tier || '?'}]${e.project ? ` [@${e.project}]` : ''}  ${e.title} · 日志\\${e.file} 第 ${e.num} 条`,
+        `- [${date.slice(5)}] [${e.time || '--:--:--'}] [${e.tier || '?'}]${e.project ? ` [@${e.project}]` : ''}  ${e.title}${e.ref && e.ref.length ? ` ↪${e.ref.length}` : ''}${e.supersedes && e.supersedes.length ? ` ⟲${e.supersedes.length}` : ''} · 日志\\${e.file} 第 ${e.num} 条`,
       );
     }
   }
