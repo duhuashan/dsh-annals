@@ -30,7 +30,7 @@
 // 其中 W = 编号位数 + 2（`1. ` → 3 空格，`10. ` → 4 空格）。
 // 归不进这 6 类的行一律 FAIL「未归类行」—— 这是「每一行都有定义」的机器保证。
 
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 // 词法定义只有一份，在 log-parse.mjs —— 检索、看板、一致性测试都读同一份。
@@ -55,6 +55,9 @@ import {
   PROJECT_FIELD,
   parseVocab,
   normVocabKey,
+  ID_FIELD,
+  ID_SHAPE,
+  unknownFieldKeys,
 } from './log-parse.mjs';
 
 const SELF_DIR = dirname(fileURLToPath(import.meta.url));
@@ -105,6 +108,11 @@ let baseCase = null;
 if (basename(SELF_DIR) === '日志' && hasMdFile(SELF_DIR)) {
   WORK_ROOT = dirname(SELF_DIR);
   LOG_DIR = SELF_DIR;
+  baseCase = 'A';
+} else if (basename(SELF_DIR) === '_生成器' && basename(dirname(SELF_DIR)) === '日志' && hasMdFile(dirname(SELF_DIR))) {
+  // v2 托管布局：生成器在 <工作区>\日志\_生成器\build-index.mjs，日志正文在其父目录 日志\。
+  LOG_DIR = dirname(SELF_DIR);
+  WORK_ROOT = dirname(LOG_DIR);
   baseCase = 'A';
 } else if (hasMdFile(join(SELF_DIR, '日志'))) {
   WORK_ROOT = SELF_DIR;
@@ -285,19 +293,53 @@ function repairLog(lines, tailIdx) {
 // 文件名必须是 YYYY-MM-DD.md。不合规范的**不静默跳过** —— 整份日志会被吞掉，
 // 一条都不会进索引，而且什么信号都没有。判据只看「像不像日期」：完全不相关的
 // 说明文件（README.md 之类）放过，日期形状的（2026-10-22-补充.md、20261022.md）报。
+//
+// v2 布局双读：既认扁平 `<日志>\YYYY-MM-DD.md`，也认按月 `<日志>\YYYY-MM\YYYY-MM-DD.md`。
+// 子目录只认 `YYYY-MM` 形状（月份目录）；`.`/`_` 开头的（.git、_生成器 等系统目录）整体跳过。
+// `files` 每项 `{ rel, name }`：`rel` 是相对 LOG_DIR 的路径（用于消息与索引锚点），`name` 是纯文件名。
+const DATE_NAME = /^\d{4}-\d{2}-\d{2}\.md$/;
 const DATE_LIKE = /^\d{4}[-_]?\d{2}[-_]?\d{2}/;
 const files = [];
-for (const name of readdirSync(LOG_DIR)) {
-  if (!/\.md$/i.test(name)) continue;
-  if (/^\d{4}-\d{2}-\d{2}\.md$/.test(name)) {
-    files.push(name);
-    continue;
+function collectFromDir(dir, relPrefix) {
+  let names;
+  try {
+    names = readdirSync(dir);
+  } catch (err) {
+    warnings.push(`${relPrefix || '日志'}: 目录读不出来 —— ${err.code || err.name}`);
+    return;
   }
-  if (DATE_LIKE.test(name)) {
-    errors.push(`${name}: 文件名不合规范，整份日志不会进索引（应为 YYYY-MM-DD.md）`);
+  for (const name of names) {
+    const full = join(dir, name);
+    let st;
+    try {
+      st = statSync(full);
+    } catch {
+      continue;
+    }
+    if (st.isDirectory()) {
+      if (name.startsWith('.') || name.startsWith('_')) continue; // .git / _生成器 / 系统目录
+      if (/^\d{4}-\d{2}$/.test(name)) {
+        collectFromDir(full, `${relPrefix}${name}\\`);
+        continue;
+      }
+      if (DATE_NAME.test(name)) {
+        files.push({ rel: relPrefix + name, name }); // 同名目录：留给后面读文件时报「这是个目录」
+        continue;
+      }
+      continue; // 其它非月份子目录不递归（避免把无关目录当日志）
+    }
+    if (!/\.md$/i.test(name)) continue;
+    if (DATE_NAME.test(name)) {
+      files.push({ rel: relPrefix + name, name });
+      continue;
+    }
+    if (DATE_LIKE.test(name)) {
+      errors.push(`${relPrefix}${name}: 文件名不合规范，整份日志不会进索引（应为 YYYY-MM-DD.md）`);
+    }
   }
 }
-files.sort();
+collectFromDir(LOG_DIR, '');
+files.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
 
 // 项目键词表 = 历史日志里出现过的 project 值的去重汇总（供 AI 归队参考、供检索分组）。
 // 它不再是准入白名单：条目里的 `[project=KEY]` 只校验语法，合法即放行；词表里没有的键
@@ -358,8 +400,9 @@ if (baseCase === 'B') {
   }
 }
 
-for (const file of files) {
-  const dateFromName = basename(file, '.md');
+for (const fobj of files) {
+  const file = fobj.rel;
+  const dateFromName = basename(fobj.name, '.md');
   const fullPath = join(LOG_DIR, file);
   const firstEntryIdx = entries.length;
 
@@ -599,6 +642,17 @@ for (const file of files) {
         }
       }
 
+      // 稳定 id（可选）：形状不合法只 WARN（迁移补的；旧条目不强制）。
+      const idm = ID_FIELD.exec(hit[0]);
+      const id = idm ? idm[1] : '';
+      if (idm && !ID_SHAPE.test(id)) {
+        warnings.push(`${file}:${i + 1} 第 ${num} 条的 [id=${id}] 形状不合法（应为 6-16 位小写十六进制）`);
+      }
+      // 方括号字段注册表：未知键不再静默当「预留」，报一次 WARN（多半是拼错）。
+      for (const u of unknownFieldKeys(hit[0])) {
+        warnings.push(`${file}:${i + 1} 第 ${num} 条出现未知方括号字段 [${u}=…]（已知 time/tier/project/id）；拼错的会被当预留静默吞掉，请改对或删掉`);
+      }
+
       // 标题只有空白：`(.+?)` 允许纯空格，`trim()` 之后就成空串，索引里会多出一条
       // 「- 10-22   · 日志\2026-10-22.md:3」—— 一条没有标题的条目。
       // 真空 `****` 反而进不来（被 `\s*$` 挡下、落到「条目未加粗」那条），所以只查这一种。
@@ -629,7 +683,7 @@ for (const file of files) {
       }
       lastNum = Math.max(lastNum, num);
       lastEntryLine = i;
-      entries.push({ date: dateFromName, file, line: i + 1, num, title, time, tier, project });
+      entries.push({ date: dateFromName, file, line: i + 1, num, title, time, tier, project, id });
       continue;
     }
 
