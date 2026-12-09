@@ -246,6 +246,7 @@ export function parseLog(text) {
       const tr3 = TIER_FIELD.exec(lines[i]);
       const pm3 = PROJECT_FIELD.exec(lines[i]);
       const idm3 = ID_FIELD.exec(lines[i]);
+      const cf3 = collectFields(lines[i]);
       cur = {
         num: Number(v3m[1]),
         line: i + 1,
@@ -255,6 +256,8 @@ export function parseLog(text) {
         project: pm3 ? pm3[1] : '',
         id: idm3 ? idm3[1] : '',
         fmt: 'v3',
+        ref: cf3.ref || [],
+        supersedes: cf3.supersedes || [],
         chars: 0,
         body: [],
         items: [],
@@ -271,6 +274,7 @@ export function parseLog(text) {
       const pm = PROJECT_FIELD.exec(lines[i]);
       const idm = ID_FIELD.exec(lines[i]);
       const fm = FMT_FIELD.exec(lines[i]);
+      const cfv = collectFields(lines[i]);
       cur = {
         num: Number(m[1]),
         line: i + 1,
@@ -280,6 +284,8 @@ export function parseLog(text) {
         project: pm ? pm[1] : '',
         id: idm ? idm[1] : '',
         fmt: fm ? fm[1] : '',
+        ref: cfv.ref || [],
+        supersedes: cfv.supersedes || [],
         chars: 0,
         body: [],
         items: [],
