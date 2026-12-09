@@ -1,12 +1,11 @@
 /**
- * project-keys.test.mjs —— 项目键 review / apply 的单元与集成测试。
+ * project-keys.test.mjs —— 项目键 apply 的单元与集成测试。
  *
  * 覆盖：
  *  1. projectKeySyntaxError 语法口径；
- *  2. reviewProjects 在临时工作区列出未归类数与候选；
- *  3. applyProjectKeys 的 dryRun 只预览不写盘；
- *  4. applyProjectKeys 真写入 [project=键]（并用真实 build-index 校验通过）；
- *  5. build-index 校验失败时整批回滚（用 stub 生成器强制 exit 1）。
+ *  2. applyProjectKeys 的 dryRun 只预览不写盘；
+ *  3. applyProjectKeys 真写入 [project=键]（并用真实 build-index 校验通过）；
+ *  4. build-index 校验失败时整批回滚（用 stub 生成器强制 exit 1）。
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,7 +13,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, cpSync, rmSync } f
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { reviewProjects, applyProjectKeys, projectKeySyntaxError } from '../lib/project-keys.js';
+import { applyProjectKeys, projectKeySyntaxError } from '../lib/project-keys.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ASSETS = join(HERE, '..', 'assets');
@@ -48,29 +47,6 @@ test('projectKeySyntaxError：层级路径合法、空段/空白非法', () => {
   assert.notEqual(projectKeySyntaxError('/dsh'), '');
   assert.notEqual(projectKeySyntaxError('dsh annals'), '');
   assert.notEqual(projectKeySyntaxError(''), '');
-});
-
-test('reviewProjects：统计未归类数与标题候选', () => {
-  const { root, dir } = mkws();
-  try {
-    writeFileSync(join(dir, '2026-12-01.md'), logFile('2026-12-01', [
-      { time: '10:00:00', tier: 'A', title: '修复登录问题' },
-      { time: '10:05:00', tier: 'A', title: '部署准备' },
-    ]), 'utf8');
-    writeFileSync(join(dir, '2026-12-02.md'), logFile('2026-12-02', [
-      { time: '09:00:00', tier: 'A', title: '修复登录再改' },
-      { time: '09:30:00', tier: 'A', title: '部署收尾' },
-      { time: '09:40:00', tier: 'B', title: '归档完成', project: 'annals' },
-    ]), 'utf8');
-    const r = reviewProjects({ cwd: root, minEntries: 2, minDays: 2 });
-    assert.equal(r.totalEntries, 5);
-    assert.equal(r.unclassifiedCount, 4); // 只有第 2 天第 3 条带 project
-    assert.equal(r.fileCount, 2);
-    assert.ok(r.candidateTotal >= 2, `候选应至少 2 个，实际 ${r.candidateTotal}`);
-    assert.ok(r.candidates.some((c) => c.key.includes('修复')), '应有含「修复」的候选');
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
 });
 
 test('applyProjectKeys：dryRun 只预览不写盘', () => {
