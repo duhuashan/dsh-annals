@@ -1115,7 +1115,7 @@ test('annals_init 一次调用全办好：首条日志 + 空词表 + 跑生成�
 
   // 首条日志已落地、是 A 档、标题正确
   const logText = readFileSync(join(root, '日志', `${today}.md`), 'utf8');
-  assert.match(logText, /1\. \[id=[0-9a-f]{8}\] \[time=\d{2}:\d{2}:\d{2}\]\[tier=A\]\[fmt=v3\] \*\*本工作区启用日志系统\*\*/);
+  assert.match(logText, /1\. \[id=[0-9a-f]{8}\] \[time=\d{2}:\d{2}:\d{2}\]\[tier=A\]\[fmt=v3\]\r?\n\s+\*\*本工作区启用日志系统\*\*/);
   // 空词表已建、含表头
   const vocab = readFileSync(join(root, '日志', '_项目词表.md'), 'utf8');
   assert.match(vocab, /^# 项目词表/);
@@ -1172,13 +1172,13 @@ test('annals_init 没有 live agent 时报错', async (t) => {
 
 test('composeEntryBlock：缩进宽度 = 编号位数 + 2', () => {
   const one = composeEntryBlock({ num: 1, date: '2026-10-24', time: '00:00:00', tier: 'A', title: 't', body: 'b', items: ['i'] });
-  assert.equal(one, '1. [id=' + idFor('2026-10-24', '1', 't') + '] [time=00:00:00][tier=A][fmt=v3] **t**\n\n   b\n\n   - i');
+  assert.equal(one, '1. [id=' + idFor('2026-10-24', '1', 't') + '] [time=00:00:00][tier=A][fmt=v3]\n   **t**\n\n   b\n\n   - i');
   const ten = composeEntryBlock({ num: 10, date: '2026-10-24', time: '00:00:00', tier: 'B', title: 't', body: 'b', items: [] });
-  assert.equal(ten, '10. [id=' + idFor('2026-10-24', '10', 't') + '] [time=00:00:00][tier=B][fmt=v3] **t**\n\n    b');
+  assert.equal(ten, '10. [id=' + idFor('2026-10-24', '10', 't') + '] [time=00:00:00][tier=B][fmt=v3]\n    **t**\n\n    b');
   // 子项之间不空行；条目行结尾没有任何多余内容。
   const multi = composeEntryBlock({ num: 3, date: '2026-10-24', time: '01:02:03', tier: 'C', title: 'x', body: 'y', items: ['a', 'b', 'c'] });
   assert.equal(multi.split('\n').filter((l) => l.startsWith('   - ')).length, 3);
-  assert.ok(multi.startsWith('3. [id=' + idFor('2026-10-24', '3', 'x') + '] [time=01:02:03][tier=C][fmt=v3] **x**\n'));
+  assert.ok(multi.startsWith('3. [id=' + idFor('2026-10-24', '3', 'x') + '] [time=01:02:03][tier=C][fmt=v3]\n   **x**\n'));
 });
 
 test('isRealDate / localTime：边界', () => {
@@ -1206,7 +1206,7 @@ test('annals_write：默认注册，写入一条并落 CRLF、生成器后退出
 
   const file = join(root, '日志', `${localDate()}.md`);
   const text = readFileSync(file, 'utf8');
-  assert.match(text, /1\. \[id=[0-9a-f]{8}\] \[time=01:02:03\]\[tier=A\]\[fmt=v3\] \*\*标题甲\*\*/, '条目行');
+  assert.match(text, /1\. \[id=[0-9a-f]{8}\] \[time=01:02:03\]\[tier=A\]\[fmt=v3\]\r?\n\s+\*\*标题甲\*\*/, '条目行');
   assert.ok(text.includes('\r\n'), '行尾应为 CRLF');
   assert.ok(text.includes('   单行正文。'), '正文段缩进 3（v3 自由正文，无「正文：」前缀）');
   assert.ok(text.includes('   - 子项一') && text.includes('   - 子项二'), '子项');

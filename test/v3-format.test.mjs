@@ -1,7 +1,8 @@
 // v3（2026-12 结构层改造）用例：
-//  - v3 = 条目行带 [fmt=v3]，其正文到下一个条目之间是**自由 Markdown**，
-//    build-index 不再逐行认 body/item/fence/blank 种类与缩进。
-//  - v2 存量（无 fmt）仍按老规则校验；「没写正文段」的 v2 仍应 FAIL（与 v3 区分）。
+//  - v3 = 条目头 `N. [字段…]`（**标题在下一行**），其正文到下一个条目之间是
+//    **自由 Markdown**，build-index 不再逐行认 body/item/fence/blank 种类与缩进。
+//  - v2 存量（标题与字段同行、无 fmt）仍按老规则校验；「没写正文段」的 v2 仍应 FAIL。
+//  - v3 若把标题写回条目行（旧写法）会被当成 v2，因缺「正文：」而 FAIL —— 标题必须独立成行。
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, copyFileSync, existsSync, rmSync } from 'node:fs';
@@ -41,11 +42,12 @@ function run(ws) {
   return { code, out, index };
 }
 
-test('v3：自由正文（含子项、箭头、任意缩进）通过，不再要求「正文：」', () => {
+test('v3：标题独立成行 + 自由正文（含子项、箭头、任意缩进）通过', () => {
   const content = [
     `# ${DAY}`,
     '',
-    '1. [id=abcdef01][time=00:00:00][tier=A][fmt=v3] **甲**',
+    '1. [id=abcdef01][time=00:00:00][tier=A][fmt=v3]',
+    '   **甲**',
     '',
     '   这是自由正文，第一段可以有任意内容。',
     '   → 甚至一条箭头推理',
@@ -59,14 +61,15 @@ test('v3：自由正文（含子项、箭头、任意缩进）通过，不再要
   rmSync(ws.root, { recursive: true, force: true });
   assert.equal(r.code, 0, `应 exit 0，实际输出：\n${r.out}`);
   assert.doesNotMatch(r.out, /FAIL/);
-  assert.equal((r.index.split('\n').filter((l) => l.startsWith('- ')) || []).length, 1);
+  assert.match(r.index, /甲/, '索引应收录标题「甲」');
 });
 
 test('v3：多值元数据键 tag/attach 重复出现被接受（不再报未知字段）', () => {
   const content = [
     `# ${DAY}`,
     '',
-    '1. [id=abcdef02][time=00:00:00][tier=A][fmt=v3][tag=infra][tag=monitor][attach=a.mjs] **乙**',
+    '1. [id=abcdef02][time=00:00:00][tier=A][fmt=v3][tag=infra][tag=monitor][attach=a.mjs]',
+    '   **乙**',
     '',
     '   正文。',
     '',
@@ -94,11 +97,28 @@ test('回归：v2 条目「没写正文段」仍 FAIL（不会被当成 v3 放�
   assert.match(r.out, /没有正文段/);
 });
 
-test('parseLog 读取 v3 自由正文并计入字数', () => {
-  const text = [
+test('回归：v3 若把标题写回条目行（旧写法）按 v2 判、缺正文段 FAIL', () => {
+  const content = [
     `# ${DAY}`,
     '',
     '1. [id=abcdef04][time=00:00:00][tier=A][fmt=v3] **丁**',
+    '',
+    '   自由正文但标题仍在同行。',
+    '',
+  ].join('\n');
+  const ws = makeWs({ [`${DAY}.md`]: content });
+  const r = run(ws);
+  rmSync(ws.root, { recursive: true, force: true });
+  assert.notEqual(r.code, 0, '标题在行内的 v3 应 FAIL');
+  assert.match(r.out, /没有正文段/);
+});
+
+test('parseLog 读取 v3：标题取下一行、正文计入字数', () => {
+  const text = [
+    `# ${DAY}`,
+    '',
+    '1. [id=abcdef05][time=00:00:00][tier=A][fmt=v3]',
+    '   **戊**',
     '',
     '   自由第一行。',
     '   自由第二行。',
@@ -107,19 +127,23 @@ test('parseLog 读取 v3 自由正文并计入字数', () => {
   const { entries } = parseLog(text);
   assert.equal(entries.length, 1);
   assert.equal(entries[0].fmt, 'v3');
-  // 两行自由正文都应进 body（按 v3 兜底），chars 应 > 0
+  assert.equal(entries[0].title, '戊');
   assert.ok(entries[0].body.length >= 2, `body=${JSON.stringify(entries[0].body)}`);
   assert.ok(entries[0].chars > 0);
 });
 
-test('composeEntryBlock 产出 v3：带 [fmt=v3] 且正文无「正文：」前缀，可被 parseLog 回读', () => {
+test('composeEntryBlock 产出 v3：标题独立成行、正文无「正文：」，可被 parseLog 回读', () => {
   const block = composeEntryBlock({
-    num: 1, date: DAY, time: '08:00:00', tier: 'A', title: '戊', body: '自由正文。', items: ['一', '二'],
+    num: 1, date: DAY, time: '08:00:00', tier: 'A', title: '己', body: '自由正文。', items: ['一', '二'],
   });
   assert.ok(block.includes('[fmt=v3]'), block);
   assert.ok(!block.includes('正文：'), block);
+  const ls = block.split('\n');
+  assert.ok(ls[0].includes('[fmt=v3]') && !ls[0].includes('**己**'), `条目行不应含标题：${ls[0]}`);
+  assert.equal(ls[1].trim(), '**己**', `第二行应是标题：${ls[1]}`);
   const { entries } = parseLog(block);
   assert.equal(entries.length, 1);
   assert.equal(entries[0].fmt, 'v3');
+  assert.equal(entries[0].title, '己');
   assert.ok(entries[0].chars > 0);
 });
