@@ -433,15 +433,6 @@ test('initWorkspace 建齐文件、幂等、不覆盖用户改动', async (t) =>
 // 注册
 // ---------------------------------------------------------------------------
 
-test('apply：projectKeysTool 打开后才注册 annals_keys_apply（默认关）', (t) => {
-  const root = makeRoot();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const ctx = makeCtx(root);
-  apply(ctx, { projectKeysTool: true });
-  assert.equal(ctx.registered.tools.length, 6);
-  assert.ok(ctx.registered.tools.find((x) => x.name === 'annals_keys_apply'), '打开后应注册 annals_keys_apply');
-});
-
 test('apply 注册技能、规矩、工具', (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -464,8 +455,8 @@ test('apply 注册技能、规矩、工具', (t) => {
   assert.match(ctx.registered.sections[0].text, /详细记/, '注入段缺「用户说详细记→C」这半句');
 
   assert.equal(ctx.registered.tools.length, 5);
-  // 项目键机械回填默认关（改走 scripts/apply-project-keys.mjs），只有显式打开 projectKeysTool 才注册
-  assert.equal(ctx.registered.tools.find((x) => x.name === 'annals_keys_apply'), undefined, '默认不应注册 annals_keys_apply');
+  // annals_keys_apply 工具已删除（回填改走 scripts/apply-project-keys.mjs），不再注册
+  assert.equal(ctx.registered.tools.find((x) => x.name === 'annals_keys_apply'), undefined, 'annals_keys_apply 已删除');
   const tool = ctx.registered.tools.find((x) => x.name === 'annals_init');
   assert.equal(tool.name, 'annals_init');
   assert.equal(tool.parameters.type, 'object');
@@ -552,7 +543,7 @@ test('apply 配置开关能关掉每一项', (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root);
-  apply(ctx, { skill: false, section: false, initTool: false, queryTool: false, linksTool: false, writeTool: false, projectKeysTool: false, reminder: false });
+  apply(ctx, { skill: false, section: false, initTool: false, queryTool: false, linksTool: false, writeTool: false, reminder: false });
   assert.equal(ctx.registered.skills.length, 0);
   assert.equal(ctx.registered.sections.length, 0);
   assert.deepEqual(ctx.registered.tools.map((t) => t.name), ['annals_ignore'], '忽略目录工具是常开的基础功能');

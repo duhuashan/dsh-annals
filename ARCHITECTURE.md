@@ -30,7 +30,7 @@ dsh-annals/
 └── package.json
 ```
 
-`lib/index.js` 之所以大，是因为它有 **几块互不相关的能力**（技能注册、常驻规矩、小鲸鱼人设、六个工具、引导注入、提醒引擎、漏查探测），并且带着大量「为什么不是另一种写法」的注释。它是单文件无内部依赖，拆成多个文件只会让人在 import 之间跳来跳去。
+`lib/index.js` 之所以大，是因为它有 **几块互不相关的能力**（技能注册、常驻规矩、小鲸鱼人设、五个工具、引导注入、提醒引擎、漏查探测），并且带着大量「为什么不是另一种写法」的注释。它是单文件无内部依赖，拆成多个文件只会让人在 import 之间跳来跳去。
 
 ---
 
@@ -46,7 +46,7 @@ export const inject = ['skills', 'systemPrompt', 'tools', 'fs', 'shell', 'workin
 |---|---|---|
 | `ctx.skills.register()` | 注册 `annals` 技能 | **必须带 `source`**，否则加载时抛 `loaded skill "annals" source must be a string` |
 | `ctx.systemPrompt.section()` | 注入常驻规矩，`order: 150`；`persona: true` 时按 `personaPreset` 选标准/精简/自定义文本，另注入人设 section，`order: 100` | 不依赖技能加载；每轮都在系统提示里 |
-| `ctx.tools.register()` | 注册 `annals_init` / `annals_query` / `annals_links` / `annals_ignore` / `annals_write` / `annals_keys_apply`（`annals_keys_apply` 默认关，一次性回填改用 `scripts/apply-project-keys.mjs`） | 描述文字是「装门」的一半 —— 模型只在读到它时才知道有这个工具 |
+| `ctx.tools.register()` | 注册 `annals_init` / `annals_query` / `annals_links` / `annals_ignore` / `annals_write`；项目键一次性回填改走 `scripts/apply-project-keys.mjs`（不再是工具） | 描述文字是「装门」的一半 —— 模型只在读到它时才知道有这个工具 |
 | `ctx.fs.*` | 读写文件、判存在 | 直调时**必须传沙箱策略**，否则退回 `workspace-write` + 进程 cwd |
 | `ctx.shell.resolve()/execute()` | 跑 `git init` | 同样必须传会话策略 |
 | `ctx.workingDirectory.get(session)` | 拿工作区根 | 拿不到时抛错，所有调用点都包了 try |
@@ -446,7 +446,7 @@ await writeStateFile(ctx, cwd, 'enabled', policy);
 
 ## 配置系统
 
-### 十六个字段与 `.volatile()`
+### 十五个字段与 `.volatile()`
 
 ```js
 export const Config = z.object({
