@@ -303,6 +303,30 @@ test('无子项的条目也合法（正文段后直接下一条）', () => {
   assert.equal(entryCount(r.index), 2);
 });
 
+// ── 项目键：2026-12-09 起从「白名单准入」降级为「语法校验 + 新键提示」────────
+// 词表不再是准入白名单：任意合法层级键都能写；有词表时陌生键只 WARN 不 FAIL。
+
+test('合法层级项目键放行：陌生键不 FAIL，有词表时只 WARN', () => {
+  const vocab = '# 项目词表\n\n| 键 | 别名 | 一句话 |\n| --- | --- | --- |\n| annals |  | 已有 |\n';
+  const ws = makeWs({
+    '_项目词表.md': vocab,
+    [`${DAY}.md`]: log(e(1, '[time=00:00:00][tier=A][project=dsh/annals] **甲**', '一。')),
+  });
+  const r = run(ws);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /不在当前词表/, '陌生键应提示但不拦');
+  assert.equal(entryCount(r.index), 1);
+});
+
+test('项目键语法非法 FAIL（空段 / 空白）', () => {
+  for (const bad of ['dsh//annals', 'dsh/annals/', '/dsh', 'dsh annals']) {
+    const ws = makeWs({ [`${DAY}.md`]: log(e(1, `[time=00:00:00][tier=A][project=${bad}] **甲**`, '一。')) });
+    const r = run(ws);
+    assert.equal(r.code, 1, `${bad} 应 FAIL`);
+    assert.match(r.out, /项目键「/, `${bad} 应报语法错`);
+  }
+});
+
 // ── 详略档位（2026-10-25 起必填，且必须与实测一致）──────────────
 //
 // 字数口径：只算正文段 + 子项 + 围栏内行。`1. ` 的正文段行长 = 3（缩进）+ 3（「正文：」）+ 正文。

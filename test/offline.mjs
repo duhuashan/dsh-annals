@@ -454,7 +454,10 @@ test('apply 注册技能、规矩、工具', (t) => {
   assert.match(ctx.registered.sections[0].text, /简单记/, '注入段缺「用户说简单记→A」这半句');
   assert.match(ctx.registered.sections[0].text, /详细记/, '注入段缺「用户说详细记→C」这半句');
 
-  assert.equal(ctx.registered.tools.length, 5);
+  assert.equal(ctx.registered.tools.length, 7);
+  // 项目键两件机械事：review + apply（默认注册）
+  assert.ok(ctx.registered.tools.find((x) => x.name === 'annals_keys_review'), '应注册 annals_keys_review');
+  assert.ok(ctx.registered.tools.find((x) => x.name === 'annals_keys_apply'), '应注册 annals_keys_apply');
   const tool = ctx.registered.tools.find((x) => x.name === 'annals_init');
   assert.equal(tool.name, 'annals_init');
   assert.equal(tool.parameters.type, 'object');
@@ -541,7 +544,7 @@ test('apply 配置开关能关掉每一项', (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root);
-  apply(ctx, { skill: false, section: false, initTool: false, queryTool: false, linksTool: false, writeTool: false, reminder: false });
+  apply(ctx, { skill: false, section: false, initTool: false, queryTool: false, linksTool: false, writeTool: false, projectKeysTool: false, reminder: false });
   assert.equal(ctx.registered.skills.length, 0);
   assert.equal(ctx.registered.sections.length, 0);
   assert.deepEqual(ctx.registered.tools.map((t) => t.name), ['annals_ignore'], '忽略目录工具是常开的基础功能');

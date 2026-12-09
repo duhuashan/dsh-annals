@@ -143,6 +143,8 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 | `annals_links` | 按关系找：知道是哪一条，看它引了谁、谁引了它 | 改文件前想知道以前哪些条目碰过它 |
 | `annals_ignore` | 把「别的插件在自动写」的目录加进工作区忽略清单 | 某个目录总被误报成「你改过工作区」时 |
 | `annals_write` | 按固定骨架写一条日志：自动取时间、算编号与档位、转 CRLF、跑生成器校验、失败回滚 | 模型判断「该记」之后，想少出错地落盘时 |
+| `annals_keys_review` | 审视未归类条目，按条数列出标题候选供 AI 判项目归属（只列不写） | 要按项目整理历史日志、看有哪些持续项目没归类时 |
+| `annals_keys_apply` | 把 AI 定好的 {键 → 条目} 机械回填 `[project=键]`：跑生成器、失败回滚、可选提交 | 审完候选、定好归属之后 |
 
 `annals_query` 和 `annals_links` 分工不同。前者是「记得做过、忘了在哪」，后者是「知道是哪条、想看它牵到谁」。
 
@@ -168,7 +170,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 
 > 插件页卡片（「插件」→ dsh-annals）不渲染配置表单。这是 DSH 的既有行为：插件页只显示包信息与运行状态，配置表单由功能包自己注册设置页。
 
-### 十五个字段，五个在 GUI 里
+### 十六个字段，五个在 GUI 里
 
 | 字段 | 默认 | 含义 | GUI |
 |---|---|---|---|
@@ -187,6 +189,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 | `queryTool` | `true` | 注册 `annals_query` 工具 | ❌ 只能改 YAML |
 | `linksTool` | `true` | 注册 `annals_links` 工具 | ❌ 只能改 YAML |
 | `writeTool` | `true` | 注册 `annals_write` 工具（写一条、算档位、跑生成器校验、失败回滚、默认只提交当日文件；`commit:false` 可关） | ❌ 只能改 YAML |
+| `projectKeysTool` | `true` | 注册 `annals_keys_review` / `annals_keys_apply` 工具（项目键候选审阅 + 机械回填；不自动 apply） | ❌ 只能改 YAML |
 
 ### 人设页
 
@@ -204,7 +207,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 
 改 YAML 后需要重启 DSH。
 
-> **实现细节（改代码才会撞上）**：十五个字段在 schema 里都带 `.volatile()`。`dsh-settings` 的表单投影只收 volatile 字段，普通字段不会出现在 `settings.describe()` 里。代价是 Loader 校验后的配置值不再是 boolean/string，而是 cosmokit 的运行时引用对象；插件内部统一用 `readFlag(config, '字段')`、`readString(config, '字段')` 或 `readArray(config, '字段')` 解包，不能直接读 `config.字段`。
+> **实现细节（改代码才会撞上）**：十六个字段在 schema 里都带 `.volatile()`。`dsh-settings` 的表单投影只收 volatile 字段，普通字段不会出现在 `settings.describe()` 里。代价是 Loader 校验后的配置值不再是 boolean/string，而是 cosmokit 的运行时引用对象；插件内部统一用 `readFlag(config, '字段')`、`readString(config, '字段')` 或 `readArray(config, '字段')` 解包，不能直接读 `config.字段`。
 
 ## 卸载
 
