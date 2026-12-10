@@ -11,7 +11,7 @@ import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { SCHEMA_VERSION, idFor } from './core/ids.js';
+import { SCHEMA_VERSION, idFor } from '../lib/core/ids.js';
 export { SCHEMA_VERSION, idFor };
 
 const SELF_DIR = dirname(fileURLToPath(import.meta.url));

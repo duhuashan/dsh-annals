@@ -54,7 +54,7 @@ import {
   isRealDate,
   localTime,
 } from '../lib/index.js';
-import { idFor } from '../lib/migrate.js';
+import { idFor } from '../lib/core/ids.js';
 import { tokenize, buildIdf, search, normalizeUserText } from '../lib/query.js';
 
 // ---------------------------------------------------------------------------

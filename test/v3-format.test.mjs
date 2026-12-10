@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { parseLog } from '../assets/log-parse.mjs';
 import { composeEntryBlock } from '../lib/index.js';
-import { idFor } from '../lib/migrate.js';
+import { idFor } from '../lib/core/ids.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, '..', 'assets', 'build-index.mjs');

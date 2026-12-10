@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { idFor, detectLayout, planMigration, applyMigration } from '../lib/migrate.js';
+import { idFor, detectLayout, planMigration, applyMigration } from '../scripts/migrate-layout.js';
 
 test('idFor 稳定且 8 位十六进制，随输入变化', () => {
   const a = idFor('2026-10-24', '17', '标题');
