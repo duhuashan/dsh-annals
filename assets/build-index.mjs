@@ -146,8 +146,91 @@ if (!EXPLAIN) {
 // 这些词法定义全在 `log-parse.mjs`，本文件只 import，不再抄第二份。
 // 空行白名单同样在那里（BLANK_OK）。
 
-const errors = [];
-const warnings = [];
+// ============================================================================
+// 错误类型码表（RULES）——「生成器会拒绝什么」的唯一真源。
+// FAIL 记 [E##]、WARN 记 [W##]。报错时自动在每条消息前打码、后附「改正：…」。
+// 加/改一条校验规则只改这里；技能正文只指向本表，不再复述。
+// ============================================================================
+const FAIL_RULES = [
+  { code: 'E01', name: '文件名不合规', fix: '一天一个文件，名必须是 YYYY-MM-DD.md', test: /文件名不合规范/ },
+  { code: 'E02', name: '文件名日期不存在', fix: '用真实存在的日期命名', test: /文件名里的日期不存在/ },
+  { code: 'E03', name: '文件读不出来', fix: '检查路径与权限（是目录/无权限）', test: /读不出来 ——/ },
+  { code: 'E04', name: '空文件', fix: '没东西要记就别建文件', test: /: 空文件$/ },
+  { code: 'E05', name: '首行非日期标题', fix: '第一行写 # YYYY-MM-DD', test: /第一行不是 "# YYYY-MM-DD"/ },
+  { code: 'E06', name: '日期标题与文件名不一致', fix: '两处写同一天', test: /与文件名 .* 不一致/ },
+  { code: 'E07', name: '第二个日期标题', fix: '每个文件只有一个日期标题（第一行）', test: /第二个日期标题/ },
+  { code: 'E08', name: '空白行含空格', fix: '空行必须是长度 0 的真空行', test: /空白行里带了空格或制表符/ },
+  { code: 'E09', name: '围栏缩进', fix: '围栏缩进 = 编号位数 + 4（W+2）', test: /代码围栏缩进/ },
+  { code: 'E10', name: '围栏不在条目内', fix: '围栏只能嵌在子项里', test: /代码围栏不在任何条目内/ },
+  { code: 'E11', name: '缺写入时刻', fix: '条目行带 [time=HH:MM:SS]', test: /缺写入时刻/ },
+  { code: 'E12', name: '写入时刻形状', fix: '24 小时制两位补零 HH:MM:SS', test: /写入时刻「/ },
+  { code: 'E13', name: '写入时刻倒退', fix: '按写入顺序往后；只有跨零点才往回走', test: /早于上一条的/ },
+  { code: 'E14', name: '缺详略档位', fix: '条目行带 [tier=A/B/C]', test: /缺详略档位/ },
+  { code: 'E15', name: '详略档位形状', fix: '只认大写 A / B / C', test: /详略档位「/ },
+  { code: 'E16', name: '项目键不合法', fix: '项目键用合法层级名（如 dsh、dsh/annals）', test: /项目键「.*」不合法/ },
+  { code: 'E17', name: '标题为空', fix: '** 之间写真正的内容', test: /标题是空的/ },
+  { code: 'E18', name: '正文写在标题行', fix: '另起一行、W 空格 + 正文：…', test: /正文还写在标题行上/ },
+  { code: 'E19', name: '方括号字段不合法', fix: '[小写key=值]，可多个', test: /方括号字段不合法/ },
+  { code: 'E20', name: '标题后又写内容', fix: '多余的话挪到正文段或子项', test: /标题后面还有内容/ },
+  { code: 'E21', name: '条目未加粗', fix: '条目行标题用 **…** 包起来', test: /条目未加粗/ },
+  { code: 'E22', name: '条目写法不规范', fix: '半角数字 + 半角小数点 + 一个空格', test: /条目写法不规范/ },
+  { code: 'E23', name: '缩进条目加粗', fix: '缩进子项不要加粗，用 -', test: /缩进的条目加了粗/ },
+  { code: 'E24', name: '未归类行', fix: '按 6 类写：日期标题/空行/条目/正文段/子项/围栏', test: /未归类行/ },
+  { code: 'E25', name: '正文段在条目之前', fix: '正文段必须跟在条目行之后', test: /「正文：」出现在任何条目之前/ },
+  { code: 'E26', name: '正文段缩进', fix: '缩进 = 编号位数 + 2（W）', test: /正文段缩进/ },
+  { code: 'E27', name: '正文段为空', fix: '正文：后面写内容', test: /正文段是空的/ },
+  { code: 'E28', name: '第二个正文段', fix: '每条只能有一个正文段', test: /有第二个正文段/ },
+  { code: 'E29', name: '正文段在子项后', fix: '正文段紧跟条目行', test: /正文段出现在子项之后/ },
+  { code: 'E30', name: '子项在条目之前', fix: '子项必须挂在某条条目下', test: /子项出现在任何条目之前/ },
+  { code: 'E31', name: '子项缩进', fix: '子项缩进 = W（编号位数 + 2）', test: /子项缩进/ },
+  { code: 'E32', name: '子项为空', fix: '- 后面写内容', test: /子项是空的/ },
+  { code: 'E33', name: '子项先于正文', fix: '正文段必须在子项之前', test: /先出现子项、后补正文/ },
+  { code: 'E34', name: '缺正文段', fix: '条目行下缩进写一行 正文：…', test: /没有正文段/ },
+  { code: 'E35', name: '档位不符(A超)', fix: '删到 600 以内，或改 [tier=B]（升档要理由）', test: /声明 .*\[tier=A\].*实测/ },
+  { code: 'E36', name: '档位不符(B)', fix: '字数不在 B 档区间，按提示改 A 或 C（降档不用理由）', test: /声明 .*\[tier=B\].*实测/ },
+  { code: 'E37', name: '档位不符(C不足)', fix: '没到 C 档下限，改 [tier=B]（降档不用理由）', test: /声明 .*\[tier=C\].*实测/ },
+  { code: 'E38', name: '文件开头空行', fix: '首部不许有空行', test: /文件开头的空行/ },
+  { code: 'E39', name: '文件末尾空行', fix: '尾部不许有空行', test: /文件末尾的空行/ },
+  { code: 'E40', name: '连续空行', fix: '只许一个空行', test: /连续空行/ },
+  { code: 'E41', name: '空行位置不对', fix: '空行只允许在固定几处（见 BLANK_OK）', test: /空行位置不对/ },
+  { code: 'E42', name: '缺空行', fix: '该有的空行必须有（见 BLANK_OK）', test: /缺空行/ },
+];
+
+const WARN_RULES = [
+  { code: 'W01', name: '目录读不出来', fix: '检查日志目录权限', test: /目录读不出来/ },
+  { code: 'W02', name: '词表读不出来', fix: '检查 _项目词表.md', test: /_项目词表\.md 读不出来/ },
+  { code: 'W03', name: '生成器位置可疑', fix: '确认 build-index.mjs 没放错位置', test: /确认脚本没放错位置/ },
+  { code: 'W04', name: '非 UTF-8 字节', fix: '转成 UTF-8 重新保存', test: /含无法解码的字节/ },
+  { code: 'W05', name: '项目键不在词表', fix: '按新键放行；如需归并见 _项目词表.md', test: /不在当前词表/ },
+  { code: 'W06', name: 'id 形状', fix: 'id 用 6-16 位小写十六进制', test: /形状不合法（应为 6-16/ },
+  { code: 'W07', name: '未知方括号字段', fix: '已知 time/tier/project/id/fmt/ref/supersedes，拼错的改对或删', test: /未知方括号字段/ },
+  { code: 'W08', name: '编号重复', fix: '编号按 1、2、3 连续', test: /重复（上一条也是/ },
+  { code: 'W09', name: '编号倒序', fix: '编号往后排', test: /比上一条 .* 小（这里应是/ },
+  { code: 'W10', name: '编号跳号', fix: '补上或让编号连续', test: /跳到/ },
+  { code: 'W11', name: '概览行', fix: '该机制已取消，删掉', test: /出现了「概览」行/ },
+  { code: 'W12', name: '围栏未闭合', fix: '补上闭合的 ```', test: /代码围栏没有闭合/ },
+  { code: 'W13', name: '悬空引用', fix: 'ref/supersedes 指向不存在的 id，改对或删', test: /指向的 id 在本库不存在/ },
+];
+
+// 收集器：对每条 push 进来的消息打类型码 + 改正提示；未命中规则的保持原文。
+function collector(rules) {
+  const arr = [];
+  const tag = (msg) => {
+    const s = String(msg);
+    for (const r of rules) {
+      if (r.test.test(s)) return `[${r.code} ${r.name}] ${s} —— 改正：${r.fix}`;
+    }
+    return s;
+  };
+  return {
+    push(...xs) { for (const x of xs) arr.push(tag(x)); },
+    get length() { return arr.length; },
+    [Symbol.iterator]() { return arr[Symbol.iterator](); },
+  };
+}
+
+const errors = collector(FAIL_RULES);
+const warnings = collector(WARN_RULES);
 const entries = [];
 const fixedEol = [];
 const strippedBom = [];
