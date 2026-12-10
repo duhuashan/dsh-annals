@@ -38,9 +38,9 @@ test('三份文档里没有手写的源码行数标注（“NNN 行 ·”）', (
 });
 
 test('工具数与 ctx.tools.register 实际注册数一致', () => {
-  const idx = read('lib/index.js');
+  const idx = read('lib/core/apply.js');
   const n = (idx.match(/ctx\.tools\.register\s*\(/g) || []).length;
-  assert.equal(n, 5, `lib/index.js 实际注册了 ${n} 个工具，文档预期 5 —— 改了工具数要同步文档`);
+  assert.equal(n, 5, `lib/core/apply.js 实际注册了 ${n} 个工具，文档预期 5 —— 改了工具数要同步文档`);
   const mentioned = DOCS.some(([, t]) => /五(个|种)工具|5\s*(个|种)?\s*工具/.test(t));
   assert.ok(mentioned, '三份文档里找不到「五个工具」的计数表述');
 });
