@@ -236,6 +236,21 @@ dsh plugin --profile web remove dsh-annals
 
 卸载不删数据。`日志\`、`.dsh\log-system.json` 都留着，重装后原样接上。
 
+## 迁移旧日志到 v3（可选）
+
+v3 条目（条目行带 `[fmt=v3]`、标题独立成行、正文自由 Markdown）是 2026-12 起的新格式。runtime **双读** v2/v3，所以旧的两行式（`正文：`）日志照常读、照常进索引，**不迁移也不会坏**。
+
+若想让整个工作区彻底收敛到 v3（以后加字段只碰 v3 一条路径），跑一次性迁移器：
+
+```powershell
+node scripts/migrate-v2-to-v3.mjs --cwd <工作区> --dry-run   # 先看要迁多少
+node scripts/migrate-v2-to-v3.mjs --cwd <工作区>             # 真跑，默认留 .bak-v2 备份
+```
+
+- 零依赖、正则内冻（不 import 运行时 parser，结果可复现）；幂等，可重复跑。
+- 默认每文件写 `<文件>.bak-v2` 备份，`--no-backup` 关掉。
+- 只改日志文本、不动 `.git`；迁移后跑一次 `node 日志\_生成器\build-index.mjs` 确认索引重建正常。
+
 ## 测试
 
 ```powershell
