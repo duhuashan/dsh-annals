@@ -1346,8 +1346,8 @@ if (fixes.length) {
   console.log(`\n已自动修复 ${fixes.length} 处`);
   for (const f of fixes) console.log(`  ${f}`);
   if (DO_FIX) {
-    console.log('  → 提交前请用 `git diff -w --ignore-blank-lines -- 日志\\` 确认报告属实：');
-    console.log('    提交前请用 git diff 复核这份修复报告（含语义修复时可能改字）。');
+    console.log('  → 修复可能改了字，提交前请 git diff 复核：');
+    console.log('    空白类修复 diff 为空；语义类（时刻补零/拆行/改档）会有可见改动。');
   }
 }
 if (warnings.length) {
