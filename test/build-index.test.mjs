@@ -999,3 +999,61 @@ test('--no-fix 不修：脏文件一个字节都不改，且退出码 1', () => 
   assert.doesNotMatch(r.out, /已自动修复/);
   assert.match(r.out, /模式：--no-fix/);
 });
+
+// ── --fix-semantic：在「唯一解、不改含义」前提下多修三类语义错误 ──────────
+// 默认入口仍按老规矩只修空白、其余 FAIL；只有显式 --fix-semantic 才动这三类。
+test('--fix-semantic 补零写入时刻（默认模式不修）', () => {
+  const path = `${DAY}.md`;
+  const dirty = `# ${DAY}\n\n1. [time=9:5:3][tier=A] **甲**\n\n   正文：内容。\n`;
+  const ws = caseWs({ [path]: dirty });
+  const r = run(ws, { argv: ['--fix-semantic'] });
+  const after = readFileSync(join(ws.logDir, path), 'utf8');
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /不合法/); // 修复报告里会提到「写入时刻「9:5:3」」，不能用该词判 FAIL
+  assert.match(after, /\[time=09:05:03\]/);
+  assert.match(r.out, /已自动修复/);
+});
+
+test('--fix-semantic 拆分「标题 —— 正文」为标题行 + 正文段', () => {
+  const path = `${DAY}.md`;
+  const dirty = `# ${DAY}\n\n1. [time=00:00:00][tier=A] **甲** —— 正文还在这一行。\n`;
+  const ws = caseWs({ [path]: dirty });
+  const r = run(ws, { argv: ['--fix-semantic'] });
+  const after = readFileSync(join(ws.logDir, path), 'utf8');
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /正文还写在标题行/);
+  assert.match(after, /   正文：正文还在这一行。/);
+  assert.equal(entryCount(r.index), 1);
+});
+
+test('--fix-semantic 档位按实测改（A 声明装 B 档内容 → 改 B）', () => {
+  const path = `${DAY}.md`;
+  const dirty = `# ${DAY}\n\n1. [time=00:00:00][tier=A] **甲**\n\n   正文：${'x'.repeat(700)}\n`;
+  const ws = caseWs({ [path]: dirty });
+  const r = run(ws, { argv: ['--fix-semantic'] });
+  const after = readFileSync(join(ws.logDir, path), 'utf8');
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /声明 `\[tier=A\]`/);
+  assert.match(after, /\[tier=B\]/);
+});
+
+test('默认入口对同样的语义错仍 FAIL（不回归）', () => {
+  const path = `${DAY}.md`;
+  const dirty = `# ${DAY}\n\n1. [time=9:5:3][tier=A] **甲**\n\n   正文：内容。\n`;
+  const ws = caseWs({ [path]: dirty });
+  const r = run(ws);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /写入时刻「/);
+  assert.doesNotMatch(r.out, /已自动修复/);
+});
+
+test('--fix-semantic 幂等：第二次跑 0 修复、0 FAIL', () => {
+  const path = `${DAY}.md`;
+  const dirty = `# ${DAY}\n\n1. [time=9:5:3][tier=A] **甲** —— ${'y'.repeat(700)}\n`;
+  const ws = caseWs({ [path]: dirty });
+  const r1 = run(ws, { argv: ['--fix-semantic'] });
+  assert.equal(r1.code, 0, r1.out);
+  const r2 = run(ws, { argv: ['--fix-semantic'] });
+  assert.equal(r2.code, 0, r2.out);
+  assert.doesNotMatch(r2.out, /已自动修复/);
+});
