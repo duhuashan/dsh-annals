@@ -263,7 +263,7 @@ test('缺写入时刻 FAIL', () => {
 test('写入时刻形状非法 FAIL（未补零 / 超出 24 小时）', () => {
   for (const bad of ['9:05:00', '25:00:00', '09:05', '09:05:61', '090500']) {
     const ws = caseWs({ [`${DAY}.md`]: `# ${DAY}\n\n1. [time=${bad}] **丙**\n\n   正文：正文。\n` });
-    const r = run(ws);
+    const r = run(ws, { argv: ['--no-fix-semantic'] });
     assert.equal(r.code, 1, `${bad} 应 FAIL`);
     assert.match(r.out, /写入时刻「/, `${bad} 应报形状错`);
   }
@@ -354,7 +354,7 @@ test('声明 A 但实测超 600 → FAIL，文案给两条出路', () => {
   const ws = caseWs({
     [`${DAY}.md`]: log(e(1, '[time=00:00:00][tier=A] **甲**', 'x'.repeat(700))),
   });
-  const r = run(ws);
+  const r = run(ws, { argv: ['--no-fix-semantic'] });
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /第 1 条声明 `\[tier=A\]`，实测 706 字符/);
   assert.match(r.out, /删到 600 以内，或把 `\[tier=A\]` 改成 `\[tier=B\]`/);
@@ -364,7 +364,7 @@ test('声明 B 但实测没到 601 → FAIL，且说「降档不用理由」', (
   const ws = caseWs({
     [`${DAY}.md`]: log(e(1, '[time=00:00:00][tier=B] **甲**', 'x'.repeat(100))),
   });
-  const r = run(ws);
+  const r = run(ws, { argv: ['--no-fix-semantic'] });
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /第 1 条声明 `\[tier=B\]`，实测 106 字符/);
   assert.match(r.out, /应改 `\[tier=A\]`/);
@@ -375,7 +375,7 @@ test('声明 B 但实测超 1500 → FAIL，指向 C', () => {
   const ws = caseWs({
     [`${DAY}.md`]: log(e(1, '[time=00:00:00][tier=B] **甲**', 'x'.repeat(1600))),
   });
-  const r = run(ws);
+  const r = run(ws, { argv: ['--no-fix-semantic'] });
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /已超 B 档上限 1500，应改 `\[tier=C\]`/);
 });
@@ -384,7 +384,7 @@ test('声明 C 但实测没到 1501 → FAIL，指向 B', () => {
   const ws = caseWs({
     [`${DAY}.md`]: log(e(1, '[time=00:00:00][tier=C] **甲**', 'x'.repeat(100))),
   });
-  const r = run(ws);
+  const r = run(ws, { argv: ['--no-fix-semantic'] });
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /第 1 条声明 `\[tier=C\]`，实测 106 字符/);
   assert.match(r.out, /没到 C 档下限（B 档上限 1500），应改 `\[tier=B\]`/);
@@ -492,7 +492,7 @@ test('顿号 1、**甲** 会 FAIL', () => {
 
 test('正文还写在标题行上（旧写法）FAIL', () => {
   const ws = caseWs({ [`${DAY}.md`]: `# ${DAY}\n\n1. [time=00:00:00][tier=A] **甲** —— 正文还在这一行。\n` });
-  const r = run(ws);
+  const r = run(ws, { argv: ['--no-fix-semantic'] });
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /正文还写在标题行上/);
   assert.match(r.out, /缩进 3 空格/);
@@ -1037,11 +1037,11 @@ test('--fix-semantic 档位按实测改（A 声明装 B 档内容 → 改 B）',
   assert.match(after, /\[tier=B\]/);
 });
 
-test('默认入口对同样的语义错仍 FAIL（不回归）', () => {
+test('--no-fix-semantic 时仍按老规矩 FAIL（可关）', () => {
   const path = `${DAY}.md`;
   const dirty = `# ${DAY}\n\n1. [time=9:5:3][tier=A] **甲**\n\n   正文：内容。\n`;
   const ws = caseWs({ [path]: dirty });
-  const r = run(ws);
+  const r = run(ws, { argv: ['--no-fix-semantic'] });
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /写入时刻「/);
   assert.doesNotMatch(r.out, /已自动修复/);

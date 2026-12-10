@@ -4,7 +4,7 @@
 //       node 日志\_生成器\build-index.mjs --explain        # 只报每行归属的行类型，不写索引
 //       node 日志\_生成器\build-index.mjs --max-entries N  # 改默认窗口条数（默认 100）
 //       node 日志\_生成器\build-index.mjs --all            # 全量写索引
-//       node 日志\_生成器\build-index.mjs --fix-semantic  # 额外自动修：时刻补零/拆正文行/按实测改档（会改字，不只是空白）
+//       node 日志\_生成器\build-index.mjs --no-fix-semantic  # 关闭语义自动修（时刻补零/拆正文行/按实测改档；默认开启，会改字）
 // 零依赖。
 //
 // 三个入口的分工：
@@ -69,7 +69,7 @@ const NO_FIX = process.argv.includes('--no-fix');
 const ALL = process.argv.includes('--all');
 // --explain 是诊断入口，不该有副作用；--no-fix 是明确的「别碰日志」。
 const DO_FIX = !NO_FIX && !EXPLAIN;
-const FIX_SEMANTIC = process.argv.includes('--fix-semantic') && DO_FIX;
+const FIX_SEMANTIC = DO_FIX && !process.argv.includes('--no-fix-semantic');
 
 function argValue(flag) {
   for (let i = 0; i < process.argv.length; i++) {
@@ -255,7 +255,7 @@ const fixes = [];
 const kindCount = { date: 0, blank: 0, entry: 0, title: 0, body: 0, item: 0, fence: 0, fenceInner: 0, unclassified: 0 };
 
 // ---- 尝试性修复 ----
-// 硬线：只修**答案唯一**的东西，而且只动空白。一个字都不改。
+// 硬线：空白修复只修**答案唯一**的东西，只动空白、一个字不改；另有三类语义修复见下方 if (semantic)，默认开。
 //   L0 行内改写  —— 缩进该是几个空格、空白行里多的空格。不增删行，行号不变。
 //   L1 增行      —— 该有空行的地方补一个。插入点唯一（就在那两行之间）。
 //   L2 删行      —— 连续空行只留一个、文件首尾的空行全删。
@@ -414,6 +414,10 @@ function repairLog(lines, tailIdx, semantic = false) {
       const sm = /^(\d+\.)(\s+(?:\[[a-z][a-z0-9-]*=[^\]]*\]\s*)*\*\*.+?\*\*)\s*——\s*(.+)$/.exec(line);
       if (!sm) continue;
       if (!/\[time=[^\]]*\]/.test(line) || !/\[tier=[^\]]*\]/.test(line)) continue; // 缺字段的旧式不拆
+      // 若该条目后面已经有一个「正文：」段，则 —— 里的内容归哪边不唯一，不拆，留给校验报错
+      let nb2 = i + 1;
+      while (nb2 < arr.length && arr[nb2].trim() === '') nb2++;
+      if (nb2 < arr.length && BODY_PREFIX.test(arr[nb2])) continue;
       const w = sm[1].length + 1; // sm[1] 是 "N."，W = 数字位数 + 2 = (len-1)+2
       done.push(`第 ${i + 1} 行 正文黏在标题行 → 拆出正文段`);
       arr[i] = sm[1] + sm[2];
@@ -1339,11 +1343,11 @@ if (strippedBom.length) {
 // 一次次默默修掉，就永远发现不了「技能正文一个字没提缩进多少」这个真因
 // （10-15 自评：把判断换成外部检查 —— 但外部检查一旦自动修，就成了掩盖问题）。
 if (fixes.length) {
-  console.log(`\n已自动修复 ${fixes.length} 处（只动空白与空行，一个字没改）`);
+  console.log(`\n已自动修复 ${fixes.length} 处`);
   for (const f of fixes) console.log(`  ${f}`);
   if (DO_FIX) {
     console.log('  → 提交前请用 `git diff -w --ignore-blank-lines -- 日志\\` 确认报告属实：');
-    console.log('    只改缩进和空行时它输出为空；只要有一个字变了，它会立刻显示出来。');
+    console.log('    提交前请用 git diff 复核这份修复报告（含语义修复时可能改字）。');
   }
 }
 if (warnings.length) {
