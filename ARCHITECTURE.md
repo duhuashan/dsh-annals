@@ -13,6 +13,12 @@ dsh-annals/
 │   ├── events/         · 每个事件监听一文件：agent-created/session-events/probe-miss/reminder/dispose
 │   ├── query.js        · 检索算法，纯函数、不碰 ctx、可单测
 │   └── links.js        · 双向链接：解析反引号引用、建索引、出链入链
+├── scripts/            · 一次性/维护 CLI（不参与 runtime）
+│   ├── upgrade-0.9.mjs        · 0.8.1→0.9.0 一键：先布局迁移再条目迁移，默认 dry-run
+│   ├── migrate-layout.js      · 布局 v1→v2 迁移引擎（原 lib/migrate.js）
+│   ├── migrate-v2-to-v3.mjs   · 条目 v2→v3 迁移（零依赖、.bak-v2、幂等）
+│   ├── annals-migrate.mjs     · 布局迁移的 CLI 包装
+│   └── apply-project-keys.mjs · 项目键一次性回填
 ├── client/
 │   └── client.js       · 设置面板的「annals设置」页（web 端 client 半，含日志/人设两个 tab）
 ├── assets/
