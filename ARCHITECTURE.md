@@ -8,14 +8,14 @@
 dsh-annals/
 ├── lib/
 │   ├── index.js        · 薄入口 + barrel：inject/name/Config，re-export core/*
-│   ├── core/           · 机制与叶子：paths/resources/prompts/messages、workspace-state、impl、detection、apply（编排）
+│   ├── core/           · 叶子：paths/resources/prompts/messages/ids；机制与编排：impl（状态/写日志/工作区配置/忽略清单）、detection（shell 证据）、apply（薄编排）
 │   ├── tools/          · 五个工具各一文件：init/query/links/write/ignore
 │   ├── events/         · 每个事件监听一文件：agent-created/session-events/probe-miss/reminder/dispose
 │   ├── query.js        · 检索算法，纯函数、不碰 ctx、可单测
 │   └── links.js        · 双向链接：解析反引号引用、建索引、出链入链
 ├── scripts/            · 一次性/维护 CLI（不参与 runtime）
 │   ├── upgrade-0.9.mjs        · 0.8.1→0.9.0 一键：先布局迁移再条目迁移，默认 dry-run
-│   ├── migrate-layout.js      · 布局 v1→v2 迁移引擎（原 lib/migrate.js）
+│   ├── migrate-layout.js      · 布局 v1→v2 迁移引擎（原在 lib/ 下，2026-12 移出）
 │   ├── migrate-v2-to-v3.mjs   · 条目 v2→v3 迁移（零依赖、.bak-v2、幂等）
 │   ├── annals-migrate.mjs     · 布局迁移的 CLI 包装
 │   └── apply-project-keys.mjs · 项目键一次性回填
@@ -41,13 +41,22 @@ dsh-annals/
 
 `lib/index.js` 原先是一个大单文件（技能注册、常驻规矩、小鲸鱼人设、五个工具、引导注入、提醒引擎、漏查探测全挤在里面）。现在按职能拆开：`lib/index.js` 只留 `inject`/`name`/`Config` 等宿主契约并 `export *` 再导出，外部 import 的路径与符号名保持不变；实现沉到 `core/`（叶子：paths/resources/prompts/messages；机制：impl/detection；编排：apply）、`tools/`（每个工具一个文件）、`events/`（每个事件监听一个文件）。收益是「加/删一个工具或事件只碰一个文件」；代价是 import 变多，所以各文件头部导入不追求精简。历史上曾有意保持单文件（拆了要在 import 间跳来跳去），2026-12 重构改判：职责已多到单文件的维护成本反过来超过跳转成本。
 
-> 注：2026-12 重构后，本文其余章节出现的 `lib/index.js:NNN` 这类行号引用已迁入 `lib/core/*`（如 `classifyWorkspace`/`initWorkspace` → `core/impl.js`，`Config`/`inject` 仍在 `index.js`）。行号暂未逐条校正，按符号名到对应模块找；统一校正随 P2 文档清理一起做。
+> 注：2026-12 重构后，本文一律用**模块 + 符号名**定位，不再标行号（行号随改动必腐）。`docs.test` 会拦住再写出「文件路径:行号」这类引用。
+
+**core/ 各文件职责速查**
+- `paths.js` 路径 / 常量 / 版本戳（`isV2Workspace`、`logFileRel`、`generatorRelF` 等）
+- `resources.js` 包内资源读取；`messages.js` 消息构造；`prompts.js` 注入文本与工具描述
+- `impl.js` 工作区状态、写日志、目录扫描、工作区配置与忽略清单（`classifyWorkspace` / `initWorkspace` / `bootstrapWorkspace` / `writeLogEntry` 等）
+- `detection.js` shell / 环境写入证据；`apply.js` 薄编排（skill / section / persona + 共享 deps）
+- `ids.js` 稳定条目 id 与 schema 版本（`idFor` / `SCHEMA_VERSION`）
+
+`tools/` 每个工具一个文件（init / query / links / write / ignore，各导出一个 `register*`）；`events/` 每个监听一个文件（agent-created / session-events / probe-miss / reminder / dispose）。
 
 ---
 
 ## 宿主契约
 
-`lib/index.js:50` 声明依赖：
+`lib/index.js` 的 `inject` 声明依赖：
 
 ```js
 export const inject = ['skills', 'systemPrompt', 'tools', 'fs', 'shell', 'workingDirectory'];
@@ -82,7 +91,7 @@ export const inject = ['skills', 'systemPrompt', 'tools', 'fs', 'shell', 'workin
 
 ## 状态机：三态
 
-状态存在 `<工作区>\.dsh\log-system.json`，判定逻辑在 `lib/index.js:508` 的 `classifyWorkspace`：
+状态存在 `<工作区>\.dsh\log-system.json`，判定逻辑在 `lib/core/impl.js` 的 `classifyWorkspace`：
 
 ```js
 const state = await readStateFile(ctx, cwd);
@@ -385,7 +394,7 @@ export function normalizePath(p) {
 
 ## 初始化
 
-`initWorkspace` 在 `lib/index.js:558`，**幂等、不覆盖**：
+`initWorkspace` 在 `lib/core/impl.js`，**幂等、不覆盖**：
 
 ```js
 await ensureFile(ctx, cwd, `${LOG_DIR}/.gitattributes`, GITATTRIBUTES_SOURCE, created, kept, policy);
@@ -599,7 +608,7 @@ export const BLANK_OK = new Set(['date→entry', 'entry→body', 'body→item', 
 - 正文：`日志\YYYY-MM\YYYY-MM-DD.md`（按月子目录）；解析与索引双读扁平 `日志\YYYY-MM-DD.md` 与按月两种。
 - 写入侧（`annals_write`/`annals_init`）一律写按月布局（**严写**）；仅当同一日期的旧扁平文件已存在时沿用该文件，避免同一天拆成两份。读取/检索侧继续双读扁平与按月（**宽查**）。
 - 系统件：`日志\_生成器\build-index.mjs`、`日志\_生成器\log-parse.mjs`；导航件 `_日志索引.md`、`_项目词表.md` 留根。生成器自识别：SELF_DIR 名为 `_生成器` 且父目录为 `日志` 时 LOG_DIR 取其父。
-- 版本戳 `日志\.annals-version.json`（存在即 v2）。`isV2Workspace/logFileRel/logFileAbs/generatorRelF/generatorRelB`（lib/index.js）据此切换读写；`loadLogs`（lib/query.js）递归双读；`asLogPath`（lib/links.js）接受扁平与按月两种日志路径。
+- 版本戳 `日志\.annals-version.json`（存在即 v2）。`isV2Workspace/logFileRel/logFileAbs/generatorRelF/generatorRelB`（`lib/core/paths.js`）据此切换读写；`loadLogs`（lib/query.js）递归双读；`asLogPath`（lib/links.js）接受扁平与按月两种日志路径。
 - 迁移：`scripts/migrate-layout.js`（planMigration 只读 / applyMigration 事务回滚）+ `scripts/annals-migrate.mjs`（默认 dry-run，`--apply` 落盘；路径变长致档位超限时最小档位调和，其余 FAIL 整体回滚）。
 - v2→v3 条目迁移（2026-12 结构层收尾）：`scripts/migrate-v2-to-v3.mjs`，零依赖、正则内冻、默认 dry-run 与 `.bak-v2` 备份、幂等。把 v2 条目改成 `[fmt=v3]`+标题独立行+去「正文：」前缀，按 v3 口径重算档位（只降不升）。runtime 仍双读，本脚本是「想彻底收敛到 v3」的可选工具，不跑也照常读 v2。
 - 0.8.1→0.9.0 一键：`scripts/upgrade-0.9.mjs` 顺序调 `scripts/migrate-layout.js`（布局）再 spawn `scripts/migrate-v2-to-v3.mjs`（条目），默认 dry-run、`--apply` 落盘，两段各自幂等。`package.json` 的 `files` 已含 `scripts`，迁移脚本随包发布，`pnpm migrate:0.9` 即可。

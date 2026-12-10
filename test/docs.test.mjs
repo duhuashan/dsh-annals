@@ -13,7 +13,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -93,4 +93,19 @@ test('LIMITATIONS 编号条目数与 README 的“N 条内部实现”一致', (
   const n = (L.match(/^###\s+\d+\./gm) || []).length;
   const m = (A + M).match(/(\d+)\s*条内部实现/);
   if (m) assert.equal(Number(m[1]), n, `README/ARCH 写 ${m[1]} 条内部实现，LIMITATIONS 实际 ${n} 条`);
+});
+
+test('文档不写指向本仓库源码的行号（行号必腐，改成符号名）', () => {
+  for (const [name, txt] of DOCS) {
+    const hit = txt.match(/(?:lib|scripts)\/[A-Za-z0-9_/.-]+\.(?:js|mjs):\d+/);
+    assert.equal(hit, null, `${name} 出现源码行号引用「${hit}」—— 行号会随重构失效，改成「模块 + 符号名」`);
+  }
+});
+
+test('文档引用的本仓库模块文件都真实存在', () => {
+  for (const [name, txt] of DOCS) {
+    for (const m of txt.matchAll(/(?:lib|scripts)\/[A-Za-z0-9_/.-]+\.(?:js|mjs)/g)) {
+      assert.ok(existsSync(join(ROOT, m[0])), `${name} 引用了不存在的模块文件 ${m[0]}`);
+    }
+  }
 });
