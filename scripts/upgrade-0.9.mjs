@@ -15,6 +15,10 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
 import { planMigration, applyMigration, detectLayout } from './migrate-layout.js';
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { readPkgVersion } from '../lib/core/paths.js';
+import { SYSTEM_ASSETS } from '../lib/core/resources.js';
+import { SCHEMA_VERSION } from '../lib/core/ids.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ENTRIES = join(HERE, 'migrate-v2-to-v3.mjs');
@@ -58,4 +62,30 @@ if (!opt.apply) eargs.push('--dry-run');
 if (opt.noBackup) eargs.push('--no-backup');
 const e = spawnSync(process.execPath, eargs, { stdio: 'inherit' });
 if (e.status !== 0) { console.error('\n✗ ② 条目迁移失败。布局段已完成且幂等，修好可重跑本脚本。'); process.exit(e.status || 1); }
+// ③ 刷新工作区内系统资产到本插件版本（仅 APPLY；dry-run 不落盘）
+if (opt.apply) {
+  const stampPath = join(opt.cwd, '日志', '.annals-version.json');
+  let stamp = {};
+  try { stamp = JSON.parse(readFileSync(stampPath, 'utf8')); } catch { stamp = {}; }
+  const ver = readPkgVersion();
+  if (stamp.generator !== ver || stamp.schema !== SCHEMA_VERSION) {
+    let n = 0;
+    for (const a of SYSTEM_ASSETS) {
+      const dest = join(opt.cwd, ...a.dest(opt.cwd).split('/'));
+      try {
+        if (existsSync(dest)) { const oldTxt = readFileSync(dest, 'utf8'); if (oldTxt !== a.source) { try { writeFileSync(dest + '.bak', oldTxt); } catch { /* ignore */ } } }
+        mkdirSync(dirname(dest), { recursive: true });
+        writeFileSync(dest, a.source);
+        n++;
+      } catch { /* 单个失败不阻断 */ }
+    }
+    const nextStamp = { ...stamp, schema: SCHEMA_VERSION, generator: ver, assetsUpdatedAt: new Date().toISOString() };
+    writeFileSync(stampPath, JSON.stringify(nextStamp, null, 2) + String.fromCharCode(10));
+    console.log(`
+③ 系统资产已刷新到 ${ver}（${n} 个文件）。`);
+  } else {
+    console.log(`
+③ 系统资产已是最新（${ver}），跳过。`);
+  }
+}
 console.log(opt.apply ? '\n✓ 升级完成（布局 + 条目两段均已执行）。' : '\n（dry-run 结束：未写任何文件。加 --apply 执行两段。）');

@@ -1,0 +1,56 @@
+// ensureAssetsFresh：系统资产随插件版本自愈（build-index / log-parse / .gitattributes）
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { ensureAssetsFresh } from '../lib/core/impl.js';
+import { BUILD_INDEX_SOURCE, LOG_PARSE_SOURCE, GITATTRIBUTES_SOURCE } from '../lib/core/resources.js';
+import { readPkgVersion } from '../lib/core/paths.js';
+import { SCHEMA_VERSION } from '../lib/core/ids.js';
+
+function stubCtx() {
+  return {
+    fs: {
+      resolve: async (rel, { cwd }) => join(cwd, rel),
+      stat: async (abs) => (existsSync(abs) ? { size: 1 } : undefined),
+      readText: async (abs) => readFileSync(abs, 'utf8'),
+      writeText: async (abs, content) => { mkdirSync(dirname(abs), { recursive: true }); writeFileSync(abs, content); },
+      processPath: (p) => p,
+    },
+  };
+}
+
+test('ensureAssetsFresh：stamp 落后 → 三份资产刷新、留 .bak、回写 stamp、幂等', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'annals-assets-'));
+  try {
+    mkdirSync(join(cwd, '日志', '_生成器'), { recursive: true });
+    writeFileSync(join(cwd, '日志', '.annals-version.json'), JSON.stringify({ schema: SCHEMA_VERSION, generator: '0.8.1-old' }, null, 2));
+    writeFileSync(join(cwd, '日志', '_生成器', 'build-index.mjs'), 'OLD BUILD');
+    writeFileSync(join(cwd, '日志', '.gitattributes'), 'OLD GA');
+
+    const r = await ensureAssetsFresh(stubCtx(), cwd, undefined);
+    assert.equal(r.refreshed, true, '版本落后应刷新');
+    assert.equal(readFileSync(join(cwd, '日志', '_生成器', 'build-index.mjs'), 'utf8'), BUILD_INDEX_SOURCE, 'build-index 应换成包内新版');
+    assert.equal(readFileSync(join(cwd, '日志', '_生成器', 'log-parse.mjs'), 'utf8'), LOG_PARSE_SOURCE, 'log-parse 应落地');
+    assert.equal(readFileSync(join(cwd, '日志', '.gitattributes'), 'utf8'), GITATTRIBUTES_SOURCE, '.gitattributes 应刷新');
+    assert.equal(readFileSync(join(cwd, '日志', '_生成器', 'build-index.mjs.bak'), 'utf8'), 'OLD BUILD', '旧 build-index 应留 .bak');
+    assert.equal(JSON.parse(readFileSync(join(cwd, '日志', '.annals-version.json'), 'utf8')).generator, readPkgVersion(), 'stamp.generator 应回写为当前版本');
+
+    const r2 = await ensureAssetsFresh(stubCtx(), cwd, undefined);
+    assert.equal(r2.refreshed, false, '版本一致时应跳过（幂等）');
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('ensureAssetsFresh：未初始化工作区（无 stamp）不动', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'annals-assets2-'));
+  try {
+    const r = await ensureAssetsFresh(stubCtx(), cwd, undefined);
+    assert.equal(r.refreshed, false);
+    assert.equal(existsSync(join(cwd, '日志', '_生成器', 'build-index.mjs')), false, '不该凭空创建资产');
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
