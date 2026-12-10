@@ -39,7 +39,7 @@ function setup() {
 const run = (root, extra = []) =>
   spawnSync(process.execPath, [SCRIPT, '--cwd', root, ...extra], { encoding: 'utf8' });
 
-test('v2 → v3：结构转换 + 幂等 + 备份 + dry-run 不写', () => {
+test('v2 → v3：结构转换 + 幂等 + 默认不备份 + dry-run 不写', () => {
   const { root, f } = setup();
   try {
     // dry-run 一个字节都不许改
@@ -57,13 +57,25 @@ test('v2 → v3：结构转换 + 幂等 + 备份 + dry-run 不写', () => {
     assert.match(out, /^\*\*第一条标题\*\*$/m, '标题应独立成行');
     assert.doesNotMatch(out, /正文：/, '应去掉「正文：」前缀');
     assert.match(out, /^   - 子项甲$/m, '子项缩进应保留');
-    assert.ok(existsSync(`${f}.bak-v2`), '应生成 .bak-v2 备份');
+    assert.equal(existsSync(`${f}.bak-v2`), false, '默认不生成 .bak-v2');
 
     // 幂等：再跑不得再改任何字节
     const r2 = run(root);
     assert.equal(r2.status, 0, r2.stderr);
     assert.equal(readFileSync(f, 'utf8'), out, '二次运行不得再改');
     assert.match(r2.stdout, /改动 0 个/, '二次运行应报 0 改动');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('--backup 时才生成 .bak-v2', () => {
+  const { root, f } = setup();
+  try {
+    const r = run(root, ['--backup']);
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(existsSync(`${f}.bak-v2`), '--backup 应生成 .bak-v2');
+    assert.equal(readFileSync(`${f}.bak-v2`, 'utf8'), V2, '.bak-v2 应是迁移前原文');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

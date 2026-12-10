@@ -9,10 +9,11 @@
 // 迁移器会跟着「变聪明」，同一份旧日志不同时间迁移出不同结果 —— 那就不可复现了。
 //
 // 用法：
-//   node scripts/migrate-v2-to-v3.mjs [--cwd <工作区>] [--dry-run] [--no-backup] [--help]
+//   node scripts/migrate-v2-to-v3.mjs [--cwd <工作区>] [--dry-run] [--backup] [--force] [--help]
 //   --cwd       工作区根（默认当前目录），其下有 日志\
 //   --dry-run   只打印计划，不写任何文件
-//   --no-backup 不生成 <file>.bak-v2（默认生成，用前先可 diff）
+//   --backup    额外生成 <file>.bak-v2（默认不生成）
+//   --force     日志仓工作树脏也强制迁移（默认脏了拒绝）
 //
 // 逐条规则（v2 → v3）：
 //   1. 条目行 `N. [字段…] **标题**` → `N. [字段…][fmt=v3]`，标题另起一行 `**标题**`
@@ -26,10 +27,12 @@
 
 import { existsSync, readdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
 import { join, basename, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
 
 const args = process.argv.slice(2);
 const DRY = args.includes('--dry-run');
-const NO_BACKUP = args.includes('--no-backup');
+const BACKUP = args.includes('--backup');
+const FORCE = args.includes('--force');
 const HELP = args.includes('--help') || args.includes('-h');
 
 function argValue(flag) {
@@ -41,15 +44,24 @@ function argValue(flag) {
 }
 
 if (HELP) {
-  console.log(`用法：node scripts/migrate-v2-to-v3.mjs [--cwd <工作区>] [--dry-run] [--no-backup]
+  console.log(`用法：node scripts/migrate-v2-to-v3.mjs [--cwd <工作区>] [--dry-run] [--backup] [--force]
 
 把 <工作区>\\日志 下的 v2 条目一次性迁移为 v3（[fmt=v3] + 标题独立行 + 自由正文）。
---dry-run 只报计划；--no-backup 跳过 <文件>.bak-v2。幂等，可重复跑。`);
+--dry-run 只报计划；默认不备份，--backup 生成 <文件>.bak-v2；日志仓脏时加 --force。幂等，可重复跑。`);
   process.exit(0);
 }
 
 const CWD = resolve(argValue('--cwd') || process.cwd());
 const LOG_DIR = join(CWD, '日志');
+
+// git 守卫：目标是 git 日志仓且工作树脏时拒绝（撤销靠 git，脏了撤销不可靠）；--force 越过。
+if (!DRY && existsSync(join(LOG_DIR, '.git')) && !FORCE) {
+  const gs = spawnSync('git', ['-C', LOG_DIR, 'status', '--porcelain'], { encoding: 'utf8' });
+  if (gs.status === 0 && String(gs.stdout || '').trim() !== '') {
+    console.error('日志仓工作树有未提交改动；迁移前先 commit/stash（撤销依赖 git），或加 --force 越过。');
+    process.exit(2);
+  }
+}
 
 // ---- 冻结词法（不随运行时 parser 变化）----
 const ENTRY_V2 = /^(\d+)\.\s+(?:\[[a-z][a-z0-9-]*=[^\]]*\]\s*)*\*\*(.+?)\*\*\s*$/; // v2：标题同行
@@ -245,7 +257,7 @@ for (const f of files) {
   totalTier += r.tierAdjusted;
   console.log(`${DRY ? '[dry] ' : ''}${f.rel}：迁移 ${r.migrated} 条${r.tierAdjusted ? `，降档 ${r.tierAdjusted} 条` : ''}`);
   if (!DRY) {
-    if (!NO_BACKUP) {
+    if (BACKUP) {
       try {
         writeFileSync(`${f.full}.bak-v2`, raw, 'utf8');
       } catch (err) {

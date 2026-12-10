@@ -21,7 +21,7 @@ function stubCtx() {
   };
 }
 
-test('ensureAssetsFresh：stamp 落后 → 三份资产刷新、留 .bak、回写 stamp、幂等', async () => {
+test('ensureAssetsFresh：stamp 落后 → 三份资产刷新、回写 stamp、幂等', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'annals-assets-'));
   try {
     mkdirSync(join(cwd, '日志', '_生成器'), { recursive: true });
@@ -34,7 +34,7 @@ test('ensureAssetsFresh：stamp 落后 → 三份资产刷新、留 .bak、回�
     assert.equal(readFileSync(join(cwd, '日志', '_生成器', 'build-index.mjs'), 'utf8'), BUILD_INDEX_SOURCE, 'build-index 应换成包内新版');
     assert.equal(readFileSync(join(cwd, '日志', '_生成器', 'log-parse.mjs'), 'utf8'), LOG_PARSE_SOURCE, 'log-parse 应落地');
     assert.equal(readFileSync(join(cwd, '日志', '.gitattributes'), 'utf8'), GITATTRIBUTES_SOURCE, '.gitattributes 应刷新');
-    assert.equal(readFileSync(join(cwd, '日志', '_生成器', 'build-index.mjs.bak'), 'utf8'), 'OLD BUILD', '旧 build-index 应留 .bak');
+    assert.equal(existsSync(join(cwd, '日志', '_生成器', 'build-index.mjs.bak')), false, '不再留 .bak（git 撤销）');
     assert.equal(JSON.parse(readFileSync(join(cwd, '日志', '.annals-version.json'), 'utf8')).generator, readPkgVersion(), 'stamp.generator 应回写为当前版本');
 
     const r2 = await ensureAssetsFresh(stubCtx(), cwd, undefined);
