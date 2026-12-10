@@ -17,6 +17,7 @@
     "README.md",
     "ARCHITECTURE.md",
     "LIMITATIONS.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "scripts": {
