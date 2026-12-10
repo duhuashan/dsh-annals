@@ -61,6 +61,7 @@ import {
   unknownFieldKeys,
   collectFields,
   FMT_FIELD,
+  V3_ENTRY,
 } from './log-parse.mjs';
 
 const SELF_DIR = dirname(fileURLToPath(import.meta.url));
@@ -637,7 +638,6 @@ for (const fobj of files) {
   // （不再要求「正文：」前缀、不再逐行认 body/item/fence/blank 种类与缩进）。
   // 用显式 [fmt=v3] 标记（而非「没有正文段」）是为了把 v3 与「v2 漏写正文段」区分开：
   // 后者没有标记，仍按 v2 校验并 FAIL。v2 存量文件全无 fmt，v3 数组全 false，零影响。
-  const V3_ENTRY = /^(\d+)\.\s+(?:\[[a-z][a-z0-9-]*=[^\]]*\]\s*)+$/;
   const v3 = new Array(tailIdx).fill(false);
   const v3title = new Array(tailIdx).fill(false);
   {
