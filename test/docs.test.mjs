@@ -37,6 +37,13 @@ test('三份文档里没有手写的源码行数标注（“NNN 行 ·”）', (
   }
 });
 
+test('文档里没有手写的人设/资源字符数（“（NNN 字符）”）', () => {
+  for (const [name, txt] of DOCS) {
+    const hit = txt.match(/（\s*\d+\s*字符\s*）/);
+    assert.equal(hit, null, `${name} 出现手写字符数「${hit}」—— 派生数字会过时，删掉它`);
+  }
+});
+
 test('工具数与 ctx.tools.register 实际注册数一致', () => {
   const libDir = join(ROOT, 'lib');
   const idx = readdirSync(libDir, { recursive: true })
