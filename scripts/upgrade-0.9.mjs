@@ -3,14 +3,14 @@
 // 顺序两段，各自幂等、重跑安全：
 //   ① 布局 v1 扁平 → v2 按月：scripts/migrate-layout.js（事务+自动回滚、补 [id=]、改锚点、托管生成器、写版本戳）
 //   ② 条目 v2 三行 → v3 自由正文：scripts/migrate-v2-to-v3.mjs
-//      （冻结正则、逐文件 .bak-v2；用子进程调它的 CLI，保持它独立可复现、不 import 运行时 parser）
+//      （冻结正则、默认不备份；用子进程调它的 CLI，保持它独立可复现、不 import 运行时 parser）
 // 默认 dry-run，只打印两段计划；加 --apply 才落盘。
 // 用法：
 //   node scripts/upgrade-0.9.mjs --cwd <工作区>            # dry-run 预览
 //   node scripts/upgrade-0.9.mjs --cwd <工作区> --apply    # 执行
 //   选项：--rewrite-scope relative-only|all|none  透传布局迁移
 //         --skip-historical                      透传布局迁移（跳过含「历史/不动」的行）
-//         --no-backup                            透传条目迁移（不生成 .bak-v2）
+//         --backup                               透传条目迁移（生成 .bak-v2；默认不生成）
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
@@ -24,7 +24,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const ENTRIES = join(HERE, 'migrate-v2-to-v3.mjs');
 
 const argv = process.argv.slice(2);
-const opt = { cwd: process.cwd(), apply: false, rewriteScope: 'relative-only', skipHistoricalLines: false, noBackup: false };
+const opt = { cwd: process.cwd(), apply: false, rewriteScope: 'relative-only', skipHistoricalLines: false, backup: false };
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (a === '--cwd') opt.cwd = resolve(argv[++i]);
@@ -32,9 +32,9 @@ for (let i = 0; i < argv.length; i++) {
   else if (a === '--dry-run') opt.apply = false;
   else if (a === '--rewrite-scope') opt.rewriteScope = argv[++i];
   else if (a === '--skip-historical') opt.skipHistoricalLines = true;
-  else if (a === '--no-backup') opt.noBackup = true;
+  else if (a === '--backup') opt.backup = true;
   else if (a === '-h' || a === '--help') {
-    console.log('node scripts/upgrade-0.9.mjs --cwd <工作区> [--apply] [--rewrite-scope relative-only|all|none] [--skip-historical] [--no-backup]');
+    console.log('node scripts/upgrade-0.9.mjs --cwd <工作区> [--apply] [--rewrite-scope relative-only|all|none] [--skip-historical] [--backup]');
     process.exit(0);
   } else { console.error('未知参数：' + a); process.exit(2); }
 }
@@ -59,7 +59,7 @@ if (!opt.apply) {
 console.log('\n② 条目 v2→v3（三行→自由正文）：');
 const eargs = [ENTRIES, '--cwd', opt.cwd];
 if (!opt.apply) eargs.push('--dry-run');
-if (opt.noBackup) eargs.push('--no-backup');
+if (opt.backup) eargs.push('--backup');
 const e = spawnSync(process.execPath, eargs, { stdio: 'inherit' });
 if (e.status !== 0) { console.error('\n✗ ② 条目迁移失败。布局段已完成且幂等，修好可重跑本脚本。'); process.exit(e.status || 1); }
 // ③ 刷新工作区内系统资产到本插件版本（仅 APPLY；dry-run 不落盘）
@@ -73,7 +73,6 @@ if (opt.apply) {
     for (const a of SYSTEM_ASSETS) {
       const dest = join(opt.cwd, ...a.dest(opt.cwd).split('/'));
       try {
-        if (existsSync(dest)) { const oldTxt = readFileSync(dest, 'utf8'); if (oldTxt !== a.source) { try { writeFileSync(dest + '.bak', oldTxt); } catch { /* ignore */ } } }
         mkdirSync(dirname(dest), { recursive: true });
         writeFileSync(dest, a.source);
         n++;

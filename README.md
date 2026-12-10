@@ -237,7 +237,7 @@ node scripts/upgrade-0.9.mjs --cwd <工作区>            # dry-run，先看两�
 node scripts/upgrade-0.9.mjs --cwd <工作区> --apply    # 执行：布局 + 条目一起迁
 ```
 
-顺序固定：先布局 v1→v2（事务、补 `[id=]`、改锚点、托管生成器），再条目 v2→v3（去「正文：」、标题独立行）。两段各自幂等，跑到一半失败可修好后重跑。也可分开跑：`pnpm migrate:layout`（仅布局）/ `pnpm migrate:v3`（仅条目）。条目段默认每文件写 `<文件>.bak-v2` 备份（`--no-backup` 关掉），备份落在 `日志/` 里，别提交进日志仓。
+顺序固定：先布局 v1→v2（事务、补 `[id=]`、改锚点、托管生成器），再条目 v2→v3（去「正文：」、标题独立行）。两段各自幂等，跑到一半失败可修好后重跑。也可分开跑：`pnpm migrate:layout`（仅布局）/ `pnpm migrate:v3`（仅条目）。条目段默认不备份（撤销走日志仓 git；非 git 目录加 `--backup` 生成 `<文件>.bak-v2`）。
 
 ## 卸载
 
@@ -255,11 +255,11 @@ v3 条目（条目行带 `[fmt=v3]`、标题独立成行、正文自由 Markdown
 
 ```powershell
 node scripts/migrate-v2-to-v3.mjs --cwd <工作区> --dry-run   # 先看要迁多少
-node scripts/migrate-v2-to-v3.mjs --cwd <工作区>             # 真跑，默认留 .bak-v2 备份
+node scripts/migrate-v2-to-v3.mjs --cwd <工作区>             # 真跑，默认不备份（--backup 才留 .bak-v2）
 ```
 
 - 零依赖、正则内冻（不 import 运行时 parser，结果可复现）；幂等，可重复跑。
-- 默认每文件写 `<文件>.bak-v2` 备份，`--no-backup` 关掉。
+- 默认不备份；git 仓撤销用 `git -C 日志 checkout .`，非 git 目录加 `--backup` 生成 `.bak-v2`。
 - 只改日志文本、不动 `.git`；迁移后跑一次 `node 日志\_生成器\build-index.mjs` 确认索引重建正常。
 
 ## 测试
