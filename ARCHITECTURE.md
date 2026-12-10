@@ -572,12 +572,31 @@ export const BLANK_OK = new Set(['date→entry', 'entry→body', 'body→item', 
 
 ## 0.9 v2 布局与迁移
 
+### 版本谱系：v1 / v2 / v3 是「三代」，不是两条平行轴
+
+「布局」和「条目」各有版本号，但它们是同一演进代次的两面；分开数就会对不上（布局只有 1、2，条目却到 3）。
+
+| 代 | 文件布局 | 条目写法 | 迁移手段 |
+|---|---|---|---|
+| **v1**（最早） | 扁平 `日志\YYYY-MM-DD.md` | 内联 `N. **标题** —— 正文`：正文用破折号黏在标题同一行，无独立正文段、无 `正文：`、不管缩进/空行 | 原初，无迁移器 |
+| **v2**（2026-10-25 起） | 按月 `日志\YYYY-MM\YYYY-MM-DD.md` + `.annals-version.json`（`SCHEMA_VERSION=2`） | 三行：`N. [time=][tier=] **标题**` / 空行 / `正文：…`，严格缩进与空行校验 | 布局 v1→v2 用 `scripts/migrate-layout.js`（只搬文件+补 `[id=]`+改锚点，**不改条目写法**）；条目 v1→v2 是 2026-10-25「正文独立成段」的结构改造（手改，无自动迁移器） |
+| **v3**（2026-12 起） | 不变，仍是按月（布局停在 v2） | `[fmt=v3]` + 标题独立成行 + 自由 Markdown 正文（不要求 `正文：`、不校验缩进/空行） | 条目 v2→v3 用 `scripts/migrate-v2-to-v3.mjs`（可选，runtime 双读 v2/v3） |
+
+三点容易混的地方：
+
+- **布局停在 v2，条目走到 v3**。所谓「布局 1→2、条目 2→3」漏掉的是**代 v1 的内联条目**——它没消失，是被 2026-10-25 的结构化改造就地升级成 v2（正文改为独立成段 + `正文：` 前缀）。
+- **`scripts/migrate-layout.js` 只管布局搬家**：`transformFile` 只补 `[id=]`、改锚点；`tierBumps` 是在条目已是 v2、已带 `[tier=]` 时才微调档位。它不是「v1→v2 条目」迁移器。
+- **v1 条目今天读不了**：`log-parse.mjs` 只有 v2/v3 两个分支，没有 v1；条目正则要求标题后即行尾（`\s*$`），旧内联正文会被判「标题后又写内容」。也没有 v1→v2 条目的自动迁移器——改条目写法是重排文本、答案不唯一，不在「只自动修空白」的红线内。
+
+
+
 - 正文：`日志\YYYY-MM\YYYY-MM-DD.md`（按月子目录）；解析与索引双读扁平 `日志\YYYY-MM-DD.md` 与按月两种。
 - 写入侧（`annals_write`/`annals_init`）一律写按月布局（**严写**）；仅当同一日期的旧扁平文件已存在时沿用该文件，避免同一天拆成两份。读取/检索侧继续双读扁平与按月（**宽查**）。
 - 系统件：`日志\_生成器\build-index.mjs`、`日志\_生成器\log-parse.mjs`；导航件 `_日志索引.md`、`_项目词表.md` 留根。生成器自识别：SELF_DIR 名为 `_生成器` 且父目录为 `日志` 时 LOG_DIR 取其父。
 - 版本戳 `日志\.annals-version.json`（存在即 v2）。`isV2Workspace/logFileRel/logFileAbs/generatorRelF/generatorRelB`（lib/index.js）据此切换读写；`loadLogs`（lib/query.js）递归双读；`asLogPath`（lib/links.js）接受扁平与按月两种日志路径。
-- 迁移：`lib/migrate.js`（planMigration 只读 / applyMigration 事务回滚）+ `scripts/annals-migrate.mjs`（默认 dry-run，`--apply` 落盘；路径变长致档位超限时最小档位调和，其余 FAIL 整体回滚）。
+- 迁移：`scripts/migrate-layout.js`（planMigration 只读 / applyMigration 事务回滚）+ `scripts/annals-migrate.mjs`（默认 dry-run，`--apply` 落盘；路径变长致档位超限时最小档位调和，其余 FAIL 整体回滚）。
 - v2→v3 条目迁移（2026-12 结构层收尾）：`scripts/migrate-v2-to-v3.mjs`，零依赖、正则内冻、默认 dry-run 与 `.bak-v2` 备份、幂等。把 v2 条目改成 `[fmt=v3]`+标题独立行+去「正文：」前缀，按 v3 口径重算档位（只降不升）。runtime 仍双读，本脚本是「想彻底收敛到 v3」的可选工具，不跑也照常读 v2。
+- 0.8.1→0.9.0 一键：`scripts/upgrade-0.9.mjs` 顺序调 `scripts/migrate-layout.js`（布局）再 spawn `scripts/migrate-v2-to-v3.mjs`（条目），默认 dry-run、`--apply` 落盘，两段各自幂等。`package.json` 的 `files` 已含 `scripts`，迁移脚本随包发布，`pnpm migrate:0.9` 即可。
 - 字段：`[id=]`（sha1 前 8）稳定标识，位置固定在编号之后、`[time=]` 之前（`N. [id=…] [time=…][tier=…][project=…][fmt=v3]`；v3 的 `**标题**` 另起下一行，v2 存量标题与字段同行）；方括号字段注册表 `{time,tier,project,id,fmt}` + 多值键 `{ref,supersedes}`（同名聚合为列表），未知字段 WARN 不再静默。
 - v3 条目（2026-12 结构层改造，新建默认）：条目行带 `[fmt=v3]`，标题独立成行（条目行与 `**标题**` 之间空一行），其后到下一个条目之间是自由 Markdown 正文 —— 不要求 `正文：` 前缀、不校验子项缩进/空行位置/行种类。存量 v2（有 `正文：`）仍严格校验；两套按条目是否带 `[fmt=v3]` 自动识别、双读，`chars` 同口径。实现点：build-index 的 v3 分支、log-parse `parseLog` 的 v3 兜底、`query.loadLogs` 的 v3 body。
 - ref/supersedes 关系消费（2026-12-09）：`log-parse.parseLog`/`query.loadLogs`/build-index 均用 `collectFields` 收进 entry 的 `ref[]`/`supersedes[]`；`lib/links.js` 的 `indexLinks` 生成 `relations`（id 型解析到本库条目、路径型保留原样），`findInLinks` 按目标条目 id 汇入入链，`renderOut`/`renderIn` 展示【关系】；build-index 索引条目行尾加 `↪n`/`⟲n`，并对指向本库不存在 id 的 ref/supersedes 发 WARN（悬空引用）。

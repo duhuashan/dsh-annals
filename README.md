@@ -228,6 +228,17 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 
 > **实现细节（改代码才会撞上）**：十五个字段在 schema 里都带 `.volatile()`。`dsh-settings` 的表单投影只收 volatile 字段，普通字段不会出现在 `settings.describe()` 里。代价是 Loader 校验后的配置值不再是 boolean/string，而是 cosmokit 的运行时引用对象；插件内部统一用 `readFlag(config, '字段')`、`readString(config, '字段')` 或 `readArray(config, '字段')` 解包，不能直接读 `config.字段`。
 
+## 从 0.8.1 升级到 0.9.0（一键）
+
+装过 0.8.1、升级到 0.9.0 后，老日志是「扁平布局 + v2 三行条目」，可用一个脚本一次迁到「按月布局 + v3 条目」。两段都可选（runtime 双读），一键只跑一次最省心：
+
+```powershell
+node scripts/upgrade-0.9.mjs --cwd <工作区>            # dry-run，先看两段计划
+node scripts/upgrade-0.9.mjs --cwd <工作区> --apply    # 执行：布局 + 条目一起迁
+```
+
+顺序固定：先布局 v1→v2（事务、补 `[id=]`、改锚点、托管生成器），再条目 v2→v3（去「正文：」、标题独立行）。两段各自幂等，跑到一半失败可修好后重跑。也可分开跑：`pnpm migrate:layout`（仅布局）/ `pnpm migrate:v3`（仅条目）。条目段默认每文件写 `<文件>.bak-v2` 备份（`--no-backup` 关掉），备份落在 `日志/` 里，别提交进日志仓。
+
 ## 卸载
 
 ```powershell

@@ -10,7 +10,7 @@
 //         --skip-historical   跳过含「历史/不动」的行不改引用
 //         --no-commit         不提交（默认若 日志 是 git 仓库则提交）
 //         --json              机器可读输出
-import { planMigration, applyMigration, detectLayout } from '../lib/migrate.js';
+import { planMigration, applyMigration, detectLayout } from './migrate-layout.js';
 
 const argv = process.argv.slice(2);
 const opt = { cwd: process.cwd(), apply: false, commit: true, rewriteScope: 'relative-only', skipHistoricalLines: false, json: false };
