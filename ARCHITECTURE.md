@@ -7,7 +7,10 @@
 ```
 dsh-annals/
 ├── lib/
-│   ├── index.js        · 插件主体：注册、状态机、提醒引擎、路径判定
+│   ├── index.js        · 薄入口 + barrel：inject/name/Config，re-export core/*
+│   ├── core/           · 机制与叶子：paths/resources/prompts/messages、workspace-state、impl、detection、apply（编排）
+│   ├── tools/          · 五个工具各一文件：init/query/links/write/ignore
+│   ├── events/         · 每个事件监听一文件：agent-created/session-events/probe-miss/reminder/dispose
 │   ├── query.js        · 检索算法，纯函数、不碰 ctx、可单测
 │   └── links.js        · 双向链接：解析反引号引用、建索引、出链入链
 ├── client/
@@ -30,7 +33,9 @@ dsh-annals/
 └── package.json
 ```
 
-`lib/index.js` 之所以大，是因为它有 **几块互不相关的能力**（技能注册、常驻规矩、小鲸鱼人设、五个工具、引导注入、提醒引擎、漏查探测），并且带着大量「为什么不是另一种写法」的注释。它是单文件无内部依赖，拆成多个文件只会让人在 import 之间跳来跳去。
+`lib/index.js` 原先是一个大单文件（技能注册、常驻规矩、小鲸鱼人设、五个工具、引导注入、提醒引擎、漏查探测全挤在里面）。现在按职能拆开：`lib/index.js` 只留 `inject`/`name`/`Config` 等宿主契约并 `export *` 再导出，外部 import 的路径与符号名保持不变；实现沉到 `core/`（叶子：paths/resources/prompts/messages；机制：impl/detection；编排：apply）、`tools/`（每个工具一个文件）、`events/`（每个事件监听一个文件）。收益是「加/删一个工具或事件只碰一个文件」；代价是 import 变多，所以各文件头部导入不追求精简。历史上曾有意保持单文件（拆了要在 import 间跳来跳去），2026-12 重构改判：职责已多到单文件的维护成本反过来超过跳转成本。
+
+> 注：2026-12 重构后，本文其余章节出现的 `lib/index.js:NNN` 这类行号引用已迁入 `lib/core/*`（如 `classifyWorkspace`/`initWorkspace` → `core/impl.js`，`Config`/`inject` 仍在 `index.js`）。行号暂未逐条校正，按符号名到对应模块找；统一校正随 P2 文档清理一起做。
 
 ---
 
