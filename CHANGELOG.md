@@ -2,6 +2,13 @@
 
 本文件记录 dsh-annals 的主要版本变更。格式参考 Keep a Changelog，版本遵循语义化。
 
+## [0.9.8] — 2026-12-13
+
+`/annals/api` 改用 workspaceRegistry 解析工作区目录（修 0.9.7 落空）。
+
+### 修复
+- 0.9.7 用 `workingDirectory.defaultDirectory` 解析目录，实测指向 `C:\Users\brilliant\.dsh`（该层无 `日志`），导致 `/annals/api/tree` 返回空。改为先遍历 `workspaceRegistry.list()` 的 `workspace.path`，再退回默认目录与 `process.cwd()`。
+
 ## [0.9.7] — 2026-12-13
 
 修 `/annals/api/*` 解析工作区路径时崩溃（workingDirectory 服务没有 `current()`）。
