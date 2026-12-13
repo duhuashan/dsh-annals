@@ -190,12 +190,13 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 
 > 插件页卡片（「插件」→ dsh-annals）不渲染配置表单。这是 DSH 的既有行为：插件页只显示包信息与运行状态，配置表单由功能包自己注册设置页。
 
-### 十五个字段，五个在 GUI 里
+### 十六个字段，六个在 GUI 里
 
 | 字段 | 默认 | 含义 | GUI |
 |---|---|---|---|
 | `enabled` | `true` | 总开关 | ✅ |
 | `probe` | `false` | 检索记录：把每次 AI 调用插件检索工具记到 `日志\annals-probe.jsonl`，默认关闭 | ✅ |
+| `viewTabs` | `false` | 日志文件页签：开启后在「日志」View 顶部显示已打开日志文件的页签，默认关闭 | ✅ |
 | `persona` | `false` | 小鲸鱼人设总开关；关闭时任何预设都不注入（默认关闭） | ✅ |
 | `personaPreset` | `standard` | 人设预设：`standard` / `simple` / `custom:<id>`；`persona: true` 时生效 | ✅ |
 | `personaCustoms` | `[]` | 自定义人设数组，每项 `{ id, name, text }`；`text` 最多 2000 字符，列表可放多张 | ✅ |
@@ -209,6 +210,10 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 | `queryTool` | `true` | 注册 `annals_query` 工具 | ❌ 只能改 YAML |
 | `linksTool` | `true` | 注册 `annals_links` 工具 | ❌ 只能改 YAML |
 | `writeTool` | `true` | 注册 `annals_write` 工具（写一条、算档位、跑生成器校验、失败回滚、默认只提交当日文件；`commit:false` 可关） | ❌ 只能改 YAML |
+
+### 侧边栏文件引用
+
+右侧文件面板由 `dsh-better-sidebar` 提供。打开文件后，在预览或编辑模式里选中文字，点文件标题栏的「引用文本」，选中的文字会以引用块插到当前会话输入框；没有选中文字时按钮会提示先选。这个按钮不依赖 `viewTabs`，后者只管「日志」View 里的文件页签。
 
 ### 人设页
 
@@ -226,7 +231,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 
 改 YAML 后需要重启 DSH。
 
-> **实现细节（改代码才会撞上）**：十五个字段在 schema 里都带 `.volatile()`。`dsh-settings` 的表单投影只收 volatile 字段，普通字段不会出现在 `settings.describe()` 里。代价是 Loader 校验后的配置值不再是 boolean/string，而是 cosmokit 的运行时引用对象；插件内部统一用 `readFlag(config, '字段')`、`readString(config, '字段')` 或 `readArray(config, '字段')` 解包，不能直接读 `config.字段`。
+> **实现细节（改代码才会撞上）**：十六个字段在 schema 里都带 `.volatile()`。`dsh-settings` 的表单投影只收 volatile 字段，普通字段不会出现在 `settings.describe()` 里。代价是 Loader 校验后的配置值不再是 boolean/string，而是 cosmokit 的运行时引用对象；插件内部统一用 `readFlag(config, '字段')`、`readString(config, '字段')` 或 `readArray(config, '字段')` 解包，不能直接读 `config.字段`。
 
 ## 从 0.8.1 升级到 0.9.0（一键）
 
