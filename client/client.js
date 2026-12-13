@@ -1200,7 +1200,7 @@ window.__ModuleLoader__.load({
           () =>
             ctx.slots.inject('conversation.view', () =>
               ctx.slots.register(
-                { name: 'conversation.view', id: 'annals-log', order: 15, label: '日志' },
+                { name: 'conversation.view', id: 'annals-log', order: 15, label: 'annals' },
                 AnnalsLogView,
               ),
             ),
