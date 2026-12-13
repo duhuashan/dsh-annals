@@ -958,7 +958,9 @@ window.__ModuleLoader__.load({
     }
 
     /** 「日志」View：只读浏览 日志 目录（按天 → 条目 → 正文）。数据走 Host /annals/api。 */
-    function AnnalsLogView() {
+    function AnnalsLogView(props) {
+      const sid = props && props.sessionId ? String(props.sessionId) : '';
+      const withSid = (u) => (sid ? u + (u.indexOf('?') >= 0 ? '&' : '?') + 'session=' + encodeURIComponent(sid) : u);
       const [tree, setTree] = React.useState(null);
       const [err, setErr] = React.useState('');
       const [day, setDay] = React.useState('');
@@ -967,7 +969,7 @@ window.__ModuleLoader__.load({
 
       React.useEffect(() => {
         let alive = true;
-        fetch('/annals/api/tree')
+        fetch(withSid('/annals/api/tree'))
           .then((r) => r.json())
           .then((data) => {
             if (alive) setTree(data);
@@ -984,13 +986,13 @@ window.__ModuleLoader__.load({
         setDay(d);
         setDayEntries(null);
         setDetail(null);
-        fetch('/annals/api/day?date=' + encodeURIComponent(d))
+        fetch(withSid('/annals/api/day?date=' + encodeURIComponent(d)))
           .then((r) => r.json())
           .then((data) => setDayEntries(data.entries || []))
           .catch((e) => setErr(String((e && e.message) || e)));
       };
       const openEntry = (d, n) => {
-        fetch('/annals/api/entry?date=' + encodeURIComponent(d) + '&num=' + n)
+        fetch(withSid('/annals/api/entry?date=' + encodeURIComponent(d) + '&num=' + n))
           .then((r) => r.json())
           .then((data) => setDetail(data.entry || null))
           .catch((e) => setErr(String((e && e.message) || e)));
