@@ -957,16 +957,18 @@ window.__ModuleLoader__.load({
       );
     }
 
-    /** 「日志」View：只读浏览 日志 目录（按天 → 条目 → 正文）。数据走 Host /annals/api。 */
+    /** 「annals」View：只读浏览 日志 目录（日期分组 → 条目 → 正文）。数据走 Host /annals/api。 */
     function AnnalsLogView(props) {
       const sid = props && props.sessionId ? String(props.sessionId) : '';
       const withSid = (u) => (sid ? u + (u.indexOf('?') >= 0 ? '&' : '?') + 'session=' + encodeURIComponent(sid) : u);
       const [tree, setTree] = React.useState(null);
+      const [entriesByDay, setEntriesByDay] = React.useState(null);
       const [err, setErr] = React.useState('');
-      const [day, setDay] = React.useState('');
-      const [dayEntries, setDayEntries] = React.useState(null);
+      const [dayErr, setDayErr] = React.useState('');
+      const [loadingEntries, setLoadingEntries] = React.useState(false);
       const [detail, setDetail] = React.useState(null);
       const [q, setQ] = React.useState('');
+      const [searchText, setSearchText] = React.useState('');
       const [results, setResults] = React.useState(null);
       const [tierF, setTierF] = React.useState('');
       const [projF, setProjF] = React.useState('');
@@ -975,8 +977,30 @@ window.__ModuleLoader__.load({
         let alive = true;
         fetch(withSid('/annals/api/tree'))
           .then((r) => r.json())
-          .then((data) => {
-            if (alive) setTree(data);
+          .then(async (data) => {
+            if (!alive) return;
+            setTree(data);
+            const days = Array.isArray(data.days) ? data.days : [];
+            if (!days.length) {
+              setEntriesByDay({});
+              return;
+            }
+            setLoadingEntries(true);
+            try {
+              const pairs = await Promise.all(
+                days.map(async (d) => {
+                  const r = await fetch(withSid('/annals/api/day?date=' + encodeURIComponent(d.date)));
+                  const payload = await r.json();
+                  if (!r.ok) throw new Error(payload.error || 'HTTP ' + r.status);
+                  return [d.date, payload.entries || []];
+                }),
+              );
+              if (alive) setEntriesByDay(Object.fromEntries(pairs));
+            } catch (e) {
+              if (alive) setDayErr(String((e && e.message) || e));
+            } finally {
+              if (alive) setLoadingEntries(false);
+            }
           })
           .catch((e) => {
             if (alive) setErr(String((e && e.message) || e));
@@ -986,15 +1010,6 @@ window.__ModuleLoader__.load({
         };
       }, []);
 
-      const openDay = (d) => {
-        setDay(d);
-        setDayEntries(null);
-        setDetail(null);
-        fetch(withSid('/annals/api/day?date=' + encodeURIComponent(d)))
-          .then((r) => r.json())
-          .then((data) => setDayEntries(data.entries || []))
-          .catch((e) => setErr(String((e && e.message) || e)));
-      };
       const openEntry = (d, n) => {
         fetch(withSid('/annals/api/entry?date=' + encodeURIComponent(d) + '&num=' + n))
           .then((r) => r.json())
@@ -1013,32 +1028,56 @@ window.__ModuleLoader__.load({
           .then((data) => setResults(data.hits || []))
           .catch((e) => setErr(String((e && e.message) || e)));
       };
-      const openHit = (hit) => {
-        setDay(hit.date);
-        openEntry(hit.date, hit.num);
-      };
+      const openHit = (hit) => openEntry(hit.date, hit.num);
 
       const box = { padding: '12px 16px', height: '100%', overflow: 'auto', boxSizing: 'border-box' };
-      const colTitle = { fontWeight: 600, marginBottom: 8, color: COLORS.label };
       const hoverBg = 'var(--dsw-alias-interactive-hover, rgba(255,255,255,.06))';
-      const rowStyle = (active) => ({
-        padding: '6px 8px',
-        cursor: 'pointer',
-        borderRadius: 6,
-        background: active ? hoverBg : 'transparent',
-        color: COLORS.label,
-        fontSize: 13,
-        lineHeight: '20px',
-      });
       const chipStyle = (on) => ({
+        minWidth: 28,
         padding: '2px 8px',
         borderRadius: 6,
         border: '1px solid ' + COLORS.line,
         background: on ? hoverBg : 'transparent',
         color: on ? COLORS.label : COLORS.dim,
         fontSize: 12,
+        lineHeight: '18px',
         cursor: 'pointer',
       });
+      const badgeStyle = {
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        flex: 'none',
+        minWidth: 18,
+        height: 18,
+        padding: '0 4px',
+        borderRadius: 4,
+        border: '1px solid ' + COLORS.line,
+        color: COLORS.dim,
+        fontSize: 10,
+        lineHeight: '16px',
+        fontWeight: 600,
+      };
+      const rowStyle = (active) => ({
+        display: 'flex',
+        alignItems: 'baseline',
+        gap: 6,
+        padding: '5px 8px',
+        cursor: 'pointer',
+        borderRadius: 6,
+        background: active ? hoverBg : 'transparent',
+        color: COLORS.label,
+        fontSize: 13,
+        lineHeight: '20px',
+        minWidth: 0,
+      });
+      const rowTitleStyle = { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
+      const dayLabel = (date) => {
+        const text = String(date || '');
+        const m = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!m) return text;
+        return m[1] === String(new Date().getFullYear()) ? m[2] + '-' + m[3] : text;
+      };
       // 解析层保留原始行（含缩进与 "- " 前缀），展示前去掉这些骨架标记。
       const bodyText = (d) => {
         const lines = Array.isArray(d.body) ? d.body : d.body ? [String(d.body)] : [];
@@ -1054,7 +1093,7 @@ window.__ModuleLoader__.load({
         if (!rows.length) return null;
         return h(
           'div',
-          { style: { marginTop: 14, paddingTop: 10, borderTop: '1px solid ' + COLORS.line, fontSize: 12, color: COLORS.dim, lineHeight: '18px' } },
+          { style: { marginTop: 18, paddingTop: 12, borderTop: '1px solid ' + COLORS.line, fontSize: 12, color: COLORS.dim, lineHeight: '19px' } },
           rows.map((t, i) => h('div', { key: i }, t)),
         );
       };
@@ -1062,102 +1101,144 @@ window.__ModuleLoader__.load({
       if (err) return h('div', { style: { ...box, color: COLORS.danger } }, '日志加载失败：' + err);
       if (!tree) return h('div', { style: { ...box, color: COLORS.dim } }, '加载日志中…');
 
+      const projectMatches = (value) => !projF || (projF === '__none__' ? !value : (value || '') === projF);
+      const filteredDays = (tree.days || [])
+        .map((d) => {
+          const entries = entriesByDay && entriesByDay[d.date] ? entriesByDay[d.date] : [];
+          return {
+            ...d,
+            entries: entries.filter((e) => (!tierF || e.tier === tierF) && projectMatches(e.project)),
+          };
+        })
+        .filter((d) => (entriesByDay === null ? true : d.entries.length > 0));
+      const visibleHits = (results || []).filter((hit) => (!tierF || hit.tier === tierF) && projectMatches(hit.project));
+
       return h(
         'div',
-        { style: { display: 'flex', height: '100%', minHeight: 0, isolation: 'isolate' } },
+        { 'data-annals-view': '', style: { display: 'flex', height: '100%', minHeight: 0, isolation: 'isolate' } },
         h(
           'div',
-          { style: { width: 220, borderRight: '1px solid ' + COLORS.line, ...box, minHeight: 0 } },
-          h('input', {
-            placeholder: '搜索日志…（回车）',
-            onKeyDown: (ev) => {
-              if (ev.key === 'Enter') doSearch(ev.currentTarget.value);
+          {
+            style: {
+              width: 340,
+              flex: '0 0 340px',
+              borderRight: '1px solid ' + COLORS.line,
+              display: 'flex',
+              flexDirection: 'column',
+              minWidth: 0,
+              minHeight: 0,
+              boxSizing: 'border-box',
             },
-            style: { width: '100%', boxSizing: 'border-box', marginBottom: 8, padding: '5px 8px', borderRadius: 6, border: '1px solid ' + COLORS.line, background: 'transparent', color: COLORS.label, fontSize: 13, outline: 'none' },
-          }),
+          },
           h(
             'div',
-            { style: { display: 'flex', gap: 6, marginBottom: 8, flexWrap: 'wrap' } },
-            ['', 'A', 'B', 'C'].map((t) =>
-              h('button', { key: 'tier' + t, onClick: () => setTierF(t), style: chipStyle(tierF === t) }, t === '' ? '全档' : t),
-            ),
-          ),
-          tree.projects && tree.projects.length
-            ? h(
-                'select',
-                {
-                  value: projF,
-                  onChange: (ev) => setProjF(ev.currentTarget.value),
-                  style: { width: '100%', marginBottom: 8, padding: '4px 6px', borderRadius: 6, border: '1px solid ' + COLORS.line, background: 'transparent', color: COLORS.label, fontSize: 12 },
-                },
-                h('option', { value: '' }, '全部项目'),
-                tree.projects.map((p) =>
-                  h('option', { key: p.key || '__none', value: p.key }, (p.key || '（无项目）') + ' (' + p.count + ')'),
-                ),
-              )
-            : null,
-          h('div', { style: colTitle }, '日志 · ' + tree.days.length + ' 天'),
-          tree.days.map((d) =>
+            { style: { flex: 'none', padding: '12px 12px 8px', borderBottom: '1px solid ' + COLORS.line } },
+            h('input', {
+              value: searchText,
+              placeholder: '搜索日志…（回车）',
+              onChange: (ev) => setSearchText(ev.currentTarget.value),
+              onKeyDown: (ev) => {
+                if (ev.key === 'Enter') doSearch(ev.currentTarget.value);
+              },
+              style: { width: '100%', boxSizing: 'border-box', padding: '5px 8px', borderRadius: 6, border: '1px solid ' + COLORS.line, background: 'transparent', color: COLORS.label, fontSize: 13, outline: 'none' },
+            }),
             h(
               'div',
-              {
-                key: d.date,
-                style: rowStyle(day === d.date && !q),
-                onClick: () => {
-                  setQ('');
-                  setResults(null);
-                  openDay(d.date);
-                },
-              },
-              d.date + ' · ' + d.count,
+              { style: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 8 } },
+              ['', 'A', 'B', 'C'].map((t) =>
+                h('button', { key: 'tier' + t, type: 'button', onClick: () => setTierF(t), style: chipStyle(tierF === t) }, t === '' ? '全档' : t),
+              ),
+              tree.projects && tree.projects.length
+                ? h(
+                    'select',
+                    {
+                      value: projF,
+                      onChange: (ev) => setProjF(ev.currentTarget.value),
+                      title: '按项目筛选',
+                      style: { marginLeft: 'auto', minWidth: 88, padding: '2px 4px', borderRadius: 6, border: '1px solid ' + COLORS.line, background: 'transparent', color: COLORS.dim, fontSize: 12 },
+                    },
+                    h('option', { value: '' }, '项目 ▾'),
+                    tree.projects.map((p) => {
+                      const value = p.key || '__none__';
+                      return h('option', { key: value, value }, (p.key || '（无项目）') + ' (' + p.count + ')');
+                    }),
+                  )
+                : null,
             ),
+          ),
+          h(
+            'div',
+            { 'data-annals-list': '', style: { flex: 1, minHeight: 0, overflowY: 'auto', padding: '4px 10px 14px' } },
+            q
+              ? h('div', { style: { fontWeight: 600, margin: '10px 4px 8px', color: COLORS.label, fontSize: 12 } }, '搜索「' + q + '」' + (results ? ' · ' + visibleHits.length + ' 条' : ''))
+              : null,
+            q
+              ? results === null
+                ? h('div', { style: { color: COLORS.dim, fontSize: 13, padding: '4px 8px' } }, '搜索中…')
+                : visibleHits.map((hit) =>
+                    h(
+                      'div',
+                      {
+                        key: hit.date + '#' + hit.num,
+                        style: rowStyle(detail && detail.num === hit.num && detail.date === hit.date),
+                        onClick: () => openHit(hit),
+                      },
+                      h('span', { style: badgeStyle }, hit.tier || '?'),
+                      h(
+                        'div',
+                        { style: { minWidth: 0 } },
+                        h('div', { style: rowTitleStyle }, hit.title || ''),
+                        h('div', { style: { color: COLORS.dim, fontSize: 11, lineHeight: '17px' } }, hit.date + ' · 第 ' + hit.num + ' 条' + (hit.snippet ? ' · ' + hit.snippet : '')),
+                      ),
+                    ),
+                  )
+              : entriesByDay === null || loadingEntries
+                ? h('div', { style: { color: COLORS.dim, fontSize: 13, padding: '4px 8px' } }, '加载条目中…')
+                : dayErr
+                  ? h('div', { style: { color: COLORS.danger, fontSize: 12, padding: '4px 8px' } }, '条目加载失败：' + dayErr)
+                  : filteredDays.length === 0
+                    ? h('div', { style: { color: COLORS.dim, fontSize: 13, padding: '4px 8px' } }, '没有匹配的日志')
+                    : filteredDays.map((d) =>
+                        h(
+                          'div',
+                          { key: d.date, 'data-annals-day': d.date },
+                          h(
+                            'div',
+                            { style: { display: 'flex', alignItems: 'baseline', gap: 8, margin: '14px 4px 4px', color: COLORS.label, fontSize: 12, fontWeight: 600 } },
+                            dayLabel(d.date),
+                            h('span', { style: { color: COLORS.dim, fontSize: 11, fontWeight: 400 } }, d.entries.length + ' 条'),
+                          ),
+                          h(
+                            'div',
+                            { style: { marginLeft: 8, paddingLeft: 12, borderLeft: '1px solid ' + COLORS.line } },
+                            d.entries.map((e) =>
+                              h(
+                                'div',
+                                {
+                                  key: e.num,
+                                  'data-annals-row': d.date + '#' + e.num,
+                                  style: rowStyle(detail && detail.num === e.num && detail.date === d.date),
+                                  onClick: () => openEntry(d.date, e.num),
+                                },
+                                h('span', { style: badgeStyle }, e.tier || '?'),
+                                h('span', { style: rowTitleStyle }, e.title || ''),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
           ),
         ),
         h(
           'div',
-          { style: { width: 300, borderRight: '1px solid ' + COLORS.line, ...box, minHeight: 0 } },
-          q
-            ? h('div', { style: colTitle }, '搜索「' + q + '」' + (results ? ' · ' + results.length + ' 条' : ''))
-            : h('div', { style: colTitle }, day || '选一天'),
-          q
-            ? results === null
-              ? h('div', { style: { color: COLORS.dim, fontSize: 13 } }, '搜索中…')
-              : (results.filter((h2) => (!tierF || h2.tier === tierF) && (!projF || (h2.project || '') === projF))).map((h2) =>
-                  h(
-                    'div',
-                    {
-                      key: h2.date + '#' + h2.num,
-                      style: rowStyle(detail && detail.num === h2.num && detail.date === h2.date),
-                      onClick: () => openHit(h2),
-                    },
-                    h('div', null, '[' + (h2.tier || '?') + '] ' + (h2.title || '')),
-                    h('div', { style: { color: COLORS.dim, fontSize: 11 } }, h2.date + ' · 第 ' + h2.num + ' 条' + (h2.snippet ? ' · ' + h2.snippet : '')),
-                  ),
-                )
-            : dayEntries === null
-              ? h('div', { style: { color: COLORS.dim, fontSize: 13 } }, day ? '加载中…' : '')
-              : (dayEntries.filter((e) => (!tierF || e.tier === tierF) && (!projF || (e.project || '') === projF))).map((e) =>
-                  h(
-                    'div',
-                    {
-                      key: e.num,
-                      style: rowStyle(detail && detail.num === e.num && detail.date === day),
-                      onClick: () => openEntry(day, e.num),
-                    },
-                    '[' + (e.tier || '?') + '] ' + (e.title || ''),
-                  ),
-                ),
-        ),
-        h(
-          'div',
-          { style: { flex: 1, minWidth: 0, minHeight: 0, ...box } },
+          { 'data-annals-detail': '', style: { flex: 1, minWidth: 0, minHeight: 0, overflow: 'auto', padding: '18px 24px', boxSizing: 'border-box' } },
           !detail
             ? h('div', { style: { color: COLORS.dim, fontSize: 13 } }, '选一条看正文')
             : h(
                 'div',
                 null,
-                h('div', { style: { fontWeight: 600, marginBottom: 6, color: COLORS.label } }, '[' + (detail.tier || '?') + '] ' + detail.title),
-                h('div', { style: { color: COLORS.dim, fontSize: 12, marginBottom: 10 } }, (detail.date || '') + ' · 第 ' + detail.num + ' 条 · ' + (detail.time || '') + (detail.project ? ' · ' + detail.project : '')),
+                h('div', { style: { fontWeight: 600, marginBottom: 6, color: COLORS.label, fontSize: 15, lineHeight: '22px' } }, '[' + (detail.tier || '?') + '] ' + detail.title),
+                h('div', { style: { color: COLORS.dim, fontSize: 11, marginBottom: 14, lineHeight: '18px' } }, (detail.date || '') + ' · 第 ' + detail.num + ' 条 · ' + (detail.time || '') + (detail.project ? ' · ' + detail.project : '')),
                 h(
                   'pre',
                   {
@@ -1165,6 +1246,7 @@ window.__ModuleLoader__.load({
                       whiteSpace: 'pre-wrap',
                       wordBreak: 'break-word',
                       fontSize: 13,
+                      lineHeight: '1.75',
                       color: COLORS.label,
                       fontFamily: 'inherit',
                       margin: 0,
