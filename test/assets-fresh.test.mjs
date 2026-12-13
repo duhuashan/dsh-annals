@@ -44,6 +44,25 @@ test('ensureAssetsFresh：stamp 落后 → 三份资产刷新、回写 stamp、�
   }
 });
 
+test('ensureAssetsFresh：戳缺 assetsHash（旧版写戳/文件被回退）→ 重新铺设并按新版对齐', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'annals-assets3-'));
+  try {
+    mkdirSync(join(cwd, '日志', '_生成器'), { recursive: true });
+    // 模拟旧进程：戳里版本号已写成当前版本、但没有 assetsHash，且落地的 build-index 是旧内容
+    writeFileSync(join(cwd, '日志', '.annals-version.json'), JSON.stringify({ schema: SCHEMA_VERSION, generator: readPkgVersion() }, null, 2));
+    writeFileSync(join(cwd, '日志', '_生成器', 'build-index.mjs'), 'STALE OLD BUILD');
+
+    const r = await ensureAssetsFresh(stubCtx(), cwd, undefined);
+    assert.equal(r.refreshed, true, '戳缺 assetsHash 时应重铺（修复旧进程陈旧资产坑）');
+    assert.equal(readFileSync(join(cwd, '日志', '_生成器', 'build-index.mjs'), 'utf8'), BUILD_INDEX_SOURCE, '应按磁盘新版覆盖旧内容');
+
+    const r2 = await ensureAssetsFresh(stubCtx(), cwd, undefined);
+    assert.equal(r2.refreshed, false, '铺好、戳含 assetsHash 后应幂等返回 false');
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
 test('ensureAssetsFresh：未初始化工作区（无 stamp）不动', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'annals-assets2-'));
   try {

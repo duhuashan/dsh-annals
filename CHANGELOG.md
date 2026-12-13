@@ -2,6 +2,14 @@
 
 本文件记录 dsh-annals 的主要版本变更。格式参考 Keep a Changelog，版本遵循语义化。
 
+## [0.9.4] — 2026-12-13
+
+修 `ensureAssetsFresh` 用 import 期缓存资产部署、却按磁盘版本写戳的坑。
+
+### 修复
+- **按需读盘 + 内容比对**：`ensureAssetsFresh` 部署时不再用 `resources.js` 在进程启动时缓存的 `a.source`，改为每次 `readAsset(a.name)` 读磁盘；并逐文件比对「落地内容 vs 磁盘新版」，不一致就覆盖。这样既避免「旧进程用缓存旧资产抢先铺旧版、却把版本戳写成新版本，导致新进程此后跳过重铺」，也能在「戳已最新但文件被回退」时自愈。
+- 新增 `test/assets-fresh.test.mjs` 用例：戳已最新但 `build-index` 被回退 → 按磁盘内容覆盖并幂等。
+
 ## [0.9.3] — 2026-12-13
 
 `annals_query` / `annals_links` 命中被取代的旧条目时标注「已被 X 取代」（只标注、不隐藏）。
