@@ -33,6 +33,7 @@
 
 import { existsSync, readdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 // 词法定义只有一份，在 log-parse.mjs —— 检索、看板、一致性测试都读同一份。
 // 这里 import 而不是抄一遍：抄的那份改格式时不会喊，只会静默解析出 0 条。
@@ -62,6 +63,7 @@ import {
   collectFields,
   FMT_FIELD,
   V3_ENTRY,
+  parseLog,
 } from './log-parse.mjs';
 
 const SELF_DIR = dirname(fileURLToPath(import.meta.url));
@@ -71,6 +73,79 @@ const ALL = process.argv.includes('--all');
 // --explain 是诊断入口，不该有副作用；--no-fix 是明确的「别碰日志」。
 const DO_FIX = !NO_FIX && !EXPLAIN;
 const FIX_SEMANTIC = DO_FIX && !process.argv.includes('--no-fix-semantic');
+
+// ---- 锚点自愈：id 与 [ref]/[supersedes] 的静默自动修复（--fix-semantic 默认开）----
+// 条目 id 是内容寻址（sha1(日期 NUL 编号 NUL 标题) 前 8 位），标题/编号变了 id 就该重算；
+// 重算后所有指向旧 id 的 [ref]/[supersedes] 必须连坐改成新 id，否则制造悬空引用。
+// 「路径+第N条」形态的引用，能唯一解析就换成目标条目 id。
+// 只在目标唯一确定时动手；撞车/解析不到留 WARN 不动 —— 猜了会改坏。
+// 与 lib/core/ids.js 的 idFor/ID_RE 逐字一致（新增测试断言两边算出同一个 id）。
+const ID_RE = /^[0-9a-f]{6,16}$/;
+const isId = (v) => ID_RE.test(String(v ?? ''));
+const ID_NUL = String.fromCharCode(0);
+function idFor(date, num, title) {
+  return createHash('sha1').update(`${date}${ID_NUL}${num}${ID_NUL}${title}`).digest('hex').slice(0, 8);
+}
+
+function normalizeAnchors(fileList) {
+  const datas = [];
+  for (const f of fileList) {
+    let raw;
+    try { raw = readFileSync(join(LOG_DIR, f.rel), 'utf8'); } catch { continue; }
+    datas.push({ rel: f.rel, date: basename(f.name, '.md'), raw, entries: parseLog(raw).entries });
+  }
+  const all = [];
+  for (const d of datas) {
+    for (const e of d.entries) all.push({ date: d.date, num: e.num, title: e.title, id: e.id, ref: e.ref || [], supersedes: e.supersedes || [] });
+  }
+  const computed = (x) => idFor(x.date, x.num, x.title);
+  const storedCount = new Map();
+  for (const x of all) if (x.id) storedCount.set(x.id, (storedCount.get(x.id) || 0) + 1);
+  const compCount = new Map();
+  for (const x of all) { const c = computed(x); compCount.set(c, (compCount.get(c) || 0) + 1); }
+  const rename = new Map();
+  for (const x of all) {
+    if (!x.id) continue;
+    const c = computed(x);
+    if (x.id === c) continue;
+    if ((storedCount.get(x.id) || 0) > 1) { warnings.push(`${x.date} 第 ${x.num} 条的 [id=${x.id}] 与其它条目重复，无法判定改哪条，未自动修`); continue; }
+    if ((compCount.get(c) || 0) > 1) { warnings.push(`${x.date} 第 ${x.num} 条重算得 id=${c} 与其它条目撞车，未自动修`); continue; }
+    rename.set(x.id, c);
+  }
+  const finalIdOf = (x) => rename.get(x.id) || x.id;
+  const byDateNum = new Map();
+  for (const x of all) byDateNum.set(`${x.date}#${x.num}`, x);
+  const resolvePathRef = (v) => {
+    const mm = /(\d{4}-\d{2}-\d{2})\.md\s*第\s*(\d+)\s*条/.exec(v);
+    if (!mm) return null;
+    const t = byDateNum.get(`${mm[1]}#${Number(mm[2])}`);
+    return t ? (finalIdOf(t) || null) : null;
+  };
+  for (const [o, n] of rename) fixes.push(`[id=${o}]→[id=${n}]（内容寻址重算，已连坐改引用）`);
+  for (const d of datas) {
+    const lf = d.raw.replace(/\r\n?/g, '\n');
+    const rows = lf.split('\n');
+    let hits = 0;
+    for (let i = 0; i < rows.length; i++) {
+      const before = rows[i];
+      rows[i] = before.replace(/\[(id|ref|supersedes)=([^\]]*)\]/g, (whole, key, val) => {
+        if (isId(val)) return rename.has(val) ? `[${key}=${rename.get(val)}]` : whole;
+        if (key === 'id') return whole;
+        const r = resolvePathRef(val);
+        return r ? `[${key}=${r}]` : whole;
+      });
+      if (rows[i] !== before) hits += 1;
+    }
+    if (hits === 0) continue;
+    const outText = rows.join('\n').replace(/\n/g, '\r\n');
+    try {
+      writeFileSync(join(LOG_DIR, d.rel), outText, 'utf8');
+      fixes.push(`${d.rel}: 锚点自动修正 ${hits} 处`);
+    } catch (err) {
+      errors.push(`${d.rel}: 锚点修正写不回去 —— ${err.code || err.name}`);
+    }
+  }
+}
 
 function argValue(flag) {
   for (let i = 0; i < process.argv.length; i++) {
@@ -538,6 +613,10 @@ if (baseCase === 'B') {
     }
   }
 }
+
+// 锚点自愈先跑一遍：改 id/ref 需要全库视角（要把所有指向旧 id 的引用一起改），
+// 在逐文件解析之前把磁盘上的锚点修好，主流程再按修好的内容校验。
+normalizeAnchors(files);
 
 for (const fobj of files) {
   const file = fobj.rel;
