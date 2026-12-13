@@ -1039,6 +1039,12 @@ window.__ModuleLoader__.load({
         fontSize: 12,
         cursor: 'pointer',
       });
+      // 解析层保留原始行（含缩进与 "- " 前缀），展示前去掉这些骨架标记。
+      const bodyText = (d) => {
+        const lines = Array.isArray(d.body) ? d.body : d.body ? [String(d.body)] : [];
+        return lines.map((l) => String(l).trim()).filter((l) => l !== '').join('\n');
+      };
+      const itemText = (l) => String(l).replace(/^\s*-\s*/, '').trim();
       const linksBlock = (d) => {
         const rows = [];
         if (d.supersededBy) rows.push('已被 ' + d.supersededBy.date + ' 第 ' + d.supersededBy.num + ' 条「' + d.supersededBy.title + '」取代');
@@ -1085,7 +1091,9 @@ window.__ModuleLoader__.load({
                   style: { width: '100%', marginBottom: 8, padding: '4px 6px', borderRadius: 6, border: '1px solid ' + COLORS.line, background: 'transparent', color: COLORS.label, fontSize: 12 },
                 },
                 h('option', { value: '' }, '全部项目'),
-                tree.projects.map((p) => h('option', { key: p.key, value: p.key }, p.key + ' (' + p.count + ')')),
+                tree.projects.map((p) =>
+                  h('option', { key: p.key || '__none', value: p.key }, (p.key || '（无项目）') + ' (' + p.count + ')'),
+                ),
               )
             : null,
           h('div', { style: colTitle }, '日志 · ' + tree.days.length + ' 天'),
@@ -1162,8 +1170,8 @@ window.__ModuleLoader__.load({
                       margin: 0,
                     },
                   },
-                  (detail.body || '') +
-                    (detail.items && detail.items.length ? (detail.body ? '\n\n' : '') + detail.items.map((x) => '- ' + x).join('\n') : ''),
+                  bodyText(detail) +
+                    (detail.items && detail.items.length ? (bodyText(detail) ? '\n\n' : '') + detail.items.map((x) => '- ' + itemText(x)).join('\n') : ''),
                 ),
                 linksBlock(detail),
               ),
