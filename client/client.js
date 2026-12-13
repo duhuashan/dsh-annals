@@ -957,6 +957,124 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /** 「日志」View：只读浏览 日志 目录（按天 → 条目 → 正文）。数据走 Host /annals/api。 */
+    function AnnalsLogView() {
+      const [tree, setTree] = React.useState(null);
+      const [err, setErr] = React.useState('');
+      const [day, setDay] = React.useState('');
+      const [dayEntries, setDayEntries] = React.useState(null);
+      const [detail, setDetail] = React.useState(null);
+
+      React.useEffect(() => {
+        let alive = true;
+        fetch('/annals/api/tree')
+          .then((r) => r.json())
+          .then((data) => {
+            if (alive) setTree(data);
+          })
+          .catch((e) => {
+            if (alive) setErr(String((e && e.message) || e));
+          });
+        return () => {
+          alive = false;
+        };
+      }, []);
+
+      const openDay = (d) => {
+        setDay(d);
+        setDayEntries(null);
+        setDetail(null);
+        fetch('/annals/api/day?date=' + encodeURIComponent(d))
+          .then((r) => r.json())
+          .then((data) => setDayEntries(data.entries || []))
+          .catch((e) => setErr(String((e && e.message) || e)));
+      };
+      const openEntry = (d, n) => {
+        fetch('/annals/api/entry?date=' + encodeURIComponent(d) + '&num=' + n)
+          .then((r) => r.json())
+          .then((data) => setDetail(data.entry || null))
+          .catch((e) => setErr(String((e && e.message) || e)));
+      };
+
+      const box = { padding: '12px 16px', height: '100%', overflow: 'auto', boxSizing: 'border-box' };
+      const colTitle = { fontWeight: 600, marginBottom: 8, color: COLORS.label };
+      const hoverBg = 'var(--dsw-alias-interactive-hover, rgba(255,255,255,.06))';
+      const rowStyle = (active) => ({
+        padding: '6px 8px',
+        cursor: 'pointer',
+        borderRadius: 6,
+        background: active ? hoverBg : 'transparent',
+        color: COLORS.label,
+        fontSize: 13,
+        lineHeight: '20px',
+      });
+
+      if (err) return h('div', { style: { ...box, color: COLORS.danger } }, '日志加载失败：' + err);
+      if (!tree) return h('div', { style: { ...box, color: COLORS.dim } }, '加载日志中…');
+
+      return h(
+        'div',
+        { style: { display: 'flex', height: '100%', minHeight: 0 } },
+        h(
+          'div',
+          { style: { width: 180, borderRight: '1px solid ' + COLORS.line, ...box } },
+          h('div', { style: colTitle }, '日志 · ' + tree.days.length + ' 天'),
+          tree.days.map((d) =>
+            h(
+              'div',
+              { key: d.date, style: rowStyle(day === d.date), onClick: () => openDay(d.date) },
+              d.date + ' · ' + d.count,
+            ),
+          ),
+        ),
+        h(
+          'div',
+          { style: { width: 300, borderRight: '1px solid ' + COLORS.line, ...box } },
+          h('div', { style: colTitle }, day || '选一天'),
+          dayEntries === null
+            ? h('div', { style: { color: COLORS.dim, fontSize: 13 } }, day ? '加载中…' : '')
+            : dayEntries.map((e) =>
+                h(
+                  'div',
+                  {
+                    key: e.num,
+                    style: rowStyle(detail && detail.num === e.num),
+                    onClick: () => openEntry(day, e.num),
+                  },
+                  '[' + (e.tier || '?') + '] ' + (e.title || ''),
+                ),
+              ),
+        ),
+        h(
+          'div',
+          { style: { flex: 1, minWidth: 0, ...box } },
+          !detail
+            ? h('div', { style: { color: COLORS.dim, fontSize: 13 } }, '选一条看正文')
+            : h(
+                'div',
+                null,
+                h('div', { style: { fontWeight: 600, marginBottom: 6, color: COLORS.label } }, '[' + (detail.tier || '?') + '] ' + detail.title),
+                h('div', { style: { color: COLORS.dim, fontSize: 12, marginBottom: 10 } }, (detail.date || '') + ' · 第 ' + detail.num + ' 条 · ' + (detail.time || '')),
+                h(
+                  'pre',
+                  {
+                    style: {
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-word',
+                      fontSize: 13,
+                      color: COLORS.label,
+                      fontFamily: 'inherit',
+                      margin: 0,
+                    },
+                  },
+                  (detail.body || '') +
+                    (detail.items && detail.items.length ? (detail.body ? '\n\n' : '') + detail.items.map((x) => '- ' + x).join('\n') : ''),
+                ),
+              ),
+        ),
+      );
+    }
+
     return {
       // `remote.settings` 必须逐级声明：Cordis 的 inject 不做嵌套展开。
       inject: ['slots', 'remote', 'remote.settings'],
@@ -972,6 +1090,17 @@ window.__ModuleLoader__.load({
               ),
             ),
           'annals: settings page',
+        );
+
+        ctx.effect(
+          () =>
+            ctx.slots.inject('conversation.view', () =>
+              ctx.slots.register(
+                { name: 'conversation.view', id: 'annals-log', order: 15, label: '日志' },
+                AnnalsLogView,
+              ),
+            ),
+          'annals: log view',
         );
       },
     };
