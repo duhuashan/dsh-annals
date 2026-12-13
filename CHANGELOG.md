@@ -2,6 +2,13 @@
 
 本文件记录 dsh-annals 的主要版本变更。格式参考 Keep a Changelog，版本遵循语义化。
 
+## [0.9.7] — 2026-12-13
+
+修 `/annals/api/*` 解析工作区路径时崩溃（workingDirectory 服务没有 `current()`）。
+
+### 修复
+- 只读 API 不再调 `ctx.workingDirectory.current()`（不存在）。改为候选目录解析：`?cwd=` 显式优先，否则在 `[workingDirectory.defaultDirectory, process.cwd()]` 里取第一个含 `日志` 子目录的。
+
 ## [0.9.6] — 2026-12-13
 
 修复：Web UI「日志」View 的数据路由没挂上（`/annals/api/tree` 返回 404，前端报 Unexpected end of JSON input）。
