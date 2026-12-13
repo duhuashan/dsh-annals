@@ -2,6 +2,18 @@
 
 本文件记录 dsh-annals 的主要版本变更。格式参考 Keep a Changelog，版本遵循语义化。
 
+## [0.9.1] — 2026-12-13
+
+生成器新增「锚点自愈」：`build-index` 每次运行前扫全库，`[id]` 与 `idFor(date,num,title)` 不符就按内容寻址重算并连坐改所有指向旧 id 的 `[ref]/[supersedes]`；`[ref]` 为「路径+第N条」且能唯一解析时换成目标 id；撞车/解析不到留 WARN 不动。只改方括号字段值，不碰正文。
+
+### 新增
+- **锚点自愈**：`build-index.mjs` 内置 `normalizeAnchors()`，全库 id/ref 字段按内容寻址与唯一性自动修正。
+- **单一真源**：`lib/core/ids.js` 导出 `ID_RE`/`isId`/`idFor`，`links.js` 判 ref/supersedes 形状统一复用。
+- **多文件提交**：`writeLogEntry` 改用 `commitLogChanges`，提交本次所有改动文件（当天条目 + 被自动修复的历史文件 + 生成器资产），不再只提交当天一个。
+
+### 修复
+- `links.js` 的 `supersedes` 分支不再把「路径+第N条」误标为 id。
+
 ## [0.9.0] — 2026-12-10
 
 一次较大的结构与能力升级：日志布局改为按月、条目格式进入 v3（自由正文）、生成器带类型码自检并自动修复、插件内部按职能拆模块。老工作区（0.8.1，扁平布局 + v2 三行条目）可用一键脚本迁到本版。
