@@ -2,6 +2,14 @@
 
 本文件记录 dsh-annals 的主要版本变更。格式参考 Keep a Changelog，版本遵循语义化。
 
+## [0.9.3] — 2026-12-13
+
+`annals_query` / `annals_links` 命中被取代的旧条目时标注「已被 X 取代」（只标注、不隐藏）。
+
+### 新增
+- **查询/链接的「已被取代」标注**：`annals_query` 的每条命中、`annals_links` 的入链/出链，若该条目被更晚条目的 `supersedes` 指向，输出里加一行「已被 <日期> 第 N 条「…」取代」，原结果照常保留。
+- 反向表由 `buildSupersededBy(entries)` 现算（全库一遍），与索引标注同源。
+
 ## [0.9.2] — 2026-12-13
 
 按标题补 `supersedes`，索引对「已被取代」只标注不隐藏；RULES 补两条未打码的 push。
