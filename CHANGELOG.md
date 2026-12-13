@@ -2,6 +2,14 @@
 
 本文件记录 dsh-annals 的主要版本变更。格式参考 Keep a Changelog，版本遵循语义化。
 
+## [0.9.5] — 2026-12-13
+
+新增 Web UI 的「日志」View（只读日志浏览），挂 Host 只读 `/annals/api` 路由。
+
+### 新增
+- **「日志」View**：在会话页顶部分页注册 `conversation.view`（id `annals-log`，label「日志」，order 15，排在「轨迹」之后）。按天列出 → 点某天看条目列表 → 点某条看正文（纯文本）。
+- **只读数据路由** `GET /annals/api/{tree,day,entry}`：挂 `webServer` 前缀路由（auth required），复用 `lib/query.js` 的 `loadLogs`，不重写解析。仅在 `webServer` 存在（Web 组合）时挂载，CLI 场景零影响。
+
 ## [0.9.4] — 2026-12-13
 
 修 `ensureAssetsFresh` 用 import 期缓存资产部署、却按磁盘版本写戳的坑。
