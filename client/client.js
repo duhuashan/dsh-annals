@@ -1086,9 +1086,9 @@ window.__ModuleLoader__.load({
       const itemText = (l) => String(l).replace(/^\s*-\s*/, '').trim();
       const linksBlock = (d) => {
         const rows = [];
-        if (d.supersededBy) rows.push('已被 ' + d.supersededBy.date + ' 第 ' + d.supersededBy.num + ' 条「' + d.supersededBy.title + '」取代');
-        if (d.supersedes && d.supersedes.length) rows.push('本条取代：' + d.supersedes.join('、'));
         if (d.ref && d.ref.length) rows.push('出链 ref：' + d.ref.join('、'));
+        if (d.supersedes && d.supersedes.length) rows.push('本条取代：' + d.supersedes.join('、'));
+        if (d.supersededBy) rows.push('已被 ' + d.supersededBy.date + ' 第 ' + d.supersededBy.num + ' 条「' + d.supersededBy.title + '」取代');
         if (d.inRefs && d.inRefs.length) rows.push('被引用：' + d.inRefs.map((x) => x.date + ' 第 ' + x.num + ' 条').join('、'));
         if (!rows.length) return null;
         return h(
@@ -1107,7 +1107,9 @@ window.__ModuleLoader__.load({
           const entries = entriesByDay && entriesByDay[d.date] ? entriesByDay[d.date] : [];
           return {
             ...d,
-            entries: entries.filter((e) => (!tierF || e.tier === tierF) && projectMatches(e.project)),
+            entries: entries
+              .filter((e) => (!tierF || e.tier === tierF) && projectMatches(e.project))
+              .sort((a, b) => b.num - a.num),
           };
         })
         .filter((d) => (entriesByDay === null ? true : d.entries.length > 0));
@@ -1237,8 +1239,12 @@ window.__ModuleLoader__.load({
             : h(
                 'div',
                 null,
-                h('div', { style: { fontWeight: 600, marginBottom: 6, color: COLORS.label, fontSize: 15, lineHeight: '22px' } }, '[' + (detail.tier || '?') + '] ' + detail.title),
-                h('div', { style: { color: COLORS.dim, fontSize: 11, marginBottom: 14, lineHeight: '18px' } }, (detail.date || '') + ' · 第 ' + detail.num + ' 条 · ' + (detail.time || '') + (detail.project ? ' · ' + detail.project : '')),
+                h(
+                  'div',
+                  { style: { color: COLORS.dim, fontSize: 11, marginBottom: 7, lineHeight: '18px' } },
+                  '[' + (detail.tier || '?') + '] · ' + (detail.date || '') + ' · 第 ' + detail.num + ' 条 · ' + (detail.time || '') + (detail.project ? ' · ' + detail.project : ''),
+                ),
+                h('div', { style: { fontWeight: 600, marginBottom: 12, color: COLORS.label, fontSize: 16, lineHeight: '24px' } }, detail.title),
                 h(
                   'pre',
                   {
