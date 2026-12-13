@@ -79,13 +79,6 @@ window.__ModuleLoader__.load({
         description: '默认关闭。开启后每次 AI 调用插件检索工具会记录到 日志\\annals-probe.jsonl，用于排查为什么搜不到。可以在配置文件里修改。',
       },
       {
-        key: 'viewTabs',
-        default: false,
-        kind: 'boolean',
-        title: '日志文件页签',
-        description: '默认关闭。开启后，在「日志」View 顶部显示已打开日志文件的页签；关闭恢复单栏浏览。',
-      },
-      {
         key: 'persona',
         default: false,
         kind: 'boolean',
@@ -105,9 +98,7 @@ window.__ModuleLoader__.load({
     ];
 
     const DEFAULTS = Object.fromEntries(FIELDS.map((field) => [field.key, field.default]));
-    const LOG_FIELDS = FIELDS.filter(
-      (field) => field.key === 'enabled' || field.key === 'probe' || field.key === 'viewTabs',
-    );
+    const LOG_FIELDS = FIELDS.filter((field) => field.key === 'enabled' || field.key === 'probe');
     const PERSONA_SWITCH_FIELD = FIELDS.find((field) => field.key === 'persona');
 
     /** 从界面隐藏、但仍可在配置文件中修改的字段（默认全为 true）。 */
@@ -118,22 +109,6 @@ window.__ModuleLoader__.load({
 
     /** `ctx.remote.settings`，apply 时注入；组件通过它读写。 */
     let api = null;
-
-    /** `ctx.configForms` 里的 annals 表单；日志 View 用它即时读 `viewTabs`。 */
-    let configForm = null;
-
-    /** 配置镜像尚未刷新时，设置页保存后先广播一个本地值。 */
-    const VIEW_TABS_EVENT = 'annals:view-tabs-changed';
-    let viewTabsMemory = false;
-
-    function publishViewTabs(value) {
-      viewTabsMemory = Boolean(value);
-      try {
-        window.dispatchEvent(new CustomEvent(VIEW_TABS_EVENT, { detail: viewTabsMemory }));
-      } catch {
-        // 非浏览器环境（测试/构建）没有 window，忽略即可。
-      }
-    }
 
     const COLORS = {
       label: 'var(--dsw-alias-label-primary, #e6e6e6)',
@@ -471,7 +446,6 @@ window.__ModuleLoader__.load({
           for (const field of FIELDS) values[field.key] = effective(row, field.key);
           setState({ status: 'ready', error: null, row, namespaces: [] });
           setDraft(values);
-          publishViewTabs(values.viewTabs);
         } catch (error) {
           setState({
             status: 'error',
@@ -612,7 +586,6 @@ window.__ModuleLoader__.load({
             const values = {};
             for (const field of FIELDS) values[field.key] = effective(nextRow, field.key);
             setDraft(values);
-            publishViewTabs(values.viewTabs);
             setMessage('已保存，下一次请求生效。');
           } else {
             const reason =
@@ -985,369 +958,65 @@ window.__ModuleLoader__.load({
     }
 
     /** 「日志」View：只读浏览 日志 目录（按天 → 条目 → 正文）。数据走 Host /annals/api。 */
-    const LOG_VIEW_CACHE = new Map();
-
-    function getLogViewCache(sid) {
-      let cache = LOG_VIEW_CACHE.get(sid);
-      if (!cache) {
-        cache = {
-          state: null,
-          days: Object.create(null),
-          details: Object.create(null),
-          tabDetail: Object.create(null),
-          scroll: { list: 0, entries: 0, detail: 0 },
-          tabsInitialized: false,
-        };
-        LOG_VIEW_CACHE.set(sid, cache);
-      }
-      return cache;
-    }
-
-    function initialLogViewState() {
-      return {
-        tree: null,
-        err: '',
-        day: '',
-        dayEntries: null,
-        detail: null,
-        q: '',
-        results: null,
-        tierF: '',
-        projF: '',
-        tabs: [],
-        activeTab: '',
-      };
-    }
-
-    /** 设置页保存后，日志 View 不用等 Host 镜像刷新就能跟着变。 */
-    function useViewTabsEnabled() {
-      const [enabled, setEnabled] = React.useState(viewTabsMemory);
-      React.useEffect(() => {
-        let off = null;
-        const read = () => {
-          if (!configForm) return;
-          const snapshot = configForm.getSnapshot();
-          const next = snapshot && snapshot.value
-            ? Boolean(snapshot.value.viewTabs)
-            : viewTabsMemory;
-          viewTabsMemory = next;
-          setEnabled(next);
-        };
-        if (configForm) {
-          read();
-          off = configForm.subscribe(read);
-        }
-        const onLocal = (event) => {
-          if (event && typeof event.detail === 'boolean') {
-            viewTabsMemory = event.detail;
-            setEnabled(event.detail);
-          }
-        };
-        window.addEventListener(VIEW_TABS_EVENT, onLocal);
-        return () => {
-          if (off) off();
-          window.removeEventListener(VIEW_TABS_EVENT, onLocal);
-        };
-      }, []);
-      return enabled;
-    }
-
-    /** 侧边栏文件预览头部：把预览正文里的选区引用到当前会话输入框。 */
-    function DocumentQuoteAction(props) {
-      const [hasSelection, setHasSelection] = React.useState(false);
-      const [message, setMessage] = React.useState('');
-      const timerRef = React.useRef(null);
-
-      const readSelection = () => {
-        const selection = window.getSelection();
-        if (!selection || selection.isCollapsed) return '';
-        const text = String(selection).trim();
-        if (!text) return '';
-        const anchor = selection.anchorNode;
-        const focus = selection.focusNode;
-        if (!anchor || !focus) return '';
-        const anchorElement = anchor.nodeType === 3 ? anchor.parentElement : anchor;
-        const root = anchorElement && anchorElement.closest
-          ? anchorElement.closest('[data-textpreview-body]')
-          : null;
-        if (!root || !root.contains(focus)) return '';
-        return text;
-      };
-
-      React.useEffect(() => {
-        const sync = () => setHasSelection(Boolean(readSelection()));
-        document.addEventListener('selectionchange', sync);
-        document.addEventListener('pointerup', sync);
-        document.addEventListener('keyup', sync);
-        sync();
-        return () => {
-          document.removeEventListener('selectionchange', sync);
-          document.removeEventListener('pointerup', sync);
-          document.removeEventListener('keyup', sync);
-        };
-      }, []);
-
-      React.useEffect(() => () => {
-        if (timerRef.current) clearTimeout(timerRef.current);
-      }, []);
-
-      const notify = (text) => {
-        setMessage(text);
-        if (timerRef.current) clearTimeout(timerRef.current);
-        timerRef.current = setTimeout(() => setMessage(''), 2200);
-      };
-
-      const quote = (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        const text = readSelection();
-        if (!text) {
-          notify('先在预览里选中文字');
-          return;
-        }
-        const actions = props.inputActions;
-        if (!actions || typeof actions.insertQuote !== 'function') {
-          notify('当前输入框不可用');
-          return;
-        }
-        let accepted = false;
-        try {
-          accepted = actions.insertQuote(text);
-        } catch {
-          accepted = false;
-        }
-        notify(accepted ? '已引用到输入框' : '当前输入框暂时不能插入引用');
-      };
-
-      return h(
-        'span',
-        { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } },
-        h(
-          'button',
-          {
-            type: 'button',
-            onClick: quote,
-            disabled: !hasSelection,
-            title: '把预览中选中的文字插入当前会话输入框',
-            style: {
-              minHeight: 24,
-              padding: '0 8px',
-              borderRadius: 5,
-              border: '1px solid ' + COLORS.line,
-              background: 'transparent',
-              color: COLORS.label,
-              fontSize: 12,
-              cursor: hasSelection ? 'pointer' : 'not-allowed',
-              opacity: hasSelection ? 1 : 0.55,
-            },
-          },
-          '引用文本',
-        ),
-        message ? h('span', { style: { fontSize: 11, color: COLORS.dim, whiteSpace: 'nowrap' } }, message) : null,
-      );
-    }
-
-    /**
-     * better-sidebar 的编辑器头部动作。
-     *
-     * 侧边栏文件预览由 dsh-better-sidebar 的 EditorHost 渲染，不走官方
-     * sidebar.right.tab.document.actions 槽位；这里等它的服务出现后注册
-     * 一个「引用文本」按钮，直接复用会话输入框的 insertQuote。
-     */
-    function installBetterSidebarQuote(ctx) {
-      ctx.inject(['betterSidebar', 'sessions', 'conversation'], (scope) => {
-        scope.effect(
-          () =>
-            scope.betterSidebar.registerTabAction({
-              id: 'annals:quote-selection',
-              label: '引用文本',
-              title: '把当前文件里选中的文字引用到输入框',
-              order: 30,
-              when: (context) => context.tabType === 'editor' && !context.isDir,
-              run: (context) => {
-                const selection = window.getSelection();
-                const text = selection && !selection.isCollapsed ? String(selection).trim() : '';
-                if (!text) {
-                  context.fail('先在文件里选中文字');
-                  return;
-                }
-                const sessionScope = scope.sessions.scope(context.sessionId);
-                if (!sessionScope) {
-                  context.fail('当前会话无法接收引用');
-                  return;
-                }
-                try {
-                  const input = scope.conversation.input.for(sessionScope);
-                  if (!input || typeof input.insertQuote !== 'function') {
-                    context.fail('当前输入框不可用');
-                    return;
-                  }
-                  if (!input.insertQuote(text)) context.fail('当前输入框暂时不能插入引用');
-                } catch {
-                  context.fail('当前输入框暂时不能插入引用');
-                }
-              },
-            }),
-          'annals: better-sidebar quote action',
-        );
-      });
-    }
-
     function AnnalsLogView(props) {
       const sid = props && props.sessionId ? String(props.sessionId) : '';
       const withSid = (u) => (sid ? u + (u.indexOf('?') >= 0 ? '&' : '?') + 'session=' + encodeURIComponent(sid) : u);
-      const cache = getLogViewCache(sid);
-      const [state, setState] = React.useState(() => cache.state || initialLogViewState());
-      const viewTabsEnabled = useViewTabsEnabled();
-      const update = React.useCallback(
-        (patch) => {
-          setState((prev) => {
-            const next = typeof patch === 'function' ? patch(prev) : { ...prev, ...patch };
-            cache.state = next;
-            return next;
-          });
-        },
-        [cache],
-      );
-      const { tree, err, day, dayEntries, detail, q, results, tierF, projF, tabs, activeTab } = state;
-      const listRef = React.useRef(null);
-      const entriesRef = React.useRef(null);
-      const detailRef = React.useRef(null);
+      const [tree, setTree] = React.useState(null);
+      const [err, setErr] = React.useState('');
+      const [day, setDay] = React.useState('');
+      const [dayEntries, setDayEntries] = React.useState(null);
+      const [detail, setDetail] = React.useState(null);
+      const [q, setQ] = React.useState('');
+      const [results, setResults] = React.useState(null);
+      const [tierF, setTierF] = React.useState('');
+      const [projF, setProjF] = React.useState('');
 
       React.useEffect(() => {
-        if (cache.state && cache.state.tree) return undefined;
         let alive = true;
         fetch(withSid('/annals/api/tree'))
           .then((r) => r.json())
           .then((data) => {
-            if (alive) update({ tree: data, err: '' });
+            if (alive) setTree(data);
           })
           .catch((e) => {
-            if (alive) update({ err: String((e && e.message) || e) });
+            if (alive) setErr(String((e && e.message) || e));
           });
         return () => {
           alive = false;
         };
       }, []);
 
-      React.useLayoutEffect(() => {
-        if (!tree) return undefined;
-        const restore = () => {
-          if (listRef.current) listRef.current.scrollTop = cache.scroll.list || 0;
-          if (entriesRef.current) entriesRef.current.scrollTop = cache.scroll.entries || 0;
-          if (detailRef.current) detailRef.current.scrollTop = cache.scroll.detail || 0;
-        };
-        const frame = typeof requestAnimationFrame === 'function'
-          ? requestAnimationFrame(restore)
-          : (restore(), null);
-        return () => {
-          if (frame && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame);
-        };
-      }, [tree]);
-
-      const detailFor = (d) => {
-        const key = cache.tabDetail[d];
-        return key && cache.details[key] ? cache.details[key] : null;
-      };
-
-      const loadDay = (d, asTab = viewTabsEnabled) => {
-        const cachedEntries = cache.days[d] || null;
-        update((prev) => ({
-          ...prev,
-          day: d,
-          dayEntries: cachedEntries,
-          detail: detailFor(d),
-          q: '',
-          results: null,
-          tabs: asTab && !prev.tabs.includes(d) ? [...prev.tabs, d] : prev.tabs,
-          activeTab: asTab ? d : prev.activeTab,
-        }));
-        if (cachedEntries) return;
+      const openDay = (d) => {
+        setDay(d);
+        setDayEntries(null);
+        setDetail(null);
         fetch(withSid('/annals/api/day?date=' + encodeURIComponent(d)))
           .then((r) => r.json())
-          .then((data) => {
-            const entries = data.entries || [];
-            cache.days[d] = entries;
-            update((prev) => (prev.day === d ? { ...prev, dayEntries: entries } : prev));
-          })
-          .catch((e) => update({ err: String((e && e.message) || e) }));
+          .then((data) => setDayEntries(data.entries || []))
+          .catch((e) => setErr(String((e && e.message) || e)));
       };
-
       const openEntry = (d, n) => {
-        const key = d + '#' + n;
-        const cached = cache.details[key];
-        if (cached) {
-          cache.tabDetail[d] = key;
-          update((prev) => ({ ...prev, detail: cached }));
-          return;
-        }
         fetch(withSid('/annals/api/entry?date=' + encodeURIComponent(d) + '&num=' + n))
           .then((r) => r.json())
-          .then((data) => {
-            const entry = data.entry || null;
-            cache.details[key] = entry;
-            cache.tabDetail[d] = key;
-            update((prev) => (prev.day === d ? { ...prev, detail: entry } : prev));
-          })
-          .catch((e) => update({ err: String((e && e.message) || e) }));
+          .then((data) => setDetail(data.entry || null))
+          .catch((e) => setErr(String((e && e.message) || e)));
       };
-
       const doSearch = (text) => {
         const term = String(text || '').trim();
-        update({ q: term, results: null });
-        if (!term) return;
+        setQ(term);
+        if (!term) {
+          setResults(null);
+          return;
+        }
         fetch(withSid('/annals/api/search?q=' + encodeURIComponent(term) + '&limit=50'))
           .then((r) => r.json())
-          .then((data) => update({ results: data.hits || [] }))
-          .catch((e) => update({ err: String((e && e.message) || e) }));
+          .then((data) => setResults(data.hits || []))
+          .catch((e) => setErr(String((e && e.message) || e)));
       };
       const openHit = (hit) => {
-        loadDay(hit.date);
+        setDay(hit.date);
         openEntry(hit.date, hit.num);
       };
-
-      React.useEffect(() => {
-        if (!viewTabsEnabled || cache.tabsInitialized) return;
-        const first = state.day || (state.tree && state.tree.days && state.tree.days.length
-          ? state.tree.days[0].date
-          : '');
-        if (!first) return;
-        cache.tabsInitialized = true;
-        loadDay(first, true);
-      }, [viewTabsEnabled, state.tree, state.day]);
-
-      const closeTab = (d, event) => {
-        if (event) event.stopPropagation();
-        const index = state.tabs.indexOf(d);
-        if (index < 0) return;
-        const nextTabs = state.tabs.filter((item) => item !== d);
-        if (state.activeTab !== d && state.day !== d) {
-          update({ tabs: nextTabs });
-          return;
-        }
-        const next = nextTabs[Math.max(0, index - 1)] || '';
-        if (next) {
-          update({ tabs: nextTabs });
-          loadDay(next, true);
-          return;
-        }
-        update({ tabs: [], activeTab: '', day: '', dayEntries: null, detail: null, q: '', results: null });
-      };
-
-      const tabStyle = (active) => ({
-        display: 'flex',
-        alignItems: 'center',
-        gap: '6px',
-        padding: '4px 8px',
-        borderRadius: '7px 7px 0 0',
-        border: '1px solid ' + (active ? COLORS.line : 'transparent'),
-        borderBottom: '1px solid ' + (active ? 'transparent' : COLORS.line),
-        background: active ? 'var(--dsw-alias-interactive-hover, rgba(255,255,255,.06))' : 'transparent',
-        color: active ? COLORS.label : COLORS.dim,
-        fontSize: 12,
-        cursor: 'pointer',
-        whiteSpace: 'nowrap',
-      });
 
       const box = { padding: '12px 16px', height: '100%', overflow: 'auto', boxSizing: 'border-box' };
       const colTitle = { fontWeight: 600, marginBottom: 8, color: COLORS.label };
@@ -1395,79 +1064,10 @@ window.__ModuleLoader__.load({
 
       return h(
         'div',
-        { style: { display: 'flex', flexDirection: 'column', height: '100%', minHeight: 0 } },
-        viewTabsEnabled
-          ? h(
-              'div',
-              {
-                style: {
-                  display: 'flex',
-                  alignItems: 'flex-end',
-                  gap: 4,
-                  padding: '6px 10px 0',
-                  borderBottom: '1px solid ' + COLORS.line,
-                  overflowX: 'auto',
-                  flexShrink: 0,
-                  minHeight: 34,
-                  boxSizing: 'border-box',
-                },
-              },
-              tabs.length
-                ? tabs.map((d) =>
-                    h(
-                      'div',
-                      {
-                        key: d,
-                        role: 'tab',
-                        tabIndex: 0,
-                        'aria-selected': activeTab === d || day === d ? 'true' : 'false',
-                        onClick: () => loadDay(d, true),
-                        onKeyDown: (event) => {
-                          if (event.key === 'Enter' || event.key === ' ') {
-                            event.preventDefault();
-                            loadDay(d, true);
-                          }
-                        },
-                        style: tabStyle(activeTab === d || day === d),
-                        title: '打开 ' + d + '.md',
-                      },
-                      h('span', null, d),
-                      h(
-                        'span',
-                        {
-                          role: 'button',
-                          'aria-label': '关闭 ' + d,
-                          onClick: (event) => closeTab(d, event),
-                          style: {
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            width: 16,
-                            height: 16,
-                            borderRadius: 4,
-                            color: 'inherit',
-                            cursor: 'pointer',
-                          },
-                        },
-                        '×',
-                      ),
-                    ),
-                  )
-                : h('span', { style: { ...descStyle, fontSize: 12, paddingBottom: 6 } }, '点击左侧日期打开日志文件页签'),
-            )
-          : null,
+        { style: { display: 'flex', height: '100%', minHeight: 0, isolation: 'isolate' } },
         h(
           'div',
-          { style: { display: 'flex', flex: 1, minHeight: 0, isolation: 'isolate' } },
-        h(
-          'div',
-          {
-            ref: listRef,
-            onScroll: (event) => {
-              cache.scroll.list = event.currentTarget.scrollTop;
-            },
-            style: { width: 220, borderRight: '1px solid ' + COLORS.line, ...box, minHeight: 0 },
-          },
+          { style: { width: 220, borderRight: '1px solid ' + COLORS.line, ...box, minHeight: 0 } },
           h('input', {
             placeholder: '搜索日志…（回车）',
             onKeyDown: (ev) => {
@@ -1479,7 +1079,7 @@ window.__ModuleLoader__.load({
             'div',
             { style: { display: 'flex', gap: 6, marginBottom: 8, flexWrap: 'wrap' } },
             ['', 'A', 'B', 'C'].map((t) =>
-              h('button', { key: 'tier' + t, onClick: () => update({ tierF: t }), style: chipStyle(tierF === t) }, t === '' ? '全档' : t),
+              h('button', { key: 'tier' + t, onClick: () => setTierF(t), style: chipStyle(tierF === t) }, t === '' ? '全档' : t),
             ),
           ),
           tree.projects && tree.projects.length
@@ -1487,7 +1087,7 @@ window.__ModuleLoader__.load({
                 'select',
                 {
                   value: projF,
-                  onChange: (ev) => update({ projF: ev.currentTarget.value }),
+                  onChange: (ev) => setProjF(ev.currentTarget.value),
                   style: { width: '100%', marginBottom: 8, padding: '4px 6px', borderRadius: 6, border: '1px solid ' + COLORS.line, background: 'transparent', color: COLORS.label, fontSize: 12 },
                 },
                 h('option', { value: '' }, '全部项目'),
@@ -1504,7 +1104,9 @@ window.__ModuleLoader__.load({
                 key: d.date,
                 style: rowStyle(day === d.date && !q),
                 onClick: () => {
-                  loadDay(d.date);
+                  setQ('');
+                  setResults(null);
+                  openDay(d.date);
                 },
               },
               d.date + ' · ' + d.count,
@@ -1513,13 +1115,7 @@ window.__ModuleLoader__.load({
         ),
         h(
           'div',
-          {
-            ref: entriesRef,
-            onScroll: (event) => {
-              cache.scroll.entries = event.currentTarget.scrollTop;
-            },
-            style: { width: 300, borderRight: '1px solid ' + COLORS.line, ...box, minHeight: 0 },
-          },
+          { style: { width: 300, borderRight: '1px solid ' + COLORS.line, ...box, minHeight: 0 } },
           q
             ? h('div', { style: colTitle }, '搜索「' + q + '」' + (results ? ' · ' + results.length + ' 条' : ''))
             : h('div', { style: colTitle }, day || '选一天'),
@@ -1554,13 +1150,7 @@ window.__ModuleLoader__.load({
         ),
         h(
           'div',
-          {
-            ref: detailRef,
-            onScroll: (event) => {
-              cache.scroll.detail = event.currentTarget.scrollTop;
-            },
-            style: { flex: 1, minWidth: 0, minHeight: 0, ...box },
-          },
+          { style: { flex: 1, minWidth: 0, minHeight: 0, ...box } },
           !detail
             ? h('div', { style: { color: COLORS.dim, fontSize: 13 } }, '选一条看正文')
             : h(
@@ -1586,16 +1176,14 @@ window.__ModuleLoader__.load({
                 linksBlock(detail),
               ),
         ),
-        ),
       );
     }
 
     return {
       // `remote.settings` 必须逐级声明：Cordis 的 inject 不做嵌套展开。
-      inject: ['slots', 'remote', 'remote.settings', 'configForms'],
+      inject: ['slots', 'remote', 'remote.settings'],
       apply(ctx) {
         api = ctx.remote && ctx.remote.settings ? ctx.remote.settings : null;
-        configForm = ctx.configForms ? ctx.configForms.get('annals') : null;
 
         ctx.effect(
           () =>
@@ -1618,19 +1206,6 @@ window.__ModuleLoader__.load({
             ),
           'annals: log view',
         );
-
-        ctx.effect(
-          () =>
-            ctx.slots.inject('sidebar.right.tab.document.actions', () =>
-              ctx.slots.register(
-                { name: 'sidebar.right.tab.document.actions', id: 'annals-quote', order: 20, label: '引用文本' },
-                DocumentQuoteAction,
-              ),
-            ),
-          'annals: document quote action',
-        );
-
-        installBetterSidebarQuote(ctx);
       },
     };
   },

@@ -62,9 +62,9 @@ test('配置字段数：Config schema 与文档总数一致', () => {
   const end = idx.indexOf('\n});', start);
   const block = idx.slice(start, end + 4);
   const count = (block.match(/^\s{2}[a-zA-Z][a-zA-Z0-9]*:\s*z\b/gm) || []).length;
-  assert.equal(count, 16, `Config 实际有 ${count} 个字段，文档说十六个 —— 改了 schema 要同步`);
-  const docTotal = /十六个字段/.test(A + L + M) || /16\s*个字段/.test(A + L + M);
-  assert.ok(docTotal, '文档里找不到「十六个字段」的总数表述');
+  assert.equal(count, 15, `Config 实际有 ${count} 个字段，文档说十五个 —— 改了 schema 要同步`);
+  const docTotal = /十五个字段/.test(A + L + M) || /15\s*个字段/.test(A + L + M);
+  assert.ok(docTotal, '文档里找不到「十五个字段」的总数表述');
 });
 
 test('「N 条证据」全文只有一个口径', () => {
