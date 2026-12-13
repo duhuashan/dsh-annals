@@ -121,10 +121,29 @@ function normalizeAnchors(fileList) {
     const t = byDateNum.get(`${mm[1]}#${Number(mm[2])}`);
     return t ? (finalIdOf(t) || null) : null;
   };
+  // 按标题补 [supersedes]：唯一真源是 supersedes 字段（折叠只读它）。
+  // 标题「更正第 N 条」→ 本文件第 N 条；「更正前一条」→ num−1。
+  // 只认同文件、目标更早且存在；不覆盖已有 supersedes；只加字段，不改正文。
+  const addSupersedes = new Map();
+  for (const x of all) {
+    if (x.supersedes && x.supersedes.length) continue;
+    const mNum = /(?:更正|补正)\s*第\s*(\d+)\s*条/.exec(x.title);
+    const mPrev = /(?:更正|补正)\s*前一条/.exec(x.title);
+    let tnum = null;
+    if (mNum) tnum = Number(mNum[1]);
+    else if (mPrev) tnum = x.num - 1;
+    if (tnum === null || !(tnum > 0) || !(tnum < x.num)) continue;
+    const t = byDateNum.get(`${x.date}#${tnum}`);
+    if (!t) continue;
+    const tid = rename.get(t.id) || idFor(t.date, t.num, t.title);
+    addSupersedes.set(`${x.date}#${x.num}`, tid);
+  }
   for (const [o, n] of rename) fixes.push(`[id=${o}]→[id=${n}]（内容寻址重算，已连坐改引用）`);
   for (const d of datas) {
     const lf = d.raw.replace(/\r\n?/g, '\n');
     const rows = lf.split('\n');
+    const lineEntry = new Map();
+    for (const e of d.entries) lineEntry.set(e.line, e);
     let hits = 0;
     for (let i = 0; i < rows.length; i++) {
       const before = rows[i];
@@ -134,6 +153,11 @@ function normalizeAnchors(fileList) {
         const r = resolvePathRef(val);
         return r ? `[${key}=${r}]` : whole;
       });
+      const ent = lineEntry.get(i + 1);
+      const add = ent && addSupersedes.get(`${d.date}#${ent.num}`);
+      if (add && !/\[supersedes=/.test(rows[i])) {
+        rows[i] = `${rows[i].replace(/\s+$/, '')}[supersedes=${add}]`;
+      }
       if (rows[i] !== before) hits += 1;
     }
     if (hits === 0) continue;
@@ -254,6 +278,8 @@ const FAIL_V3 = [
   { code: 'E38', scope: 'v3', name: '文件开头空行', fix: '首部不许有空行', test: /文件开头的空行/ },
   { code: 'E39', scope: 'v3', name: '文件末尾空行', fix: '尾部不许有空行', test: /文件末尾的空行/ },
   { code: 'E40', scope: 'v3', name: '连续空行', fix: '只许一个空行', test: /连续空行/ },
+  { code: 'E43', scope: 'v3', name: '锚点修正写不回去', fix: '检查文件权限/路径，锚点自愈没能落盘', test: /锚点修正写不回去/ },
+  { code: 'E44', scope: 'v3', name: '修复结果写不回去', fix: '检查文件权限/占用；索引仍按内存内容生成', test: /修复结果写不回去/ },
 ];
 
 // ---- FAIL：仅解析存量 v2 条目时会触发（v3 自由正文不走这些）----
@@ -1313,6 +1339,17 @@ for (const e of entries) {
 }
 const allDates = [...byDate.keys()].sort().reverse();
 
+// 折叠（只标注、不隐藏）：谁被后续条目 [supersedes] 指向。
+// 只读 supersedes 字段，不再回头解析标题 —— 标题推断已在归一化阶段写进字段。
+const byId = new Map();
+for (const e of entries) if (e.id) byId.set(e.id, e);
+const supersededBy = new Map();
+for (const e of entries) {
+  for (const v of e.supersedes || []) {
+    if (byId.has(v)) supersededBy.set(v, { date: e.date, num: e.num });
+  }
+}
+
 // 同一天内部也倒序：全篇一个方向，从新到旧往下读。
 // 不这样就是「日期倒序 + 日内正序」—— 从顶上读下来是「今早 → 刚才 → 昨早 → 昨晚」，
 // 时间线来回跳。日志文件里必须正序（那是叙述），索引里必须同向。
@@ -1372,7 +1409,7 @@ for (const month of months) {
       // 日期、时刻、档位各自加方括号：三列都是定宽骨架，括起来才一眼分得清哪段是什么，
       // 也不会跟标题里的字黏在一起。日期不带年份 —— 上面已经有 `## 2026-10` 分组头了。
       out.push(
-        `- [${date.slice(5)}] [${e.time || '--:--:--'}] [${e.tier || '?'}]${e.project ? ` [@${e.project}]` : ''}  ${e.title}${e.ref && e.ref.length ? ` ↪${e.ref.length}` : ''}${e.supersedes && e.supersedes.length ? ` ⟲${e.supersedes.length}` : ''} · 日志\\${e.file} 第 ${e.num} 条`,
+        `- [${date.slice(5)}] [${e.time || '--:--:--'}] [${e.tier || '?'}]${e.project ? ` [@${e.project}]` : ''}  ${e.title}${e.ref && e.ref.length ? ` ↪${e.ref.length}` : ''}${e.supersedes && e.supersedes.length ? ` ⟲${e.supersedes.length}` : ''}${supersededBy.has(e.id) ? ` （已被 ${supersededBy.get(e.id).date.slice(5)} 第 ${supersededBy.get(e.id).num} 条取代）` : ''} · 日志\\${e.file} 第 ${e.num} 条`,
       );
     }
   }
