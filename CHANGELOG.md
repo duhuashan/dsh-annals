@@ -2,6 +2,13 @@
 
 本文件记录 dsh-annals 的主要版本变更。格式参考 Keep a Changelog，版本遵循语义化。
 
+## [0.9.9] — 2026-12-13
+
+按「会话所属工作区」解析日志目录，修 Web「日志」分页空白。
+
+### 修复
+- `/annals/api` 原按工作区注册表首个「含 日志」目录解析，会落到残留旧工作区（空日志）。改为：client 传 `?session=<sessionId>`，host 在 `workspaceRegistry.list()` 找 `sessionIds` 含该会话的 workspace.path；其余候选（?cwd、默认目录、process.cwd）仅兜底。
+
 ## [0.9.8] — 2026-12-13
 
 `/annals/api` 改用 workspaceRegistry 解析工作区目录（修 0.9.7 落空）。
