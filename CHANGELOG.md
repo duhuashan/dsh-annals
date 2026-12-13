@@ -2,6 +2,13 @@
 
 本文件记录 dsh-annals 的主要版本变更。格式参考 Keep a Changelog，版本遵循语义化。
 
+## [0.9.6] — 2026-12-13
+
+修复：Web UI「日志」View 的数据路由没挂上（`/annals/api/tree` 返回 404，前端报 Unexpected end of JSON input）。
+
+### 修复
+- `/annals/api` 挂载从 `ctx.get('webServer')` 改为 `ctx.inject(['webServer'], …)` 可选注入：webServer 可能在 apply 之后才激活，直接 get 得到 undefined 导致路由根本没注册；可选注入在依赖缺席（CLI）时回调不跑，也不阻断插件加载。
+
 ## [0.9.5] — 2026-12-13
 
 新增 Web UI 的「日志」View（只读日志浏览），挂 Host 只读 `/annals/api` 路由。
