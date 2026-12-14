@@ -985,7 +985,14 @@ window.__ModuleLoader__.load({
       const [err, setErr] = React.useState('');
       const [dayErr, setDayErr] = React.useState('');
       const [loadingEntries, setLoadingEntries] = React.useState(false);
-      const [detail, setDetail] = React.useState(savedUi.detail || null);
+      // 右栏是「全库流式」：active 是视口顶部的条目，左栏靠它高亮、滚动时跟随。
+      const [active, setActive] = React.useState(savedUi.active || null);
+      // 按天缓存的全量条目（含逐行源行号）。只加载进入窗口的天，切回时直接复用。
+      const [fullDays, setFullDays] = React.useState(mem.days || {});
+      const [windowDays, setWindowDays] = React.useState(savedUi.windowDays || 8);
+      // 流式窗口的起点（天序号）：跳转 / 上滑时整体移动窗口，不把 40 天全挂进 DOM。
+      const [startDay, setStartDay] = React.useState(savedUi.startDay || 0);
+      const [streamLoading, setStreamLoading] = React.useState(false);
       const [q, setQ] = React.useState(savedUi.q || '');
       const [searchText, setSearchText] = React.useState(savedUi.searchText || '');
       const [results, setResults] = React.useState(savedUi.results || null);
@@ -995,10 +1002,18 @@ window.__ModuleLoader__.load({
       const [quotePos, setQuotePos] = React.useState(null);
       const [notice, setNotice] = React.useState('');
       const rootRef = React.useRef(null);
-      const detailRef = React.useRef(null);
+      const streamRef = React.useRef(null);
       const listRef = React.useRef(null);
       const quoteRef = React.useRef(null);
       const restoredRef = React.useRef(false);
+      const jumpRef = React.useRef('');
+      const fullDaysRef = React.useRef(fullDays);
+      const daysRef = React.useRef([]);
+      const prependRef = React.useRef(0);
+      // 只给进入视口附近的条目块挂正文：8 天窗口下 190 个块全渲染太重，挂载会卡。
+      const [bodyKeys, setBodyKeys] = React.useState(() => new Set());
+      const bodyKeysRef = React.useRef(bodyKeys);
+      const rowRefs = React.useRef({});
 
       // 一次请求拿全日期表 + 每天条目标题；带 since= 让服务端在数据没变时早返回。
       // 有缓存时先用缓存渲染，后台校验，只有版本变了才替换 —— 不闪、不丢状态。
@@ -1010,6 +1025,13 @@ window.__ModuleLoader__.load({
           .then((r) => r.json())
           .then((payload) => {
             if (!alive || !payload || payload.error || payload.unchanged) return;
+            const prevVersion = mem.data && mem.data.version;
+            if (prevVersion && prevVersion !== (payload.version || '')) {
+              // 日志内容变了：按天缓存的全量条目跟着作废，避免新旧混着渲染。
+              fullDaysRef.current = {};
+              mem.days = {};
+              setFullDays({});
+            }
             const next = {
               version: payload.version || '',
               tree: {
@@ -1039,7 +1061,7 @@ window.__ModuleLoader__.load({
         };
       }, []);
 
-      // 把筛选 / 搜索 / 选中条目写回缓存，下一次挂载原样恢复。
+      // 把筛选 / 搜索 / 当前位置写回缓存，下一次挂载原样恢复。
       React.useEffect(() => {
         const ui = mem.ui || (mem.ui = {});
         ui.q = q;
@@ -1047,16 +1069,18 @@ window.__ModuleLoader__.load({
         ui.results = results;
         ui.tierF = tierF;
         ui.projF = projF;
-        ui.detail = detail;
-      }, [q, searchText, results, tierF, projF, detail]);
+        ui.active = active;
+        ui.windowDays = windowDays;
+        ui.startDay = startDay;
+      }, [q, searchText, results, tierF, projF, active, windowDays, startDay]);
 
       // 滚动位置只恢复一次：等 DOM 有了再放，不然设了也会被布局冲掉。
       React.useEffect(() => {
         if (restoredRef.current) return undefined;
         const ui = mem.ui;
         const list = listRef.current;
-        const pane = detailRef.current;
-        if (!ui || (!ui.scrollTop && !ui.detailScroll)) {
+        const pane = streamRef.current;
+        if (!ui || (!ui.scrollTop && !ui.streamScroll)) {
           restoredRef.current = true;
           return undefined;
         }
@@ -1064,12 +1088,12 @@ window.__ModuleLoader__.load({
         restoredRef.current = true;
         const raf = requestAnimationFrame(() => {
           if (list && ui.scrollTop) list.scrollTop = ui.scrollTop;
-          if (pane && ui.detailScroll) pane.scrollTop = ui.detailScroll;
+          if (pane && ui.streamScroll) pane.scrollTop = ui.streamScroll;
         });
         return () => cancelAnimationFrame(raf);
-      }, [tree, entriesByDay, detail]);
+      }, [tree, entriesByDay]);
 
-      // 把 View 锁在所在滚动视口的高度，让左栏自己滚，右栏详情不被整页卷走。
+      // 把 View 锁在所在滚动视口的高度，让左栏自己滚，右栏流式内容不被整页卷走。
       React.useEffect(() => {
         const el = rootRef.current;
         if (!el) return undefined;
@@ -1095,15 +1119,43 @@ window.__ModuleLoader__.load({
         };
       }, [tree]);
 
-      React.useEffect(() => {
-        if (detailRef.current) detailRef.current.scrollTop = 0;
-      }, [detail]);
-
-      const openEntry = (d, n) => {
-        fetch(withSid('/annals/api/entry?date=' + encodeURIComponent(d) + '&num=' + n))
+      const keyOf = (date, num) => String(date) + '#' + String(num);
+      const parseKey = (k) => {
+        const s = String(k || '');
+        const i = s.indexOf('#');
+        return i < 0 ? null : { date: s.slice(0, i), num: Number(s.slice(i + 1)) || 0 };
+      };
+      /** 补拉若干天的全量条目（缺哪补哪），结果并进按天缓存。 */
+      const ensureDays = (dates) => {
+        const miss = (dates || []).filter((d) => !fullDaysRef.current[d]);
+        if (!miss.length) return Promise.resolve();
+        setStreamLoading(true);
+        return fetch(withSid('/annals/api/stream?dates=' + encodeURIComponent(miss.join(','))))
           .then((r) => r.json())
-          .then((data) => setDetail(data.entry || null))
-          .catch((e) => setErr(String((e && e.message) || e)));
+          .then((payload) => {
+            if (!payload || payload.error || !Array.isArray(payload.days)) {
+              throw new Error((payload && payload.error) || 'stream 请求失败');
+            }
+            const next = { ...fullDaysRef.current };
+            payload.days.forEach((d) => { next[d.date] = d.entries || []; });
+            fullDaysRef.current = next;
+            mem.days = next;
+            setFullDays(next);
+          })
+          .catch((e) => setDayErr(String((e && e.message) || e)))
+          .finally(() => setStreamLoading(false));
+      };
+      /** 跳到某条日志：选中、必要时扩窗口，滚动交给渲染后的 effect。 */
+      const jumpTo = (date, num) => {
+        setActive({ date, num });
+        jumpRef.current = keyOf(date, num);
+        const days = daysRef.current || [];
+        const idx = days.findIndex((d) => d.date === date);
+        if (idx >= 0) {
+          setStartDay(Math.max(0, idx - 2));
+          if (windowDays < 8) setWindowDays(8);
+        }
+        ensureDays([date]);
       };
       const doSearch = (text) => {
         const term = String(text || '').trim();
@@ -1117,12 +1169,94 @@ window.__ModuleLoader__.load({
           .then((data) => setResults(data.hits || []))
           .catch((e) => setErr(String((e && e.message) || e)));
       };
-      const openHit = (hit) => openEntry(hit.date, hit.num);
+      const onStreamScroll = () => {
+        const el = streamRef.current;
+        if (!el) return;
+        const ui = mem.ui || (mem.ui = {});
+        ui.streamScroll = el.scrollTop;
+        const total = (daysRef.current || []).length;
+        if (el.scrollTop + el.clientHeight >= el.scrollHeight - 600) {
+          if (startDay + windowDays < total) setWindowDays((w) => w + 8);
+        } else if (el.scrollTop < 240 && startDay > 0) {
+          // 往上翻到顶：整窗前移 8 天，靠下面的 layout effect 补 scrollTop，画面不跳。
+          prependRef.current = el.scrollHeight;
+          setStartDay((s) => Math.max(0, s - 8));
+        }
+        const blocks = el.querySelectorAll('[data-annals-entry]');
+        let top = null;
+        const limit = el.scrollTop + 48;
+        for (const b of blocks) {
+          if (b.offsetTop <= limit) top = b;
+          else break;
+        }
+        if (!top) return;
+        const k = parseKey(top.getAttribute('data-annals-entry'));
+        if (k && (!active || active.date !== k.date || active.num !== k.num)) setActive(k);
+      };
+      // 窗口前移（上面插入 8 天）后补 scrollTop，避免内容突然往下跳。
+      React.useLayoutEffect(() => {
+        const prev = prependRef.current;
+        const el = streamRef.current;
+        if (!prev || !el) return;
+        prependRef.current = 0;
+        const delta = el.scrollHeight - prev;
+        if (delta > 0) el.scrollTop += delta;
+      }, [startDay]);
 
-      /** 从 DOM 节点向上找渲染行的源行号（data-annals-line）。 */
-      const nodeLine = (node) => {
+      // 视口附近才展开正文；块本身先用估算高度占位，展开时不会把下面的内容推乱。
+      React.useEffect(() => {
+        const el = streamRef.current;
+        if (!el || typeof IntersectionObserver !== 'function') return undefined;
+        const io = new IntersectionObserver(
+          (entries) => {
+            let changed = false;
+            const next = new Set(bodyKeysRef.current);
+            for (const en of entries) {
+              if (!en.isIntersecting) continue;
+              const k = en.target.getAttribute('data-annals-entry');
+              if (k && !next.has(k)) {
+                next.add(k);
+                changed = true;
+              }
+              io.unobserve(en.target);
+            }
+            if (changed) {
+              bodyKeysRef.current = next;
+              setBodyKeys(next);
+            }
+          },
+          { root: el, rootMargin: '600px 0px' },
+        );
+        el.querySelectorAll('[data-annals-entry]').forEach((b) => io.observe(b));
+        return () => io.disconnect();
+      }, [tree, entriesByDay, tierF, projF, startDay, windowDays, fullDays]);
+
+      // 右栏滚到哪一天，左栏就把那一行带进视野（不然跳转完还得自己找）。
+      React.useEffect(() => {
+        if (!active) return;
+        const el = rowRefs.current[keyOf(active.date, active.num)];
+        const box = listRef.current;
+        if (!el || !box) return;
+        const r = el.getBoundingClientRect();
+        const b = box.getBoundingClientRect();
+        if (r.top < b.top + 8) box.scrollTop -= b.top + 8 - r.top;
+        else if (r.bottom > b.bottom - 8) box.scrollTop += r.bottom - b.bottom + 8;
+      }, [active]);
+
+      /** 从 DOM 节点向上找所属条目块（data-annals-entry）。 */
+      const nodeBlock = (node) => {
         let el = node && node.nodeType === 1 ? node : (node && node.parentElement) || null;
-        while (el && el !== detailRef.current) {
+        while (el) {
+          if (el.getAttribute && el.getAttribute('data-annals-entry')) return el;
+          el = el.parentElement;
+        }
+        return null;
+      };
+      /** 从 DOM 节点向上找渲染行的源行号（data-annals-line），限定在块内。 */
+      const nodeLine = (node, scope) => {
+        let el = node && node.nodeType === 1 ? node : (node && node.parentElement) || null;
+        while (el) {
+          if (scope && el !== scope && !scope.contains(el)) return 0;
           const n = el.getAttribute ? el.getAttribute('data-annals-line') : null;
           if (n) return Number(n) || 0;
           el = el.parentElement;
@@ -1130,11 +1264,11 @@ window.__ModuleLoader__.load({
         return 0;
       };
       /** 拼一条引用：定位串（日志\…md:行号）+ 条目锚点 + 选中文字。summary 只给输入框显示。 */
-      const buildQuote = (n1, n2, body) => {
-        const rel = detail && detail.file ? '日志\\' + String(detail.file).replace(/\//g, '\\') : '日志';
+      const buildQuote = (entry, n1, n2, body) => {
+        const rel = entry && entry.file ? '日志\\' + String(entry.file).replace(/\//g, '\\') : '日志';
         const span = n1 && n2 && n2 !== n1 ? n1 + '-' + n2 : String(n1 || '');
         const loc = rel + (span ? ':' + span : '');
-        const num = detail ? detail.num : '?';
+        const num = entry ? entry.num : '?';
         const text = String(body || '').replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
         return {
           text: loc + ' · 第 ' + num + ' 条' + (text ? '\n' + text : ''),
@@ -1163,20 +1297,20 @@ window.__ModuleLoader__.load({
           flash('引用失败：输入框不可用');
         }
       };
-      const quoteWholeEntry = () => {
-        if (!detail) return;
+      const quoteWholeEntry = (entry) => {
+        if (!entry) return;
         const rows = [];
-        (Array.isArray(detail.bodyLines) ? detail.bodyLines : []).forEach((x) => {
+        (Array.isArray(entry.bodyLines) ? entry.bodyLines : []).forEach((x) => {
           if (x && x.n) rows.push({ n: x.n, text: String(x.text).trim() });
         });
-        (Array.isArray(detail.itemLines) ? detail.itemLines : []).forEach((x) => {
+        (Array.isArray(entry.itemLines) ? entry.itemLines : []).forEach((x) => {
           if (x && x.n) rows.push({ n: x.n, text: '- ' + String(x.text).replace(/^\s*-\s*/, '').trim() });
         });
         rows.sort((a, b) => a.n - b.n);
         const body = rows.filter((x) => x.text !== '' && x.text !== '- ').map((x) => x.text).join('\n');
-        const n1 = detail.line || (rows[0] ? rows[0].n : 0);
+        const n1 = entry.line || (rows[0] ? rows[0].n : 0);
         const n2 = rows.length ? rows[rows.length - 1].n : n1;
-        applyQuote(buildQuote(n1, n2, body));
+        applyQuote(buildQuote(entry, n1, n2, body));
       };
       const renderDetailLines = (d) => {
         const bodyRows = (Array.isArray(d.bodyLines) ? d.bodyLines : [])
@@ -1208,23 +1342,40 @@ window.__ModuleLoader__.load({
         });
         return h('div', { style: { fontSize: 13, lineHeight: '1.75', color: COLORS.label } }, out);
       };
-      // 选中详情里的文字后浮出「引用」按钮；按钮位置相对本 View 根容器，不用 fixed。
+      // 选中流式内容里的文字后浮出「引用」按钮；定位到选中文本所属的条目块。
       React.useEffect(() => {
         const onSelectionChange = () => {
           const sel = window.getSelection ? window.getSelection() : null;
-          const detailEl = detailRef.current;
-          if (!sel || sel.rangeCount === 0 || sel.isCollapsed || !detailEl) {
+          const pane = streamRef.current;
+          if (!sel || sel.rangeCount === 0 || sel.isCollapsed || !pane) {
             quoteRef.current = null;
             setQuotePos(null);
             return;
           }
           const range = sel.getRangeAt(0);
           const text = String(sel.toString() || '').trim();
-          if (!text || !detailEl.contains(range.commonAncestorContainer)) {
+          const startBlock = nodeBlock(range.startContainer);
+          if (!text || !startBlock || !pane.contains(range.commonAncestorContainer)) {
             quoteRef.current = null;
             setQuotePos(null);
             return;
           }
+          const ref = parseKey(startBlock.getAttribute('data-annals-entry'));
+          if (!ref) {
+            quoteRef.current = null;
+            setQuotePos(null);
+            return;
+          }
+          const endBlock = nodeBlock(range.endContainer);
+          let maxN = 0;
+          startBlock.querySelectorAll('[data-annals-line]').forEach((x) => {
+            const v = Number(x.getAttribute('data-annals-line')) || 0;
+            if (v > maxN) maxN = v;
+          });
+          let n1 = nodeLine(range.startContainer, startBlock);
+          let n2 = endBlock === startBlock ? nodeLine(range.endContainer, startBlock) : maxN;
+          if (!n2) n2 = n1;
+          if (n2 < n1) { const t = n1; n1 = n2; n2 = t; }
           const root = rootRef.current;
           const rect = range.getBoundingClientRect();
           if (!root || !rect || (rect.width === 0 && rect.height === 0)) {
@@ -1232,19 +1383,50 @@ window.__ModuleLoader__.load({
             return;
           }
           const rr = root.getBoundingClientRect();
-          let n1 = nodeLine(range.startContainer);
-          let n2 = nodeLine(range.endContainer);
-          if (!n1) n1 = detail && detail.line ? detail.line : 0;
-          if (!n2) n2 = n1;
-          if (n2 < n1) { const t = n1; n1 = n2; n2 = t; }
           const x = Math.max(10, Math.min(rect.left - rr.left + rect.width / 2, rr.width - 10));
           const y = Math.min(rect.bottom - rr.top + 8, rr.height - 36);
-          quoteRef.current = { text, n1, n2 };
+          quoteRef.current = { text, date: ref.date, num: ref.num, n1, n2 };
           setQuotePos({ x, y });
         };
         document.addEventListener('selectionchange', onSelectionChange);
         return () => document.removeEventListener('selectionchange', onSelectionChange);
-      }, [detail]);
+      }, []);
+
+      // 首次进入没有历史位置时，直接把最新一条设为当前（B 方案的初始状态）。
+      React.useEffect(() => {
+        if (active || !tree || !entriesByDay) return;
+        const list = daysRef.current || [];
+        const first = list[0];
+        if (!first || !first.entries.length) return;
+        setActive({ date: first.date, num: first.entries[0].num });
+      }, [tree, entriesByDay]);
+
+      // 窗口内的天补齐全量条目；筛选变化或窗口扩大都会触发。
+      React.useEffect(() => {
+        const list = daysRef.current || [];
+        if (!list.length) return;
+        ensureDays(list.slice(startDay, startDay + windowDays).map((d) => d.date));
+      }, [tree, entriesByDay, tierF, projF, windowDays, startDay]);
+
+      // 筛选把天数改短时，窗口别越界。
+      React.useEffect(() => {
+        const total = (daysRef.current || []).length;
+        if (total > 0 && startDay >= total) setStartDay(Math.max(0, total - windowDays));
+      }, [tree, entriesByDay, tierF, projF]);
+
+      // 跳转请求：等目标块渲染出来再滚过去（数据没到就等下一次）。
+      React.useEffect(() => {
+        const key = jumpRef.current;
+        if (!key) return;
+        const el = streamRef.current;
+        if (!el) return;
+        const node = el.querySelector('[data-annals-entry="' + key + '"]');
+        if (!node) return;
+        node.scrollIntoView({ block: 'start' });
+        // 目标天的正文还没到就别收工：等占位换成真高度后会再跑一次，位置才准。
+        const ref = parseKey(key);
+        if (!ref || fullDays[ref.date]) jumpRef.current = '';
+      }, [fullDays, windowDays, active, tree, startDay]);
 
       const box = { padding: '12px 16px', height: '100%', overflow: 'auto', boxSizing: 'border-box' };
       const hoverBg = 'var(--dsw-alias-interactive-hover, rgba(255,255,255,.06))';
@@ -1274,14 +1456,14 @@ window.__ModuleLoader__.load({
         lineHeight: '16px',
         fontWeight: 600,
       };
-      const rowStyle = (active) => ({
+      const rowStyle = (isActive) => ({
         display: 'flex',
         alignItems: 'baseline',
         gap: 6,
         padding: '5px 8px',
         cursor: 'pointer',
         borderRadius: 6,
-        background: active ? hoverBg : 'transparent',
+        background: isActive ? hoverBg : 'transparent',
         color: COLORS.label,
         fontSize: 13,
         lineHeight: '20px',
@@ -1293,6 +1475,21 @@ window.__ModuleLoader__.load({
         const m = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
         if (!m) return text;
         return m[1] === String(new Date().getFullYear()) ? m[2] + '-' + m[3] : text;
+      };
+      const dayHeadStyle = {
+        position: 'sticky',
+        top: 0,
+        zIndex: 2,
+        display: 'flex',
+        alignItems: 'baseline',
+        gap: 8,
+        margin: 0,
+        padding: '10px 24px 6px',
+        background: 'var(--dsw-alias-bg-layer-1, #1b1b1b)',
+        borderBottom: '1px solid ' + COLORS.line,
+        color: COLORS.label,
+        fontSize: 12,
+        fontWeight: 600,
       };
       // 解析层保留原始行（含缩进与 "- " 前缀），展示前去掉这些骨架标记。
       const bodyText = (d) => {
@@ -1309,7 +1506,7 @@ window.__ModuleLoader__.load({
         if (!rows.length) return null;
         return h(
           'div',
-          { style: { marginTop: 18, paddingTop: 12, borderTop: '1px solid ' + COLORS.line, fontSize: 12, color: COLORS.dim, lineHeight: '19px' } },
+          { style: { marginTop: 14, paddingTop: 10, borderTop: '1px solid ' + COLORS.line, fontSize: 12, color: COLORS.dim, lineHeight: '19px' } },
           rows.map((t, i) => h('div', { key: i }, t)),
         );
       };
@@ -1329,7 +1526,61 @@ window.__ModuleLoader__.load({
           };
         })
         .filter((d) => (entriesByDay === null ? true : d.entries.length > 0));
+      daysRef.current = filteredDays;
+      const visibleDays = filteredDays.slice(startDay, startDay + windowDays);
       const visibleHits = (results || []).filter((hit) => (!tierF || hit.tier === tierF) && projectMatches(hit.project));
+
+      /** 右栏一个条目块：标题 + 逐行正文 + 链；全量数据没到时先占位。 */
+      const entryBlock = (date, briefEntry) => {
+        const full = (fullDays[date] || []).find((x) => x.num === briefEntry.num) || null;
+        const e = full || briefEntry;
+        const key = keyOf(date, e.num);
+        const isActive = !!(active && active.date === date && active.num === e.num);
+        const showBody = !!(full && bodyKeys.has(key));
+        // 没展开正文时先撑出估算高度，等 IntersectionObserver 把块换进视口再渲染。
+        const estHeight = full
+          ? (full.bodyLines || []).length * 23 + (full.itemLines || []).length * 23 + 12
+          : 40;
+        return h(
+          'div',
+          {
+            key,
+            'data-annals-entry': key,
+            style: {
+              padding: '14px 24px 16px',
+              borderBottom: '1px solid ' + COLORS.line,
+              background: isActive ? 'rgba(255,255,255,.035)' : 'transparent',
+            },
+          },
+          h(
+            'div',
+            { style: { display: 'flex', alignItems: 'baseline', gap: 8, color: COLORS.dim, fontSize: 11, lineHeight: '18px', marginBottom: 6 } },
+            h('span', { style: badgeStyle }, e.tier || '?'),
+            h('span', null, '第 ' + e.num + ' 条'),
+            e.time ? h('span', null, String(e.time)) : null,
+            e.project ? h('span', null, e.project) : null,
+            h(
+              'button',
+              {
+                type: 'button',
+                onClick: () => quoteWholeEntry(full),
+                disabled: !full,
+                title: full ? '把整条日志引用进输入框' : '正文还在加载',
+                style: { ...ghostStyle, marginLeft: 'auto', flex: 'none', minHeight: 20, padding: '0 8px', fontSize: 11, lineHeight: '18px', opacity: full ? 1 : 0.45 },
+              },
+              '引用整条',
+            ),
+          ),
+          h('div', { style: { fontWeight: 600, marginBottom: 10, color: COLORS.label, fontSize: 15, lineHeight: '23px' } }, e.title || ''),
+            showBody
+              ? renderDetailLines(full)
+              : h('div', {
+                  'data-annals-placeholder': '',
+                  style: { minHeight: estHeight, color: COLORS.dim, fontSize: 12 },
+                }, full ? '' : '正文加载中…'),
+            showBody ? linksBlock(full) : null,
+        );
+      };
 
       return h(
         'div',
@@ -1402,13 +1653,16 @@ window.__ModuleLoader__.load({
               ? results === null
                 ? h('div', { style: { color: COLORS.dim, fontSize: 13, padding: '4px 8px' } }, '搜索中…')
                 : visibleHits.map((hit) =>
-                    h(
-                      'div',
-                      {
-                        key: hit.date + '#' + hit.num,
-                        style: rowStyle(detail && detail.num === hit.num && detail.date === hit.date),
-                        onClick: () => openHit(hit),
-                      },
+                      h(
+                        'div',
+                        {
+                          key: hit.date + '#' + hit.num,
+                          ref: (el) => {
+                            if (el) rowRefs.current[hit.date + '#' + hit.num] = el;
+                          },
+                          style: rowStyle(active && active.num === hit.num && active.date === hit.date),
+                          onClick: () => jumpTo(hit.date, hit.num),
+                        },
                       h('span', { style: badgeStyle }, hit.tier || '?'),
                       h(
                         'div',
@@ -1443,8 +1697,11 @@ window.__ModuleLoader__.load({
                                 {
                                   key: e.num,
                                   'data-annals-row': d.date + '#' + e.num,
-                                  style: rowStyle(detail && detail.num === e.num && detail.date === d.date),
-                                  onClick: () => openEntry(d.date, e.num),
+                                  ref: (el) => {
+                                    if (el) rowRefs.current[d.date + '#' + e.num] = el;
+                                  },
+                                  style: rowStyle(active && active.date === d.date && active.num === e.num),
+                                  onClick: () => jumpTo(d.date, e.num),
                                 },
                                 h('span', { style: badgeStyle }, e.tier || '?'),
                                 h('span', { style: rowTitleStyle }, e.title || ''),
@@ -1458,39 +1715,35 @@ window.__ModuleLoader__.load({
         h(
           'div',
           {
-            'data-annals-detail': '',
-            ref: detailRef,
-            onScroll: () => {
-              if (quotePos) setQuotePos(null);
-              const ui = mem.ui || (mem.ui = {});
-              ui.detailScroll = detailRef.current ? detailRef.current.scrollTop : 0;
-            },
-            style: { flex: 1, minWidth: 0, minHeight: 0, overflow: 'auto', padding: '18px 24px', boxSizing: 'border-box' },
+            'data-annals-stream': '',
+            ref: streamRef,
+            onScroll: onStreamScroll,
+            style: { flex: 1, minWidth: 0, minHeight: 0, overflow: 'auto', position: 'relative', boxSizing: 'border-box' },
           },
-          !detail
-            ? h('div', { style: { color: COLORS.dim, fontSize: 13 } }, '选一条看正文')
-            : h(
+          visibleDays.map((d) =>
+            h(
+              'div',
+              { key: d.date, 'data-annals-day': d.date },
+              h(
                 'div',
-                null,
-                h(
-                  'div',
-                  { style: { display: 'flex', alignItems: 'baseline', gap: 8, color: COLORS.dim, fontSize: 11, marginBottom: 7, lineHeight: '18px' } },
-                  h('div', null, '[' + (detail.tier || '?') + '] · ' + (detail.date || '') + ' · 第 ' + detail.num + ' 条 · ' + (detail.time || '') + (detail.project ? ' · ' + detail.project : '')),
-                  h(
-                    'button',
-                    {
-                      type: 'button',
-                      onClick: quoteWholeEntry,
-                      title: '把整条日志引用进输入框',
-                      style: { ...ghostStyle, marginLeft: 'auto', flex: 'none', minHeight: 20, padding: '0 8px', fontSize: 11, lineHeight: '18px' },
-                    },
-                    '引用整条',
-                  ),
-                ),
-                h('div', { style: { fontWeight: 600, marginBottom: 12, color: COLORS.label, fontSize: 16, lineHeight: '24px' } }, detail.title),
-                renderDetailLines(detail),
-                linksBlock(detail),
+                { style: dayHeadStyle },
+                dayLabel(d.date),
+                h('span', { style: { color: COLORS.dim, fontSize: 11, fontWeight: 400 } }, d.entries.length + ' 条'),
               ),
+              d.entries.map((e) => entryBlock(d.date, e)),
+            ),
+          ),
+          h(
+            'div',
+            { style: { padding: '14px 24px 40px', color: COLORS.dim, fontSize: 12 } },
+            streamLoading
+              ? '加载更多…'
+              : startDay + visibleDays.length >= filteredDays.length
+                ? '已经到底了'
+                : startDay > 0
+                  ? '下面还有更早的；往上滑可回到更新的日志'
+                  : '继续下滑加载更早的日志',
+          ),
         ),
         quotePos
           ? h(
@@ -1501,7 +1754,12 @@ window.__ModuleLoader__.load({
                 onClick: () => {
                   const pending = quoteRef.current;
                   if (!pending) return;
-                  applyQuote(buildQuote(pending.n1, pending.n2, pending.text));
+                  const entry = pending.date ? (fullDaysRef.current[pending.date] || []).find((x) => x.num === pending.num) : null;
+                  if (!entry) {
+                    flash('这一条还没加载完，稍后再试');
+                    return;
+                  }
+                  applyQuote(buildQuote(entry, pending.n1, pending.n2, pending.text));
                   quoteRef.current = null;
                   setQuotePos(null);
                   const sel = window.getSelection ? window.getSelection() : null;
