@@ -957,66 +957,117 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /**
+     * View 级内存缓存：会话视图切走即卸载、没有 keep-alive，靠它把数据与
+     * 筛选 / 选中 / 滚动位置带过挂载边界。key 按会话隔离。
+     */
+    const viewMemory = new Map(); // key -> { data: {version,tree,entriesByDay}|null, ui: object|null }
+    function memoryOf(key) {
+      let m = viewMemory.get(key);
+      if (!m) {
+        m = { data: null, ui: null };
+        viewMemory.set(key, m);
+      }
+      return m;
+    }
+
     /** 「annals」View：只读浏览 日志 目录（日期分组 → 条目 → 正文）。数据走 Host /annals/api。 */
     function AnnalsLogView(props) {
       const sid = props && props.sessionId ? String(props.sessionId) : '';
       // session 作用域的 slot 会注入 inputActions（官方引用入口）；不在会话里时为 undefined。
       const inputActions = props && props.inputActions ? props.inputActions : null;
       const withSid = (u) => (sid ? u + (u.indexOf('?') >= 0 ? '&' : '?') + 'session=' + encodeURIComponent(sid) : u);
-      const [tree, setTree] = React.useState(null);
-      const [entriesByDay, setEntriesByDay] = React.useState(null);
+      const mem = memoryOf(sid || '_');
+      const cached = mem.data;
+      const savedUi = mem.ui || {};
+      const [tree, setTree] = React.useState(cached ? cached.tree : null);
+      const [entriesByDay, setEntriesByDay] = React.useState(cached ? cached.entriesByDay : null);
       const [err, setErr] = React.useState('');
       const [dayErr, setDayErr] = React.useState('');
       const [loadingEntries, setLoadingEntries] = React.useState(false);
-      const [detail, setDetail] = React.useState(null);
-      const [q, setQ] = React.useState('');
-      const [searchText, setSearchText] = React.useState('');
-      const [results, setResults] = React.useState(null);
-      const [tierF, setTierF] = React.useState('');
-      const [projF, setProjF] = React.useState('');
+      const [detail, setDetail] = React.useState(savedUi.detail || null);
+      const [q, setQ] = React.useState(savedUi.q || '');
+      const [searchText, setSearchText] = React.useState(savedUi.searchText || '');
+      const [results, setResults] = React.useState(savedUi.results || null);
+      const [tierF, setTierF] = React.useState(savedUi.tierF || '');
+      const [projF, setProjF] = React.useState(savedUi.projF || '');
       const [viewH, setViewH] = React.useState(0);
       const [quotePos, setQuotePos] = React.useState(null);
       const [notice, setNotice] = React.useState('');
       const rootRef = React.useRef(null);
       const detailRef = React.useRef(null);
+      const listRef = React.useRef(null);
       const quoteRef = React.useRef(null);
+      const restoredRef = React.useRef(false);
 
+      // 一次请求拿全日期表 + 每天条目标题；带 since= 让服务端在数据没变时早返回。
+      // 有缓存时先用缓存渲染，后台校验，只有版本变了才替换 —— 不闪、不丢状态。
       React.useEffect(() => {
         let alive = true;
-        fetch(withSid('/annals/api/tree'))
+        const since = mem.data && mem.data.version ? mem.data.version : '';
+        if (!mem.data) setLoadingEntries(true);
+        fetch(withSid('/annals/api/briefs' + (since ? '?since=' + encodeURIComponent(since) : '')))
           .then((r) => r.json())
-          .then(async (data) => {
-            if (!alive) return;
-            setTree(data);
-            const days = Array.isArray(data.days) ? data.days : [];
-            if (!days.length) {
-              setEntriesByDay({});
-              return;
-            }
-            setLoadingEntries(true);
-            try {
-              const pairs = await Promise.all(
-                days.map(async (d) => {
-                  const r = await fetch(withSid('/annals/api/day?date=' + encodeURIComponent(d.date)));
-                  const payload = await r.json();
-                  if (!r.ok) throw new Error(payload.error || 'HTTP ' + r.status);
-                  return [d.date, payload.entries || []];
-                }),
-              );
-              if (alive) setEntriesByDay(Object.fromEntries(pairs));
-            } catch (e) {
-              if (alive) setDayErr(String((e && e.message) || e));
-            } finally {
-              if (alive) setLoadingEntries(false);
-            }
+          .then((payload) => {
+            if (!alive || !payload || payload.error || payload.unchanged) return;
+            const next = {
+              version: payload.version || '',
+              tree: {
+                days: Array.isArray(payload.days) ? payload.days : [],
+                projects: payload.projects || [],
+                tiers: payload.tiers || {},
+                totalEntries: payload.totalEntries || 0,
+                fileCount: payload.fileCount || 0,
+              },
+              entriesByDay: payload.entries || {},
+            };
+            mem.data = next;
+            setTree(next.tree);
+            setEntriesByDay(next.entriesByDay);
           })
           .catch((e) => {
-            if (alive) setErr(String((e && e.message) || e));
+            // 有缓存就静默降级（继续显示旧数据）；空视图才把错误摆出来。
+            if (!alive) return;
+            if (mem.data) setDayErr(String((e && e.message) || e));
+            else setErr(String((e && e.message) || e));
+          })
+          .finally(() => {
+            if (alive) setLoadingEntries(false);
           });
         return () => {
           alive = false;
         };
       }, []);
+
+      // 把筛选 / 搜索 / 选中条目写回缓存，下一次挂载原样恢复。
+      React.useEffect(() => {
+        const ui = mem.ui || (mem.ui = {});
+        ui.q = q;
+        ui.searchText = searchText;
+        ui.results = results;
+        ui.tierF = tierF;
+        ui.projF = projF;
+        ui.detail = detail;
+      }, [q, searchText, results, tierF, projF, detail]);
+
+      // 滚动位置只恢复一次：等 DOM 有了再放，不然设了也会被布局冲掉。
+      React.useEffect(() => {
+        if (restoredRef.current) return undefined;
+        const ui = mem.ui;
+        const list = listRef.current;
+        const pane = detailRef.current;
+        if (!ui || (!ui.scrollTop && !ui.detailScroll)) {
+          restoredRef.current = true;
+          return undefined;
+        }
+        if (!list && !pane) return undefined;
+        restoredRef.current = true;
+        const raf = requestAnimationFrame(() => {
+          if (list && ui.scrollTop) list.scrollTop = ui.scrollTop;
+          if (pane && ui.detailScroll) pane.scrollTop = ui.detailScroll;
+        });
+        return () => cancelAnimationFrame(raf);
+      }, [tree, entriesByDay, detail]);
 
       // 把 View 锁在所在滚动视口的高度，让左栏自己滚，右栏详情不被整页卷走。
       React.useEffect(() => {
@@ -1335,7 +1386,15 @@ window.__ModuleLoader__.load({
           ),
           h(
             'div',
-            { 'data-annals-list': '', style: { flex: 1, minHeight: 0, overflowY: 'auto', padding: '4px 10px 14px' } },
+            {
+              'data-annals-list': '',
+              ref: listRef,
+              onScroll: () => {
+                const ui = mem.ui || (mem.ui = {});
+                ui.scrollTop = listRef.current ? listRef.current.scrollTop : 0;
+              },
+              style: { flex: 1, minHeight: 0, overflowY: 'auto', padding: '4px 10px 14px' },
+            },
             q
               ? h('div', { style: { fontWeight: 600, margin: '10px 4px 8px', color: COLORS.label, fontSize: 12 } }, '搜索「' + q + '」' + (results ? ' · ' + visibleHits.length + ' 条' : ''))
               : null,
@@ -1401,7 +1460,11 @@ window.__ModuleLoader__.load({
           {
             'data-annals-detail': '',
             ref: detailRef,
-            onScroll: () => { if (quotePos) setQuotePos(null); },
+            onScroll: () => {
+              if (quotePos) setQuotePos(null);
+              const ui = mem.ui || (mem.ui = {});
+              ui.detailScroll = detailRef.current ? detailRef.current.scrollTop : 0;
+            },
             style: { flex: 1, minWidth: 0, minHeight: 0, overflow: 'auto', padding: '18px 24px', boxSizing: 'border-box' },
           },
           !detail
