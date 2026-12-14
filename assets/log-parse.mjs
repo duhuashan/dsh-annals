@@ -218,8 +218,12 @@ export function lightKinds(lines) {
  *
  * @param {string} text 日志文件全文。
  * @returns {{lines: string[], kinds: string[], entries: object[]}}
- *   entries 每项：`{ num, line, title, time, tier, project, chars, body, items, fence }`
+ *   entries 每项：`{ num, line, title, time, tier, project, chars, body, items, fence,
+ *   bodySrc, itemsSrc, fenceSrc }`
  *   —— `body` / `items` / `fence` 都是原始行（不含行尾换行）。
+ *   —— `bodySrc` / `itemsSrc` / `fenceSrc` 是同上三个数组逐项对应的**源文件行号**
+ *   （1-based）。用来把一段正文精确指回文件里的某一行，例如引用定位
+ *   `日志\2026-12\2026-12-14.md:12`。顺序与各自数组一一对应。
  */
 export function parseLog(text) {
   const lines = String(text)
@@ -262,6 +266,9 @@ export function parseLog(text) {
         body: [],
         items: [],
         fence: [],
+        bodySrc: [],
+        itemsSrc: [],
+        fenceSrc: [],
       };
       entries.push(cur);
       skipTitleLine = ts;
@@ -290,15 +297,22 @@ export function parseLog(text) {
         body: [],
         items: [],
         fence: [],
+        bodySrc: [],
+        itemsSrc: [],
+        fenceSrc: [],
       };
       entries.push(cur);
       continue;
     }
     if (!cur) continue;
-    if (k === 'body') cur.body.push(lines[i]);
-    else if (k === 'item') cur.items.push(lines[i]);
-    else if (k === 'fence' || k === 'fenceInner') cur.fence.push(lines[i]);
-    else if (k === 'unclassified' && cur.fmt === 'v3' && lines[i].trim() !== '') cur.body.push(lines[i]); // v3 自由正文
+    if (k === 'body') { cur.body.push(lines[i]); cur.bodySrc.push(i + 1); }
+    else if (k === 'item') { cur.items.push(lines[i]); cur.itemsSrc.push(i + 1); }
+    else if (k === 'fence' || k === 'fenceInner') { cur.fence.push(lines[i]); cur.fenceSrc.push(i + 1); }
+    else if (k === 'unclassified' && cur.fmt === 'v3' && lines[i].trim() !== '') {
+      // v3 自由正文
+      cur.body.push(lines[i]);
+      cur.bodySrc.push(i + 1);
+    }
     // blank / date / 非 v3 的 unclassified：不属于任何条目的内容，不计入。
   }
 

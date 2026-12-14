@@ -2,6 +2,18 @@
 
 本文件记录 dsh-annals 的主要版本变更。格式参考 Keep a Changelog，版本遵循语义化。
 
+## [0.9.10] — 2026-12-14
+
+日志 View 支持「选中即引用」：圈行号、走官方 `inputActions.insertQuote` 送进对话输入框。
+
+### 新增
+- `/annals/api/entry` 增 `file`、`line`（条目头行号）、`bodyLines`、`itemLines`（逐行 `{ n, text }`，`n` 为源文件 1-based 行号）；解析层（`assets/log-parse.mjs`）记录 `bodySrc/itemsSrc/fenceSrc`，`loadLogs` 透传。无逐行数据的旧 Host 返回空数组，客户端退回整段渲染。
+- `annals` View 详情正文按源行逐行渲染（`data-annals-line`）：选中文字后浮出「引用」按钮，点一下把 `日志\YYYY-MM\YYYY-MM-DD.md:N-M · 第 K 条` 加选中原文交给 `insertQuote`；头部另有「引用整条」。输入框不可写（`insertQuote` 返回 false）时复制到剪贴板并提示。
+- 选择来自会话作用域的 `inputActions` 标准属性；不在会话里打开时不显示引用入口，不报错。
+
+### 兼容
+- 新增字段全为增量，`build-index`/`query`/`links`/`migrate` 与既有 `/annals/api` 响应形状不受影响。
+
 ## [0.9.9] — 2026-12-13
 
 按「会话所属工作区」解析日志目录，修 Web「日志」分页空白。
