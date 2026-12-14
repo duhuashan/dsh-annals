@@ -972,6 +972,9 @@ window.__ModuleLoader__.load({
       const [results, setResults] = React.useState(null);
       const [tierF, setTierF] = React.useState('');
       const [projF, setProjF] = React.useState('');
+      const [viewH, setViewH] = React.useState(0);
+      const rootRef = React.useRef(null);
+      const detailRef = React.useRef(null);
 
       React.useEffect(() => {
         let alive = true;
@@ -1009,6 +1012,36 @@ window.__ModuleLoader__.load({
           alive = false;
         };
       }, []);
+
+      // 把 View 锁在所在滚动视口的高度，让左栏自己滚，右栏详情不被整页卷走。
+      React.useEffect(() => {
+        const el = rootRef.current;
+        if (!el) return undefined;
+        let p = el.parentElement;
+        while (p && p !== document.body) {
+          const s = window.getComputedStyle(p);
+          if (s.overflowY === 'auto' || s.overflowY === 'scroll') break;
+          p = p.parentElement;
+        }
+        if (!p || p === document.body) return undefined;
+        const apply = () => {
+          const seat = p.querySelector('[class*="composerSeat"]');
+          const seatH = seat ? seat.getBoundingClientRect().height : 0;
+          if (p.clientHeight > 0) setViewH(Math.max(0, p.clientHeight - seatH));
+        };
+        apply();
+        const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(apply) : null;
+        if (ro) ro.observe(p);
+        window.addEventListener('resize', apply);
+        return () => {
+          if (ro) ro.disconnect();
+          window.removeEventListener('resize', apply);
+        };
+      }, [tree]);
+
+      React.useEffect(() => {
+        if (detailRef.current) detailRef.current.scrollTop = 0;
+      }, [detail]);
 
       const openEntry = (d, n) => {
         fetch(withSid('/annals/api/entry?date=' + encodeURIComponent(d) + '&num=' + n))
@@ -1117,7 +1150,7 @@ window.__ModuleLoader__.load({
 
       return h(
         'div',
-        { 'data-annals-view': '', style: { display: 'flex', height: '100%', minHeight: 0, isolation: 'isolate' } },
+        { 'data-annals-view': '', ref: rootRef, style: { display: 'flex', height: viewH || '100%', minHeight: 0, overflow: 'hidden', isolation: 'isolate' } },
         h(
           'div',
           {
@@ -1233,7 +1266,7 @@ window.__ModuleLoader__.load({
         ),
         h(
           'div',
-          { 'data-annals-detail': '', style: { flex: 1, minWidth: 0, minHeight: 0, overflow: 'auto', padding: '18px 24px', boxSizing: 'border-box' } },
+          { 'data-annals-detail': '', ref: detailRef, style: { flex: 1, minWidth: 0, minHeight: 0, overflow: 'auto', padding: '18px 24px', boxSizing: 'border-box' } },
           !detail
             ? h('div', { style: { color: COLORS.dim, fontSize: 13 } }, '选一条看正文')
             : h(
