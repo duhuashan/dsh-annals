@@ -1190,7 +1190,7 @@ window.__ModuleLoader__.load({
                       value: projF,
                       onChange: (ev) => setProjF(ev.currentTarget.value),
                       title: '按项目筛选',
-                      style: { marginLeft: 'auto', minWidth: 88, padding: '2px 4px', borderRadius: 6, border: '1px solid ' + COLORS.line, background: 'transparent', color: COLORS.dim, fontSize: 12 },
+                      style: { marginLeft: 'auto', minWidth: 88, padding: '2px 4px', borderRadius: 6, border: '1px solid ' + COLORS.line, background: 'var(--dsw-alias-bg-layer-1)', color: COLORS.dim, fontSize: 12 },
                     },
                     h('option', { value: '' }, '项目 ▾'),
                     tree.projects.map((p) => {
