@@ -960,6 +960,8 @@ window.__ModuleLoader__.load({
     /** 「annals」View：只读浏览 日志 目录（日期分组 → 条目 → 正文）。数据走 Host /annals/api。 */
     function AnnalsLogView(props) {
       const sid = props && props.sessionId ? String(props.sessionId) : '';
+      // session 作用域的 slot 会注入 inputActions（官方引用入口）；不在会话里时为 undefined。
+      const inputActions = props && props.inputActions ? props.inputActions : null;
       const withSid = (u) => (sid ? u + (u.indexOf('?') >= 0 ? '&' : '?') + 'session=' + encodeURIComponent(sid) : u);
       const [tree, setTree] = React.useState(null);
       const [entriesByDay, setEntriesByDay] = React.useState(null);
@@ -973,8 +975,11 @@ window.__ModuleLoader__.load({
       const [tierF, setTierF] = React.useState('');
       const [projF, setProjF] = React.useState('');
       const [viewH, setViewH] = React.useState(0);
+      const [quotePos, setQuotePos] = React.useState(null);
+      const [notice, setNotice] = React.useState('');
       const rootRef = React.useRef(null);
       const detailRef = React.useRef(null);
+      const quoteRef = React.useRef(null);
 
       React.useEffect(() => {
         let alive = true;
@@ -1063,6 +1068,133 @@ window.__ModuleLoader__.load({
       };
       const openHit = (hit) => openEntry(hit.date, hit.num);
 
+      /** 从 DOM 节点向上找渲染行的源行号（data-annals-line）。 */
+      const nodeLine = (node) => {
+        let el = node && node.nodeType === 1 ? node : (node && node.parentElement) || null;
+        while (el && el !== detailRef.current) {
+          const n = el.getAttribute ? el.getAttribute('data-annals-line') : null;
+          if (n) return Number(n) || 0;
+          el = el.parentElement;
+        }
+        return 0;
+      };
+      /** 拼一条引用：定位串（日志\…md:行号）+ 条目锚点 + 选中文字。summary 只给输入框显示。 */
+      const buildQuote = (n1, n2, body) => {
+        const rel = detail && detail.file ? '日志\\' + String(detail.file).replace(/\//g, '\\') : '日志';
+        const span = n1 && n2 && n2 !== n1 ? n1 + '-' + n2 : String(n1 || '');
+        const loc = rel + (span ? ':' + span : '');
+        const num = detail ? detail.num : '?';
+        const text = String(body || '').replace(/\r\n?/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+        return {
+          text: loc + ' · 第 ' + num + ' 条' + (text ? '\n' + text : ''),
+          summary: {
+            label: '日志 第 ' + num + ' 条',
+            title: rel,
+            detail: '行 ' + (span || '?'),
+            body: text || '（整条）',
+          },
+        };
+      };
+      const flash = (msg) => {
+        setNotice(msg);
+        window.setTimeout(() => setNotice(''), 2200);
+      };
+      const applyQuote = (q) => {
+        if (inputActions && typeof inputActions.insertQuote === 'function' && inputActions.insertQuote(q.text, q.summary)) {
+          flash('已插入输入框');
+          return;
+        }
+        // 输入框繁忙/会话不可写时 insertQuote 返回 false：退回剪贴板，至少不白点。
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(q.text);
+          flash('输入框当前不可用，引用已复制');
+        } catch {
+          flash('引用失败：输入框不可用');
+        }
+      };
+      const quoteWholeEntry = () => {
+        if (!detail) return;
+        const rows = [];
+        (Array.isArray(detail.bodyLines) ? detail.bodyLines : []).forEach((x) => {
+          if (x && x.n) rows.push({ n: x.n, text: String(x.text).trim() });
+        });
+        (Array.isArray(detail.itemLines) ? detail.itemLines : []).forEach((x) => {
+          if (x && x.n) rows.push({ n: x.n, text: '- ' + String(x.text).replace(/^\s*-\s*/, '').trim() });
+        });
+        rows.sort((a, b) => a.n - b.n);
+        const body = rows.filter((x) => x.text !== '' && x.text !== '- ').map((x) => x.text).join('\n');
+        const n1 = detail.line || (rows[0] ? rows[0].n : 0);
+        const n2 = rows.length ? rows[rows.length - 1].n : n1;
+        applyQuote(buildQuote(n1, n2, body));
+      };
+      const renderDetailLines = (d) => {
+        const bodyRows = (Array.isArray(d.bodyLines) ? d.bodyLines : [])
+          .filter((x) => x && x.n > 0)
+          .map((x) => ({ n: x.n, text: String(x.text).trim() }))
+          .filter((x) => x.text !== '');
+        const itemRows = (Array.isArray(d.itemLines) ? d.itemLines : [])
+          .filter((x) => x && x.n > 0)
+          .map((x) => ({ n: x.n, text: String(x.text).replace(/^\s*-\s*/, '').trim() }))
+          .filter((x) => x.text !== '');
+        if (!bodyRows.length && !itemRows.length) {
+          // 逐行数据缺失（旧 Host）时退回整段渲染：能看，但没法按行引用。
+          return h(
+            'pre',
+            { style: { whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 13, lineHeight: '1.75', color: COLORS.label, fontFamily: 'inherit', margin: 0 } },
+            bodyText(d) + (d.items && d.items.length ? (bodyText(d) ? '\n\n' : '') + d.items.map((x) => '- ' + itemText(x)).join('\n') : ''),
+          );
+        }
+        const row = (n, text, isItem, key) =>
+          h(
+            'div',
+            { key, 'data-annals-line': n, style: { whiteSpace: 'pre-wrap', wordBreak: 'break-word' } },
+            isItem ? '- ' + text : text,
+          );
+        const out = bodyRows.map((x, i) => row(x.n, x.text, false, 'b' + x.n + '-' + i));
+        itemRows.forEach((x, i) => {
+          if (i === 0 && bodyRows.length) out.push(h('div', { key: 'gap', style: { height: 8 } }));
+          out.push(row(x.n, x.text, true, 'i' + x.n + '-' + i));
+        });
+        return h('div', { style: { fontSize: 13, lineHeight: '1.75', color: COLORS.label } }, out);
+      };
+      // 选中详情里的文字后浮出「引用」按钮；按钮位置相对本 View 根容器，不用 fixed。
+      React.useEffect(() => {
+        const onSelectionChange = () => {
+          const sel = window.getSelection ? window.getSelection() : null;
+          const detailEl = detailRef.current;
+          if (!sel || sel.rangeCount === 0 || sel.isCollapsed || !detailEl) {
+            quoteRef.current = null;
+            setQuotePos(null);
+            return;
+          }
+          const range = sel.getRangeAt(0);
+          const text = String(sel.toString() || '').trim();
+          if (!text || !detailEl.contains(range.commonAncestorContainer)) {
+            quoteRef.current = null;
+            setQuotePos(null);
+            return;
+          }
+          const root = rootRef.current;
+          const rect = range.getBoundingClientRect();
+          if (!root || !rect || (rect.width === 0 && rect.height === 0)) {
+            setQuotePos(null);
+            return;
+          }
+          const rr = root.getBoundingClientRect();
+          let n1 = nodeLine(range.startContainer);
+          let n2 = nodeLine(range.endContainer);
+          if (!n1) n1 = detail && detail.line ? detail.line : 0;
+          if (!n2) n2 = n1;
+          if (n2 < n1) { const t = n1; n1 = n2; n2 = t; }
+          const x = Math.max(10, Math.min(rect.left - rr.left + rect.width / 2, rr.width - 10));
+          const y = Math.min(rect.bottom - rr.top + 8, rr.height - 36);
+          quoteRef.current = { text, n1, n2 };
+          setQuotePos({ x, y });
+        };
+        document.addEventListener('selectionchange', onSelectionChange);
+        return () => document.removeEventListener('selectionchange', onSelectionChange);
+      }, [detail]);
+
       const box = { padding: '12px 16px', height: '100%', overflow: 'auto', boxSizing: 'border-box' };
       const hoverBg = 'var(--dsw-alias-interactive-hover, rgba(255,255,255,.06))';
       const chipStyle = (on) => ({
@@ -1150,7 +1282,7 @@ window.__ModuleLoader__.load({
 
       return h(
         'div',
-        { 'data-annals-view': '', ref: rootRef, style: { display: 'flex', height: viewH || '100%', minHeight: 0, overflow: 'hidden', isolation: 'isolate' } },
+        { 'data-annals-view': '', ref: rootRef, style: { position: 'relative', display: 'flex', height: viewH || '100%', minHeight: 0, overflow: 'hidden', isolation: 'isolate' } },
         h(
           'div',
           {
@@ -1266,7 +1398,12 @@ window.__ModuleLoader__.load({
         ),
         h(
           'div',
-          { 'data-annals-detail': '', ref: detailRef, style: { flex: 1, minWidth: 0, minHeight: 0, overflow: 'auto', padding: '18px 24px', boxSizing: 'border-box' } },
+          {
+            'data-annals-detail': '',
+            ref: detailRef,
+            onScroll: () => { if (quotePos) setQuotePos(null); },
+            style: { flex: 1, minWidth: 0, minHeight: 0, overflow: 'auto', padding: '18px 24px', boxSizing: 'border-box' },
+          },
           !detail
             ? h('div', { style: { color: COLORS.dim, fontSize: 13 } }, '选一条看正文')
             : h(
@@ -1274,29 +1411,66 @@ window.__ModuleLoader__.load({
                 null,
                 h(
                   'div',
-                  { style: { color: COLORS.dim, fontSize: 11, marginBottom: 7, lineHeight: '18px' } },
-                  '[' + (detail.tier || '?') + '] · ' + (detail.date || '') + ' · 第 ' + detail.num + ' 条 · ' + (detail.time || '') + (detail.project ? ' · ' + detail.project : ''),
+                  { style: { display: 'flex', alignItems: 'baseline', gap: 8, color: COLORS.dim, fontSize: 11, marginBottom: 7, lineHeight: '18px' } },
+                  h('div', null, '[' + (detail.tier || '?') + '] · ' + (detail.date || '') + ' · 第 ' + detail.num + ' 条 · ' + (detail.time || '') + (detail.project ? ' · ' + detail.project : '')),
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      onClick: quoteWholeEntry,
+                      title: '把整条日志引用进输入框',
+                      style: { ...ghostStyle, marginLeft: 'auto', flex: 'none', minHeight: 20, padding: '0 8px', fontSize: 11, lineHeight: '18px' },
+                    },
+                    '引用整条',
+                  ),
                 ),
                 h('div', { style: { fontWeight: 600, marginBottom: 12, color: COLORS.label, fontSize: 16, lineHeight: '24px' } }, detail.title),
-                h(
-                  'pre',
-                  {
-                    style: {
-                      whiteSpace: 'pre-wrap',
-                      wordBreak: 'break-word',
-                      fontSize: 13,
-                      lineHeight: '1.75',
-                      color: COLORS.label,
-                      fontFamily: 'inherit',
-                      margin: 0,
-                    },
-                  },
-                  bodyText(detail) +
-                    (detail.items && detail.items.length ? (bodyText(detail) ? '\n\n' : '') + detail.items.map((x) => '- ' + itemText(x)).join('\n') : ''),
-                ),
+                renderDetailLines(detail),
                 linksBlock(detail),
               ),
         ),
+        quotePos
+          ? h(
+              'button',
+              {
+                type: 'button',
+                onMouseDown: (ev) => { ev.preventDefault(); },
+                onClick: () => {
+                  const pending = quoteRef.current;
+                  if (!pending) return;
+                  applyQuote(buildQuote(pending.n1, pending.n2, pending.text));
+                  quoteRef.current = null;
+                  setQuotePos(null);
+                  const sel = window.getSelection ? window.getSelection() : null;
+                  try { if (sel) sel.removeAllRanges(); } catch { /* 忽略 */ }
+                },
+                style: {
+                  position: 'absolute',
+                  left: quotePos.x,
+                  top: quotePos.y,
+                  transform: 'translateX(-50%)',
+                  zIndex: 6,
+                  minHeight: 24,
+                  padding: '0 10px',
+                  borderRadius: 12,
+                  border: '1px solid ' + COLORS.line,
+                  background: 'var(--dsw-alias-bg-layer-1, #202020)',
+                  color: COLORS.label,
+                  fontSize: 12,
+                  cursor: 'pointer',
+                  boxShadow: '0 2px 8px rgba(0,0,0,.28)',
+                },
+              },
+              '引用',
+            )
+          : null,
+        notice
+          ? h(
+              'div',
+              { style: { position: 'absolute', right: 16, bottom: 12, zIndex: 7, padding: '4px 10px', borderRadius: 6, background: 'rgba(0,0,0,.72)', color: '#fff', fontSize: 12, pointerEvents: 'none' } },
+              notice,
+            )
+          : null,
       );
     }
 
