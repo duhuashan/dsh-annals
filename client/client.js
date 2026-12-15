@@ -119,6 +119,28 @@ window.__ModuleLoader__.load({
       warn: '#d9a400',
     };
 
+    /**
+     * annals 视图的 DESIGN.md 皮肤：浅色用原文浅色 token，深色按原文的
+     * surface-dark 家族派生（DESIGN.md 没有给出完整深色字阶）。
+     * 只给 AnnalsLogView 用，设置页继续用上面的 COLORS（宿主的 --dsw-* 变量）。
+     */
+    const ANNALS_PALETTES = {
+      light: {
+        canvas: '#faf9f5', surfaceSoft: '#f5f0e8', surfaceCard: '#efe9de', surfaceStrong: '#e8e0d2',
+        label: '#141413', body: '#3d3d3a', strong: '#252523', dim: '#6c6a64', dimSoft: '#8e8b82',
+        line: '#e6dfd8', lineSoft: '#ebe6df', accent: '#cc785c', accentActive: '#a9583e', onAccent: '#ffffff',
+        danger: '#c64545', warn: '#d4a017',
+      },
+      dark: {
+        canvas: '#181715', surfaceSoft: '#1f1e1b', surfaceCard: '#252320', surfaceStrong: '#302c27',
+        label: '#faf9f5', body: '#d8d3c8', strong: '#faf9f5', dim: '#a09d96', dimSoft: '#807c73',
+        line: '#39352f', lineSoft: '#282521', accent: '#cc785c', accentActive: '#e09a82', onAccent: '#ffffff',
+        danger: '#e58b8b', warn: '#e0b24c',
+      },
+    };
+    const ANNALS_FONT_SERIF = '"Copernicus","Tiempos Headline","Noto Serif SC",Georgia,"Songti SC",serif';
+    const ANNALS_FONT_SANS = '"StyreneB","Inter","Noto Sans SC","Microsoft YaHei",sans-serif';
+
     const rowStyle = {
       display: 'flex',
       alignItems: 'flex-start',
@@ -973,6 +995,11 @@ window.__ModuleLoader__.load({
 
     /** 「annals」View：只读浏览 日志 目录（日期分组 → 条目 → 正文）。数据走 Host /annals/api。 */
     function AnnalsLogView(props) {
+      // 跟随宿主明暗：只看 active.colorScheme，不判断 preference / 主题 id。
+      const colorScheme = typeof props.useTheme === 'function'
+        ? props.useTheme((s) => (s && s.active ? s.active.colorScheme : 'dark'))
+        : 'dark';
+      const COLORS = ANNALS_PALETTES[colorScheme === 'light' ? 'light' : 'dark'];
       const sid = props && props.sessionId ? String(props.sessionId) : '';
       // session 作用域的 slot 会注入 inputActions（官方引用入口）；不在会话里时为 undefined。
       const inputActions = props && props.inputActions ? props.inputActions : null;
@@ -1325,7 +1352,7 @@ window.__ModuleLoader__.load({
           // 逐行数据缺失（旧 Host）时退回整段渲染：能看，但没法按行引用。
           return h(
             'pre',
-            { style: { whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 13, lineHeight: '1.75', color: COLORS.label, fontFamily: 'inherit', margin: 0 } },
+            { style: { whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 16, lineHeight: 1.55, color: COLORS.body, fontFamily: ANNALS_FONT_SANS, margin: 0 } },
             bodyText(d) + (d.items && d.items.length ? (bodyText(d) ? '\n\n' : '') + d.items.map((x) => '- ' + itemText(x)).join('\n') : ''),
           );
         }
@@ -1333,14 +1360,14 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { key, 'data-annals-line': n, style: { whiteSpace: 'pre-wrap', wordBreak: 'break-word' } },
-            isItem ? '- ' + text : text,
+            isItem ? '— ' + text : text,
           );
         const out = bodyRows.map((x, i) => row(x.n, x.text, false, 'b' + x.n + '-' + i));
         itemRows.forEach((x, i) => {
           if (i === 0 && bodyRows.length) out.push(h('div', { key: 'gap', style: { height: 8 } }));
           out.push(row(x.n, x.text, true, 'i' + x.n + '-' + i));
         });
-        return h('div', { style: { fontSize: 13, lineHeight: '1.75', color: COLORS.label } }, out);
+        return h('div', { style: { fontSize: 16, lineHeight: 1.55, color: COLORS.body, fontFamily: ANNALS_FONT_SANS } }, out);
       };
       // 选中流式内容里的文字后浮出「引用」按钮；定位到选中文本所属的条目块。
       React.useEffect(() => {
@@ -1428,17 +1455,17 @@ window.__ModuleLoader__.load({
         if (!ref || fullDays[ref.date]) jumpRef.current = '';
       }, [fullDays, windowDays, active, tree, startDay]);
 
-      const box = { padding: '12px 16px', height: '100%', overflow: 'auto', boxSizing: 'border-box' };
-      const hoverBg = 'var(--dsw-alias-interactive-hover, rgba(255,255,255,.06))';
+      const box = { padding: '16px 24px', height: '100%', overflow: 'auto', boxSizing: 'border-box', background: COLORS.canvas, color: COLORS.label, fontFamily: ANNALS_FONT_SANS };
       const chipStyle = (on) => ({
-        minWidth: 28,
-        padding: '2px 8px',
-        borderRadius: 6,
-        border: '1px solid ' + COLORS.line,
-        background: on ? hoverBg : 'transparent',
+        padding: '8px 14px',
+        borderRadius: 8,
+        border: '1px solid transparent',
+        background: on ? COLORS.surfaceCard : 'transparent',
         color: on ? COLORS.label : COLORS.dim,
-        fontSize: 12,
-        lineHeight: '18px',
+        fontSize: 14,
+        lineHeight: 1.4,
+        fontWeight: 500,
+        fontFamily: 'inherit',
         cursor: 'pointer',
       });
       const badgeStyle = {
@@ -1446,27 +1473,28 @@ window.__ModuleLoader__.load({
         alignItems: 'center',
         justifyContent: 'center',
         flex: 'none',
-        minWidth: 18,
-        height: 18,
-        padding: '0 4px',
-        borderRadius: 4,
+        minWidth: 22,
+        padding: '2px 8px',
+        borderRadius: 999,
         border: '1px solid ' + COLORS.line,
+        background: COLORS.surfaceCard,
         color: COLORS.dim,
-        fontSize: 10,
-        lineHeight: '16px',
+        fontSize: 11,
+        lineHeight: 1.3,
         fontWeight: 600,
       };
       const rowStyle = (isActive) => ({
         display: 'flex',
         alignItems: 'baseline',
-        gap: 6,
-        padding: '5px 8px',
+        gap: 8,
+        padding: '7px 10px',
         cursor: 'pointer',
-        borderRadius: 6,
-        background: isActive ? hoverBg : 'transparent',
-        color: COLORS.label,
-        fontSize: 13,
-        lineHeight: '20px',
+        borderRadius: 8,
+        background: isActive ? COLORS.surfaceCard : 'transparent',
+        color: isActive ? COLORS.label : COLORS.body,
+        boxShadow: isActive ? 'inset 3px 0 0 ' + COLORS.accent : 'none',
+        fontSize: 14,
+        lineHeight: 1.4,
         minWidth: 0,
       });
       const rowTitleStyle = { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
@@ -1482,14 +1510,17 @@ window.__ModuleLoader__.load({
         zIndex: 2,
         display: 'flex',
         alignItems: 'baseline',
-        gap: 8,
+        gap: 10,
         margin: 0,
-        padding: '10px 24px 6px',
-        background: 'var(--dsw-alias-bg-layer-1, #1b1b1b)',
+        padding: '14px 32px 10px',
+        background: COLORS.canvas,
         borderBottom: '1px solid ' + COLORS.line,
         color: COLORS.label,
-        fontSize: 12,
-        fontWeight: 600,
+        fontSize: 22,
+        fontWeight: 400,
+        lineHeight: 1.3,
+        letterSpacing: '-0.3px',
+        fontFamily: ANNALS_FONT_SERIF,
       };
       // 解析层保留原始行（含缩进与 "- " 前缀），展示前去掉这些骨架标记。
       const bodyText = (d) => {
@@ -1506,7 +1537,7 @@ window.__ModuleLoader__.load({
         if (!rows.length) return null;
         return h(
           'div',
-          { style: { marginTop: 14, paddingTop: 10, borderTop: '1px solid ' + COLORS.line, fontSize: 12, color: COLORS.dim, lineHeight: '19px' } },
+          { style: { marginTop: 14, paddingTop: 10, borderTop: '1px solid ' + COLORS.line, fontSize: 13, color: COLORS.dim, lineHeight: 1.7 } },
           rows.map((t, i) => h('div', { key: i }, t)),
         );
       };
@@ -1539,7 +1570,7 @@ window.__ModuleLoader__.load({
         const showBody = !!(full && bodyKeys.has(key));
         // 没展开正文时先撑出估算高度，等 IntersectionObserver 把块换进视口再渲染。
         const estHeight = full
-          ? (full.bodyLines || []).length * 23 + (full.itemLines || []).length * 23 + 12
+          ? (full.bodyLines || []).length * 25 + (full.itemLines || []).length * 25 + 16
           : 40;
         return h(
           'div',
@@ -1547,14 +1578,15 @@ window.__ModuleLoader__.load({
             key,
             'data-annals-entry': key,
             style: {
-              padding: '14px 24px 16px',
-              borderBottom: '1px solid ' + COLORS.line,
-              background: isActive ? 'rgba(255,255,255,.035)' : 'transparent',
+              padding: '24px 36px 26px',
+              borderBottom: '1px solid ' + COLORS.lineSoft,
+              background: isActive ? COLORS.surfaceSoft : 'transparent',
+              boxShadow: isActive ? 'inset 3px 0 0 ' + COLORS.accent : 'none',
             },
           },
           h(
             'div',
-            { style: { display: 'flex', alignItems: 'baseline', gap: 8, color: COLORS.dim, fontSize: 11, lineHeight: '18px', marginBottom: 6 } },
+            { style: { display: 'flex', alignItems: 'center', gap: 9, color: COLORS.dim, fontSize: 13, lineHeight: 1.4, marginBottom: 10 } },
             h('span', { style: badgeStyle }, e.tier || '?'),
             h('span', null, '第 ' + e.num + ' 条'),
             e.time ? h('span', null, String(e.time)) : null,
@@ -1566,17 +1598,17 @@ window.__ModuleLoader__.load({
                 onClick: () => quoteWholeEntry(full),
                 disabled: !full,
                 title: full ? '把整条日志引用进输入框' : '正文还在加载',
-                style: { ...ghostStyle, marginLeft: 'auto', flex: 'none', minHeight: 20, padding: '0 8px', fontSize: 11, lineHeight: '18px', opacity: full ? 1 : 0.45 },
+                style: { marginLeft: 'auto', flex: 'none', padding: '7px 14px', borderRadius: 8, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.label, fontSize: 14, fontWeight: 500, lineHeight: 1.4, fontFamily: 'inherit', cursor: full ? 'pointer' : 'default', opacity: full ? 1 : 0.45 },
               },
               '引用整条',
             ),
           ),
-          h('div', { style: { fontWeight: 600, marginBottom: 10, color: COLORS.label, fontSize: 15, lineHeight: '23px' } }, e.title || ''),
+          h('div', { style: { fontFamily: ANNALS_FONT_SERIF, fontWeight: 400, marginBottom: 12, color: COLORS.label, fontSize: 30, lineHeight: 1.2, letterSpacing: '-0.4px' } }, e.title || ''),
             showBody
               ? renderDetailLines(full)
               : h('div', {
                   'data-annals-placeholder': '',
-                  style: { minHeight: estHeight, color: COLORS.dim, fontSize: 12 },
+                  style: { minHeight: estHeight, color: COLORS.dimSoft, fontSize: 14 },
                 }, full ? '' : '正文加载中…'),
             showBody ? linksBlock(full) : null,
         );
@@ -1584,7 +1616,7 @@ window.__ModuleLoader__.load({
 
       return h(
         'div',
-        { 'data-annals-view': '', ref: rootRef, style: { position: 'relative', display: 'flex', height: viewH || '100%', minHeight: 0, overflow: 'hidden', isolation: 'isolate' } },
+        { 'data-annals-view': '', 'data-annals-theme': colorScheme, ref: rootRef, style: { position: 'relative', display: 'flex', height: viewH || '100%', minHeight: 0, overflow: 'hidden', isolation: 'isolate', background: COLORS.canvas, color: COLORS.label, fontFamily: ANNALS_FONT_SANS, colorScheme } },
         h(
           'div',
           {
@@ -1592,6 +1624,7 @@ window.__ModuleLoader__.load({
               width: 340,
               flex: '0 0 340px',
               borderRight: '1px solid ' + COLORS.line,
+              background: COLORS.surfaceSoft,
               display: 'flex',
               flexDirection: 'column',
               minWidth: 0,
@@ -1601,7 +1634,7 @@ window.__ModuleLoader__.load({
           },
           h(
             'div',
-            { style: { flex: 'none', padding: '12px 12px 8px', borderBottom: '1px solid ' + COLORS.line } },
+            { style: { flex: 'none', padding: '18px 16px 14px', borderBottom: '1px solid ' + COLORS.lineSoft } },
             h('input', {
               value: searchText,
               placeholder: '搜索日志…（回车）',
@@ -1609,11 +1642,11 @@ window.__ModuleLoader__.load({
               onKeyDown: (ev) => {
                 if (ev.key === 'Enter') doSearch(ev.currentTarget.value);
               },
-              style: { width: '100%', boxSizing: 'border-box', padding: '5px 8px', borderRadius: 6, border: '1px solid ' + COLORS.line, background: 'transparent', color: COLORS.label, fontSize: 13, outline: 'none' },
+              style: { width: '100%', boxSizing: 'border-box', padding: '10px 14px', borderRadius: 8, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.label, fontSize: 14, lineHeight: 1.4, outline: 'none' },
             }),
             h(
               'div',
-              { style: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 8 } },
+              { style: { display: 'flex', alignItems: 'center', gap: 3, marginTop: 12 } },
               ['', 'A', 'B', 'C'].map((t) =>
                 h('button', { key: 'tier' + t, type: 'button', onClick: () => setTierF(t), style: chipStyle(tierF === t) }, t === '' ? '全档' : t),
               ),
@@ -1624,7 +1657,7 @@ window.__ModuleLoader__.load({
                       value: projF,
                       onChange: (ev) => setProjF(ev.currentTarget.value),
                       title: '按项目筛选',
-                      style: { marginLeft: 'auto', minWidth: 88, padding: '2px 4px', borderRadius: 6, border: '1px solid ' + COLORS.line, background: 'var(--dsw-alias-bg-layer-1)', color: COLORS.dim, fontSize: 12 },
+                      style: { marginLeft: 'auto', minWidth: 88, padding: '6px 10px', borderRadius: 8, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.dim, fontSize: 13, lineHeight: 1.4 },
                     },
                     h('option', { value: '' }, '项目 ▾'),
                     tree.projects.map((p) => {
@@ -1644,7 +1677,7 @@ window.__ModuleLoader__.load({
                 const ui = mem.ui || (mem.ui = {});
                 ui.scrollTop = listRef.current ? listRef.current.scrollTop : 0;
               },
-              style: { flex: 1, minHeight: 0, overflowY: 'auto', padding: '4px 10px 14px' },
+              style: { flex: 1, minHeight: 0, overflowY: 'auto', padding: '2px 12px 12px' },
             },
             q
               ? h('div', { style: { fontWeight: 600, margin: '10px 4px 8px', color: COLORS.label, fontSize: 12 } }, '搜索「' + q + '」' + (results ? ' · ' + visibleHits.length + ' 条' : ''))
@@ -1668,7 +1701,7 @@ window.__ModuleLoader__.load({
                         'div',
                         { style: { minWidth: 0 } },
                         h('div', { style: rowTitleStyle }, hit.title || ''),
-                        h('div', { style: { color: COLORS.dim, fontSize: 11, lineHeight: '17px' } }, hit.date + ' · 第 ' + hit.num + ' 条' + (hit.snippet ? ' · ' + hit.snippet : '')),
+                        h('div', { style: { color: COLORS.dim, fontSize: 12, lineHeight: 1.5 } }, hit.date + ' · 第 ' + hit.num + ' 条' + (hit.snippet ? ' · ' + hit.snippet : '')),
                       ),
                     ),
                   )
@@ -1684,13 +1717,13 @@ window.__ModuleLoader__.load({
                           { key: d.date, 'data-annals-day': d.date },
                           h(
                             'div',
-                            { style: { display: 'flex', alignItems: 'baseline', gap: 8, margin: '14px 4px 4px', color: COLORS.label, fontSize: 12, fontWeight: 600 } },
+                            { style: { display: 'flex', alignItems: 'center', gap: 8, margin: '18px 4px 6px', color: COLORS.dim, fontSize: 12, fontWeight: 500, letterSpacing: '1.2px' } },
                             dayLabel(d.date),
-                            h('span', { style: { color: COLORS.dim, fontSize: 11, fontWeight: 400 } }, d.entries.length + ' 条'),
+                            h('span', { style: { color: COLORS.dimSoft, fontSize: 12, fontWeight: 400, letterSpacing: 0 } }, d.entries.length + ' 条'),
                           ),
                           h(
                             'div',
-                            { style: { marginLeft: 8, paddingLeft: 12, borderLeft: '1px solid ' + COLORS.line } },
+                            { style: { marginLeft: 0, paddingLeft: 0 } },
                             d.entries.map((e) =>
                               h(
                                 'div',
@@ -1718,7 +1751,7 @@ window.__ModuleLoader__.load({
             'data-annals-stream': '',
             ref: streamRef,
             onScroll: onStreamScroll,
-            style: { flex: 1, minWidth: 0, minHeight: 0, overflow: 'auto', position: 'relative', boxSizing: 'border-box' },
+            style: { flex: 1, minWidth: 0, minHeight: 0, overflow: 'auto', position: 'relative', boxSizing: 'border-box', background: COLORS.canvas },
           },
           visibleDays.map((d) =>
             h(
@@ -1728,14 +1761,14 @@ window.__ModuleLoader__.load({
                 'div',
                 { style: dayHeadStyle },
                 dayLabel(d.date),
-                h('span', { style: { color: COLORS.dim, fontSize: 11, fontWeight: 400 } }, d.entries.length + ' 条'),
+                h('span', { style: { color: COLORS.dim, fontSize: 12, fontWeight: 400, fontFamily: ANNALS_FONT_SANS, letterSpacing: 0 } }, d.entries.length + ' 条'),
               ),
               d.entries.map((e) => entryBlock(d.date, e)),
             ),
           ),
           h(
             'div',
-            { style: { padding: '14px 24px 40px', color: COLORS.dim, fontSize: 12 } },
+            { style: { padding: '18px 32px 48px', color: COLORS.dimSoft, fontSize: 12, borderTop: '1px solid ' + COLORS.lineSoft } },
             streamLoading
               ? '加载更多…'
               : startDay + visibleDays.length >= filteredDays.length
@@ -1771,13 +1804,16 @@ window.__ModuleLoader__.load({
                   top: quotePos.y,
                   transform: 'translateX(-50%)',
                   zIndex: 6,
-                  minHeight: 24,
-                  padding: '0 10px',
-                  borderRadius: 12,
-                  border: '1px solid ' + COLORS.line,
-                  background: 'var(--dsw-alias-bg-layer-1, #202020)',
-                  color: COLORS.label,
-                  fontSize: 12,
+                  minHeight: 30,
+                  padding: '6px 14px',
+                  borderRadius: 8,
+                  border: '1px solid ' + COLORS.accent,
+                  background: COLORS.accent,
+                  color: COLORS.onAccent,
+                  fontSize: 13,
+                  fontWeight: 500,
+                  lineHeight: 1.4,
+                  fontFamily: 'inherit',
                   cursor: 'pointer',
                   boxShadow: '0 2px 8px rgba(0,0,0,.28)',
                 },
@@ -1788,7 +1824,7 @@ window.__ModuleLoader__.load({
         notice
           ? h(
               'div',
-              { style: { position: 'absolute', right: 16, bottom: 12, zIndex: 7, padding: '4px 10px', borderRadius: 6, background: 'rgba(0,0,0,.72)', color: '#fff', fontSize: 12, pointerEvents: 'none' } },
+              { style: { position: 'absolute', right: 16, bottom: 12, zIndex: 7, padding: '4px 10px', borderRadius: 8, background: COLORS.label, color: COLORS.canvas, fontSize: 12, pointerEvents: 'none' } },
               notice,
             )
           : null,
@@ -1797,7 +1833,7 @@ window.__ModuleLoader__.load({
 
     return {
       // `remote.settings` 必须逐级声明：Cordis 的 inject 不做嵌套展开。
-      inject: ['slots', 'remote', 'remote.settings'],
+      inject: ['slots', 'remote', 'remote.settings', 'theme'],
       apply(ctx) {
         api = ctx.remote && ctx.remote.settings ? ctx.remote.settings : null;
 
