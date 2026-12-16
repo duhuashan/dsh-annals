@@ -74,7 +74,7 @@ const ALL = process.argv.includes('--all');
 const DO_FIX = !NO_FIX && !EXPLAIN;
 const FIX_SEMANTIC = DO_FIX && !process.argv.includes('--no-fix-semantic');
 
-// ---- 锚点自愈：id 与 [ref]/[supersedes] 的静默自动修复（--fix-semantic 默认开）----
+// ---- 锚点自愈：id 与 [ref]/[supersedes] 的静默自动修复（默认开；--no-fix-semantic 关）----
 // 条目 id 是内容寻址（sha1(日期 NUL 编号 NUL 标题) 前 8 位），标题/编号变了 id 就该重算；
 // 重算后所有指向旧 id 的 [ref]/[supersedes] 必须连坐改成新 id，否则制造悬空引用。
 // 「路径+第N条」形态的引用，能唯一解析就换成目标条目 id。
@@ -148,7 +148,9 @@ function normalizeAnchors(fileList) {
     for (let i = 0; i < rows.length; i++) {
       const before = rows[i];
       rows[i] = before.replace(/\[(id|ref|supersedes)=([^\]]*)\]/g, (whole, key, val) => {
-        if (isId(val)) return rename.has(val) ? `[${key}=${rename.get(val)}]` : whole;
+        // 先认重算登记表：占位符等非 id 形状的旧值也在这里连坐改。
+        if (rename.has(val)) return `[${key}=${rename.get(val)}]`;
+        if (isId(val)) return whole;
         if (key === 'id') return whole;
         const r = resolvePathRef(val);
         return r ? `[${key}=${r}]` : whole;
@@ -642,7 +644,8 @@ if (baseCase === 'B') {
 
 // 锚点自愈先跑一遍：改 id/ref 需要全库视角（要把所有指向旧 id 的引用一起改），
 // 在逐文件解析之前把磁盘上的锚点修好，主流程再按修好的内容校验。
-normalizeAnchors(files);
+// 它属于语义自动修，必须受门控：--no-fix / --explain 只看不写。
+if (FIX_SEMANTIC) normalizeAnchors(files);
 
 for (const fobj of files) {
   const file = fobj.rel;
