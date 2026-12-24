@@ -76,7 +76,7 @@ export const inject = ['skills', 'systemPrompt', 'tools', 'fs', 'shell', 'workin
 | 事件 | 什么时候 | 用来做什么 |
 |---|---|---|
 | `agent/created` | 新会话建立 | 判定工作区状态，`undecided` 时注入一次询问引导 |
-| `session/event` → `turn/start` | 每轮开始 | 拍轮首今天日志的 mtime 快照；重置逐轮状态 |
+| `session/event` → `turn/start` | 每轮开始 | 拍轮首所有日期日志的 mtime 快照表；重置逐轮状态 |
 | `session/event` → `deliverables/presented` | `present` 成功交付后 | 记本轮有交付（含 PTC 嵌套）；基础触发依据之一 |
 | `session/event` → `tool/call` | 工具**执行前** | 文件工具（write/edit 等）记 `writtenPaths`、日志路径与 `wroteLog` 补充；不再观察 shell |
 | `session/event` → `workspace/changes` | 官方摘要追加到会话时 | 若本轮 turn-stopping 先跑且 pending 匹配，`queueMicrotask` 后重判提醒 |
@@ -123,14 +123,13 @@ return (await pathExists(ctx, cwd, `${LOG_DIR}/${INDEX_SCRIPT}`)) ? 'enabled' : 
 
 | 字段 | 含义 | 为什么存在 |
 |---|---|---|
-| `logDate` | 轮首那天的日期 | **跨日长轮次**必须以轮首为准，否则 23:59 开轮、00:01 收尾会去比对「明天」那个还不存在的文件 |
-| `logStamp` | 轮首时今天日志的 `{mtimeMs, size}` | 判「这轮写没写日志」的客观依据 |
+| `logDate` | 轮首那天的日期 | 和 `logStamps` 一起圈出本轮经过的日期区间（轮首日到轮尾当天） |
+| `logStamps` | 轮首时所有日期日志 `日期 → {mtimeMs, size}` | 判「这轮写没写日志」的客观依据；跨零点后写次日日志也能认出来 |
 | `presented` | 本轮是否收到成功的 `present` 交付 | 基础触发依据；空文件列表或别的轮次不算 |
 | `pathStamps` | 命令串里点名过的路径 → 轮首戳 | 仅 `supplement`；**跨 `tools/pre-execute` 累积**，到轮尾才整体比对 |
 | `shellSuspect` | 本轮见过疑似写盘的 shell 命令 | 仅 `supplement`；关键词只作补漏的一票 |
 | `pendingTurn` / `pendingAgent` | 本轮 turn-stopping 时官方摘要尚未就绪 | 等 `workspace/changes` 到达后 microtask 重判；`turn/end`、下一轮或事件到达后清掉 |
-| `logDirty` | 写过日志但索引没跑 | **粘性标记**：索引停在旧快照是持续状态，只在写的那个 turn 检查会漏 |
-| `reminded` / `remindedIndex` | 已提醒过的轮次号 | 每轮每类提醒最多一次 |
+| `reminded` | 已提醒过的轮次号 | 每轮最多一次 |
 | `envWrite` / `envReminded` | 本轮是否改过运行环境 / 已就环境变更提醒过的轮次 | 与工作区改动**分开计**，见「环境变更单开一路」 |
 
 `turn/start` 时如果发现 `state.workspace === undefined`（会话恢复、插件热重载后继续旧会话），会补判一次状态 —— 但**只判状态、不注入引导**，引导只在 `agent/created` 时问一次。
@@ -168,9 +167,9 @@ return (await pathExists(ctx, cwd, `${LOG_DIR}/${INDEX_SCRIPT}`)) ? 'enabled' : 
 
 > 当前实现需要 `workspace/changes` 事件存在才能拿 seq；没有事件时按零变化处理（`recorded: false`），不凭 cwd 猜测。
 
-### 「写没写日志」：仍是日志 mtime
+### 「写没写日志」：日志 mtime 的日期区间
 
-轮首（`turn/start`）给今天的日志文件拍 `{mtimeMs, size}`，轮尾再拍一次，变了就算写过（`snapshotLogStamp` + `logChangedSince`）。官方摘要的 `files` 里命中 `LOG_PATH_RE` 也算写过。`tool/call` 看到的 `write` 等结构化路径仍作 `state.wroteLog` / `state.logDirty` 的补充，现在不作为「改没改文件」的证据。轮首日期记在 `logDate`，跨日长轮次以轮首那天为准；读取不改 mtime；写了又还原算动过。
+轮首（`turn/start`）给工作区内所有日期日志文件（按月与扁平两种布局，非日期文件忽略）拍 `日期 → {mtimeMs, size}` 表（`snapshotLogStamps`），轮尾重拍，用 `logWroteInRange(before, after, logDate, localDate())` 判断**落在 `[轮首日期, 轮尾当天]` 内的任一日期**有没有新建、改动或被删：有就算本轮写过。跨零点后写次日日志也能认出来；只改更早日期旧日志不算，不会冒充本轮写了日志。官方摘要的 `files` 里命中 `LOG_PATH_RE` 也算写过；`tool/call` 看到的 `write` 等结构化路径仍作 `state.wroteLog` 的补充，现在不作为「改没改文件」的证据。读取不改 mtime；写了又还原算动过。
 
 ### 高级补漏（`supplement: true`，默认关闭）
 
@@ -218,11 +217,9 @@ const SKIP_RE =
 
 已知认不出的：`别记录这个错误，改用记忆里的方案` —— 局部否定会被当成整轮。这是正则表达力的上限，不是 bug。
 
-### 提醒优先级
+### 索引提醒已删除
 
-写日志那条优先于索引那条，因为索引检查本来就要求日志先存在。同一轮里两条互斥。
-
-索引提醒有**粘性**：`logDirty` 置真后留到索引被确认新鲜为止，不是当轮催完就断。官方摘要采信后，索引检查用 `wroteLog`（mtime 或官方日志路径）判断；没有官方记录时用 mtime + `logDirty`。
+2026-12-25 起不再有「日志写了但 `_日志索引.md` 没重新生成」的提醒。`annals_write` 写日志时总会跑生成器校验；只有手工写日志才可能忘，不再值得为这个边缘场景保留一套 mtime 判定、粘性状态和文案。现在没有索引状态字段、索引提醒分支或对应测试；手工写日志后自己跑生成器。补写日志提醒（6a）与环境变更提醒（6a-env）仍各自每轮最多一次、互不叠加。
 
 ### 环境变更单开一路（6a-env）
 
@@ -570,7 +567,7 @@ export function readFlag(config, field, fallback = true) {
 - **注册**：技能 / 规矩 / 工具注册形态、Config schema 形状
 - **引导注入**：`undecided` 时注入、已启用时不注入
 - **提醒**：官方摘要三态、服务缺失告警、摘要晚到（microtask 重判 / turn-end 清理）、忽略清单、`supplement` 补漏、`present` 实时/快照、触发与跳过、「不用记」豁免话术（`SKIP_RE` 的 24 条正反样本）
-- **索引新鲜度提醒**：不存在 / 陈旧 / 已最新 / 开关关闭
+- **日志日期快照与区间判定**：`snapshotLogStamps` 两种布局、`logWroteInRange` 新增/改动/删除、区间外旧日志不算、跨零点写次日日志不误催、只改旧日志仍提醒
 - **工具**：`annals_init` 两个分支、`annals_query` 检索入口
 - **检索质量**：真机踩出来的回归
 - **shell 命令判定**：误报回归（`rm ` 子串、`2>&1`、here-string、临时目录豁免、上限截断）；`tools/pre-execute` 对任意工具名/远端 host 的处理

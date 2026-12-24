@@ -24,14 +24,15 @@ import {
   readString,
   readArray,
   resolvePersonaText,
-  isIndexStale,
   looksLikeShellWrite,
   isEnvMutation,
   onlyTouchesTemp,
   stripQuoted,
   stripHereString,
   snapshotLogStamp,
+  snapshotLogStamps,
   logChangedSince,
+  logWroteInRange,
   isInsideWorkspace,
   snapshotWorkspaceStamp,
   workspaceChangedSince,
@@ -56,6 +57,7 @@ import {
 } from '../lib/index.js';
 import { idFor } from '../lib/core/ids.js';
 import { tokenize, buildIdf, search, normalizeUserText } from '../lib/query.js';
+import { evaluateReminder } from '../lib/events/reminder.js';
 
 // ---------------------------------------------------------------------------
 // 脚手架：临时工作区 + mock 服务
@@ -655,29 +657,54 @@ test('snapshotLogStamp / logChangedSince：只认时间戳与大小', (t) => {
   assert.equal(logChangedSince(null, { mtimeMs: 1, size: 1 }), true);
 });
 
-test('isIndexStale：只按 mtime 判定索引新鲜度', (t) => {
+test('snapshotLogStamps：按月/扁平两种布局都收日期文件的时间戳', (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const today = '2026-10-21';
-  mkdirSync(join(root, '日志'), { recursive: true });
-  const logFile = join(root, '日志', `${today}.md`);
-  const indexFile = join(root, '_日志索引.md');
+  mkdirSync(join(root, '日志', '2026-12'), { recursive: true });
+  writeFileSync(join(root, '日志', '2026-12', '2026-12-24.md'), '# 24\n', 'utf8');
+  writeFileSync(join(root, '日志', '2026-12-25.md'), '# 25\n', 'utf8');
+  writeFileSync(join(root, '日志', '2026-12', '2026-12-25.txt'), 'not a log\n', 'utf8');
+  writeFileSync(join(root, '日志', 'build-index.mjs'), '// not a log\n', 'utf8');
 
-  // 日志文件不存在 → 不是「写过日志」的情形，交给写日志那条提醒
-  assert.equal(isIndexStale(root, today), false);
+  const stamps = snapshotLogStamps(root);
+  assert.deepEqual([...stamps.keys()].sort(), ['2026-12-24', '2026-12-25']);
+  assert.deepEqual(stamps.get('2026-12-24'), {
+    mtimeMs: statSync(join(root, '日志', '2026-12', '2026-12-24.md')).mtimeMs,
+    size: statSync(join(root, '日志', '2026-12', '2026-12-24.md')).size,
+  });
 
-  writeFileSync(logFile, '# x\n', 'utf8');
-  // 索引还不存在 → 陈旧
-  assert.equal(isIndexStale(root, today), true);
+  // 没有日志目录时是空表：不是错，只是当前一天日志都没有。
+  const empty = makeRoot();
+  t.after(() => rmSync(empty, { recursive: true, force: true }));
+  assert.equal(snapshotLogStamps(empty).size, 0);
+});
 
-  // 索引比日志新 → 新鲜
-  writeFileSync(indexFile, '# 日志索引\n', 'utf8');
-  utimesSync(indexFile, new Date(Date.now() + 5000), new Date(Date.now() + 5000));
-  assert.equal(isIndexStale(root, today), false);
+test('logWroteInRange：区间内新增/改动/删除才算，区间外的旧日志不算', (t) => {
+  const stamp = (mtimeMs, size = 1) => ({ mtimeMs, size });
+  const before = new Map([
+    ['2026-10-20', stamp(1)],
+    ['2026-12-24', stamp(1)],
+  ]);
 
-  // 日志又被改过（索引留在过去）→ 重新陈旧
-  utimesSync(logFile, new Date(Date.now() + 10000), new Date(Date.now() + 10000));
-  assert.equal(isIndexStale(root, today), true);
+  const newDay = new Map(before);
+  newDay.set('2026-12-25', stamp(2));
+  assert.equal(logWroteInRange(before, newDay, '2026-12-24', '2026-12-25'), true);
+  assert.equal(logWroteInRange(before, newDay, '2026-12-24', '2026-12-24'), false);
+  assert.equal(logWroteInRange(before, newDay, '2026-12-21', '2026-12-25'), true);
+
+  const changedDay = new Map(before);
+  changedDay.set('2026-12-24', stamp(2));
+  assert.equal(logWroteInRange(before, changedDay, '2026-12-24', '2026-12-25'), true);
+
+  const deletedDay = new Map(before);
+  deletedDay.delete('2026-12-24');
+  assert.equal(logWroteInRange(before, deletedDay, '2026-12-24', '2026-12-25'), true);
+
+  const changedOld = new Map(before);
+  changedOld.set('2026-10-20', stamp(99));
+  assert.equal(logWroteInRange(before, changedOld, '2026-12-24', '2026-12-25'), false);
+  assert.equal(logWroteInRange(before, new Map(before), '2026-12-24', '2026-12-25'), false);
+  assert.equal(logWroteInRange(undefined, before, '2026-12-24', '2026-12-25'), undefined);
 });
 
 // ---------------------------------------------------------------------------
@@ -838,7 +865,7 @@ test('错过 agent/created 的会话：turn/start 补判状态后仍能提醒', 
   assert.equal(agent.steers.length, 1);
 });
 
-test('提醒：写的是今天的日志就不再催写日志（但索引没跑仍会催生成器）', async (t) => {
+test('提醒：写的是今天的日志就不再催写日志，也不再有索引提醒', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root);
@@ -857,10 +884,90 @@ test('提醒：写的是今天的日志就不再催写日志（但索引没跑�
   });
   emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
 
-  // initWorkspace 建了日志骨架但没跑生成器 → 只收到索引提醒，收不到「补写日志」提醒
-  assert.equal(agent.steers.length, 1);
-  assert.match(agent.steers[0].content[0].text, /_日志索引\.md/);
-  assert.doesNotMatch(agent.steers[0].content[0].text, /还没有写今天的日志/);
+  // 旧行为：initWorkspace 建日志骨架但没跑生成器时会发一条索引提醒。
+  // 现在索引新鲜度提醒已删除，日志也记了 → 完全静默。
+  assert.equal(agent.steers.length, 0);
+});
+
+/** 给 evaluateReminder 造最小 d 和 state（只测 6a 的日期区间判定）。 */
+function reminderHarness(root, logDate, logStamps) {
+  const ctx = makeCtx(root);
+  const session = { id: 'session-long-turn', header: { origin: 'primary' }, snapshotEvents: () => [] };
+  const agent = makeAgent(session);
+  const state = {
+    workspace: 'enabled',
+    presented: false,
+    wroteLog: false,
+    logDate,
+    logStamps,
+    pathStamps: undefined,
+    shellSuspect: false,
+    envWrite: false,
+    envReminded: new Set(),
+    reminded: new Set(),
+    userText: '',
+  };
+  const d = {
+    enabled: true,
+    wantReminder: true,
+    supplement: false,
+    wantEnvReminder: false,
+    skipSubagents: true,
+    presetSkipped: () => false,
+    stateOf: () => state,
+    officialChanges: () => ({ available: true, recorded: true, total: 1, files: [{ path: 'src/a.js' }] }),
+    warnedNoOfficial: false,
+  };
+  return { ctx, session, agent, state, d };
+}
+
+function dayOffset(days) {
+  const [y, m, d] = localDate().split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  dt.setDate(dt.getDate() + days);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
+test('跨零点：轮首在昨天、轮尾写今天的日志 → 不算没写，不误催', (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const yesterday = dayOffset(-1);
+  const today = dayOffset(0);
+  mkdirSync(join(root, '日志', yesterday.slice(0, 7)), { recursive: true });
+  const oldLog = join(root, '日志', yesterday.slice(0, 7), `${yesterday}.md`);
+  writeFileSync(oldLog, '# 昨天\n', 'utf8');
+  const before = snapshotLogStamps(root);
+  const { ctx, session, agent, d } = reminderHarness(root, yesterday, before);
+
+  // 同一轮一直跑到零点后，模型把日志写进了今天的新文件。
+  mkdirSync(join(root, '日志', today.slice(0, 7)), { recursive: true });
+  const newLog = join(root, '日志', today.slice(0, 7), `${today}.md`);
+  writeFileSync(newLog, '# 今天\n', 'utf8');
+  evaluateReminder(ctx, d, session, agent, 1);
+
+  assert.equal(agent.steers.length, 0, '跨零点写今天的日志后，不应再被催写日志');
+});
+
+test('跨零点：只改了区间之外的旧日志 → 仍按没写今天日志提醒', (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const yesterday = dayOffset(-1);
+  const today = dayOffset(0);
+  mkdirSync(join(root, '日志', yesterday.slice(0, 7)), { recursive: true });
+  mkdirSync(join(root, '日志', today.slice(0, 7)), { recursive: true });
+  const oldLog = join(root, '日志', yesterday.slice(0, 7), `${yesterday}.md`);
+  const todayLog = join(root, '日志', today.slice(0, 7), `${today}.md`);
+  writeFileSync(oldLog, '# 昨天\n', 'utf8');
+  writeFileSync(todayLog, '# 今天\n', 'utf8');
+  const before = snapshotLogStamps(root);
+  const { ctx, session, agent, d } = reminderHarness(root, today, before);
+
+  // 本轮只补了昨天的旧日志（区间外），今天那份没动。
+  writeFileSync(oldLog, '# 昨天（补记）\n', 'utf8');
+  evaluateReminder(ctx, d, session, agent, 1);
+
+  assert.equal(agent.steers.length, 1, '区间外的旧日志变化不能冒充本轮写了今天日志');
+  assert.match(agent.steers[0].content[0].text, /还没有写今天的日志/);
 });
 
 test('提醒：用户说「不用记」就跳过', async (t) => {
@@ -978,161 +1085,6 @@ test('提醒：未启用的工作区不提醒', async (t) => {
 
   emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
   emit(ctx, 'session/event', session, { type: 'tool/call', data: { name: 'write', arguments: '{"file_path":"a.txt"}' } });
-  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
-  assert.equal(agent.steers.length, 0);
-});
-
-// ---------------------------------------------------------------------------
-// 索引新鲜度提醒
-// ---------------------------------------------------------------------------
-
-/** 造一个「已启用 + 今天日志刚写过」的工作区，并让 mock workingDirectory 指向它。 */
-function makeIndexFixture(config = {}, options = {}) {
-  const root = makeRoot();
-  const today = localDate();
-  mkdirSync(join(root, '日志'), { recursive: true });
-  mkdirSync(join(root, '.dsh'), { recursive: true });
-  writeFileSync(join(root, '.dsh', 'log-system.json'), JSON.stringify({ version: 1, state: 'enabled' }), 'utf8');
-  writeFileSync(join(root, '日志', 'build-index.mjs'), '// stub', 'utf8');
-  writeFileSync(join(root, '日志', `${today}.md`), `# ${today}\n`, 'utf8');
-  const ctx = makeCtx(root, options);
-  apply(ctx, config);
-  return { root, today, ctx };
-}
-
-test('索引提醒：写了日志但没跑生成器 → steer 一条索引提醒', async (t) => {
-  const { root, today, ctx } = makeIndexFixture();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-
-  const session = { header: {} };
-  const agent = makeAgent(session);
-  emit(ctx, 'agent/created', { agent, source: 'startup' });
-  await tick();
-
-  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
-  emit(ctx, 'session/event', session, {
-    type: 'tool/call',
-    data: { name: 'write', arguments: JSON.stringify({ file_path: `日志/${today}.md` }) },
-  });
-  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
-
-  assert.equal(agent.steers.length, 1);
-  assert.match(agent.steers[0].content[0].text, /_日志索引\.md/);
-  assert.equal(agent.steers[0].source.summary, '日志已更新但索引没更新');
-
-  // 同一轮不重复
-  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
-  assert.equal(agent.steers.length, 1);
-});
-
-test('索引提醒：跑过生成器就静默，且清掉粘性标记', async (t) => {
-  const { root, today, ctx } = makeIndexFixture();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-
-  const session = { header: {} };
-  const agent = makeAgent(session);
-  emit(ctx, 'agent/created', { agent, source: 'startup' });
-  await tick();
-
-  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
-  emit(ctx, 'session/event', session, {
-    type: 'tool/call',
-    data: { name: 'write', arguments: JSON.stringify({ file_path: `日志/${today}.md` }) },
-  });
-  // 模拟模型跑了生成器：索引被写，且比日志新
-  const indexFile = join(root, '_日志索引.md');
-  writeFileSync(indexFile, '# 日志索引\n', 'utf8');
-  utimesSync(indexFile, new Date(Date.now() + 5000), new Date(Date.now() + 5000));
-  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
-  assert.equal(agent.steers.length, 0, '索引是新的就不该提醒');
-});
-
-test('索引提醒：粘性跨轮保留，下一轮仍会提醒', async (t) => {
-  const { root, today, ctx } = makeIndexFixture();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-
-  const session = { header: {} };
-  const agent = makeAgent(session);
-  emit(ctx, 'agent/created', { agent, source: 'startup' });
-  await tick();
-
-  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
-  emit(ctx, 'session/event', session, {
-    type: 'tool/call',
-    data: { name: 'write', arguments: JSON.stringify({ file_path: `日志/${today}.md` }) },
-  });
-  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
-  assert.equal(agent.steers.length, 1);
-
-  // 第二轮什么都没干，但索引仍然陈旧 —— 还得提醒
-  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 2 } });
-  emit(ctx, 'agent/turn-stopping', { agent, turn: 2 });
-  assert.equal(agent.steers.length, 2);
-});
-
-test('索引提醒：靠 mtime 认定写过日志时，粘性同样跨轮保留', async (t) => {
-  const { root, today, ctx } = makeIndexFixture();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const logFile = join(root, '日志', `${today}.md`);
-
-  const session = { header: {} };
-  const agent = makeAgent(session);
-  emit(ctx, 'agent/created', { agent, source: 'startup' });
-  await tick();
-
-  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
-  // 用 shell 的路子写（命令串里没有任何写关键词），只有 mtime 能看出来
-  writeFileSync(logFile, `# ${today}\n\n1. **标题** —— 正文\n`, 'utf8');
-  emit(ctx, 'session/event', session, {
-    type: 'tool/call',
-    data: { name: 'pwsh', arguments: JSON.stringify({ command: 'node 日志\\build-index.mjs' }) },
-  });
-  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
-  assert.equal(agent.steers.length, 1);
-  assert.match(agent.steers[0].content[0].text, /_日志索引\.md/);
-
-  // 第二轮什么都没干 —— 索引还停在旧快照，粘性标记没被清，还得提醒
-  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 2 } });
-  emit(ctx, 'agent/turn-stopping', { agent, turn: 2 });
-  assert.equal(agent.steers.length, 2);
-});
-
-test('索引提醒：reminder 关掉时两条提醒都不发', async (t) => {
-  const { root, today, ctx } = makeIndexFixture({ reminder: false });
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-
-  const session = { header: {} };
-  const agent = makeAgent(session);
-  emit(ctx, 'agent/created', { agent, source: 'startup' });
-  await tick();
-
-  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
-  emit(ctx, 'session/event', session, {
-    type: 'tool/call',
-    data: { name: 'write', arguments: JSON.stringify({ file_path: `日志/${today}.md` }) },
-  });
-  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
-  assert.equal(agent.steers.length, 0);
-});
-
-test('索引提醒：用户说「不用记」也压住索引提醒', async (t) => {
-  const { root, today, ctx } = makeIndexFixture();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-
-  const session = { header: {} };
-  const agent = makeAgent(session);
-  emit(ctx, 'agent/created', { agent, source: 'startup' });
-  await tick();
-
-  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
-  emit(ctx, 'session/event', session, {
-    type: 'user/message',
-    data: { source: { kind: 'user' }, content: [{ type: 'text', text: '这次不用记' }] },
-  });
-  emit(ctx, 'session/event', session, {
-    type: 'tool/call',
-    data: { name: 'write', arguments: JSON.stringify({ file_path: `日志/${today}.md` }) },
-  });
   emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
   assert.equal(agent.steers.length, 0);
 });
@@ -2108,7 +2060,7 @@ test('自指误报：状态文件被排除，但 .dsh\\skills 下的改动照常
   assert.equal(workspaceChangedSince(before, snapshotWorkspaceStamp(root)), true, '.dsh\\skills 下的改动必须照常算数');
 });
 
-test('官方清单里有今天的日志 → 不催写日志', async (t) => {  const root = makeRoot();
+test('官方清单里有今天的日志 → 不催写日志，也不催索引', async (t) => {  const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root, {
     workspaceChanges: {
@@ -2129,9 +2081,8 @@ test('官方清单里有今天的日志 → 不催写日志', async (t) => {  co
 
   emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
   emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
-  // 日志写了、索引没跑 → 只有索引提醒
-  assert.equal(agent.steers.length, 1);
-  assert.match(agent.steers[0].content[0].text, /_日志索引\.md/);
+  // 日志写了；旧版会再催索引，现已删除索引提醒 → 静默。
+  assert.equal(agent.steers.length, 0);
 });
 
 test('默认基础层：改动落在工作区外、官方清单看得见 → 照样提醒', async (t) => {
@@ -2221,12 +2172,11 @@ test('官方清单看不见 shell 写的日志 → 靠 mtime 认出来，别催�
   });
   emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
 
-  // 不催写日志；索引还没跑，所以只剩索引提醒
+  // 不催写日志；索引提醒已删除 → 静默。
   for (const steer of agent.steers) {
     assert.doesNotMatch(steer.content[0].text, /还没有写今天的日志/);
   }
-  assert.equal(agent.steers.length, 1);
-  assert.match(agent.steers[0].content[0].text, /_日志索引\.md/);
+  assert.equal(agent.steers.length, 0);
 });
 
 test('官方服务在但没有本轮摘要且无补漏 → 不猜、不提醒（不再退回自建快照）', async (t) => {

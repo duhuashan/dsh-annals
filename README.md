@@ -99,7 +99,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 新建条目（`annals_write`）带 `[fmt=v3]`：标题独立成行（条目行下空一行写 `**标题**`），其后到下一个条目之间是自由 Markdown 正文，不再要求 `正文：` 前缀、不再校验子项缩进与空行位置。存量条目（有 `正文：`）继续按原严格格式校验；解析按条目是否带 `[fmt=v3]` 自动识别、双读，`chars`/档位口径一致。新增多值方括号键 `ref / supersedes`（同名聚合为列表）。`annals_links` 已消费这两个键：出链显示【关系】，按 id 汇入入链；索引行尾 `↪n`/`⟲n` 标引用/取代数，悬空 id 只 WARN。
 
 
-### 干活的时候：两种基础提醒
+### 干活的时候：基础提醒
 
 提醒不进 GUI 对话流。它通过 `agent.steer()` 注入给模型，界面上看不到，你只会发现 AI 突然回头补了日志。
 
@@ -108,7 +108,6 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 | 什么时候 | 提醒什么 |
 |---|---|
 | 官方变更清单报了本轮有改动，或通过 `present` 交付了文件，但没写今天的日志 | 催它判断该不该记、该记就写 |
-| 日志写了，但 `_日志索引.md` 没更新 | 催它跑生成器、提交（若这条是 `annals_write` 写的，工具自己会跑生成器、默认也把当日文件提交了，这两步都不用补） |
 
 官方清单由宿主 `dsh-workspace-changes` 服务给出：git 工作区里，仓库内任何来源的改动（含 shell）都在清单里；仓库外只有文件工具（`write` / `edit` / `apply_patch` 等）的改动才看得到。设置页打开「高级补漏」（`supplement`，默认关闭）后，额外观察本会话经过 `tools/pre-execute` 的 shell 等工具参数：
 
@@ -158,7 +157,6 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 | 小鲸鱼人设 | 标准版/精简版/自定义三种语气提示，默认关闭，设置页可开 | 想让每轮对话多一点趣味时 |
 | 轮次提醒 | 轮次收尾时看 DSH 官方变更清单有没有本轮改动、或有没有 `present` 交付，却没写日志 | 提醒本身不占你注意力，只在它漏记时出现 |
 | 环境变更提醒 | 开启 `supplement` 后，判断这一轮装/卸了插件、改了 DSH 配置却没写日志 | 这类写入常在官方变更清单之外，开高级补漏才提醒 |
-| 索引新鲜度提醒 | 判断日志写了但索引没重新生成 | 防「写了日志就以为完事」，索引不跑检索永远停在旧快照 |
 | `annals_init` | 一次初始化整个日志系统 | 首次启用；或反悔后重新启用 |
 | `annals_query` | 按内容找：忘了一件事在哪，用关键词捞 | 动手做一件「感觉做过」的事之前 |
 | `annals_links` | 按关系找：知道是哪一条，看它引了谁、谁引了它 | 改文件前想知道以前哪些条目碰过它 |
@@ -212,7 +210,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 | `personaCustoms` | `[]` | 自定义人设数组，每项 `{ id, name, text }`；`text` 最多 2000 字符，列表可放多张 | ✅ |
 | `skill` | `true` | 注册 `annals` 技能 | ❌ 只能改 YAML |
 | `section` | `true` | 注入常驻日志规矩 | ❌ 只能改 YAML |
-| `reminder` | `true` | 轮次收尾提醒（官方变更清单有改动或 `present` 交付；含索引新鲜度提醒） | ❌ 只能改 YAML |
+| `reminder` | `true` | 轮次收尾提醒（官方变更清单有改动或 `present` 交付但没写今天日志） | ❌ 只能改 YAML |
 | `envReminder` | `true` | 环境变更提醒（需同时开启 `supplement`；装/卸插件、改 DSH 配置但没写日志） | ❌ 只能改 YAML |
 | `initTool` | `true` | 注册 `annals_init` 工具 | ❌ 只能改 YAML |
 | `skipSubagents` | `true` | 子代理会话不提醒 | ❌ 只能改 YAML |
@@ -300,7 +298,6 @@ node --test test/docs.test.mjs           # 文档一致性（行数/计数/锚�
 
 - **默认不自动写日志，也不自动跑生成器**。只提醒；该不该记、记什么、什么时候跑生成器，由模型判断。开了 `annals_write` 并由模型调用，它负责写一条、跑生成器校验，并默认提交当日这一个文件（`commit:false` 可关），但仍然不判断该不该记。
 - **默认只认 DSH 官方变更清单和 `present` 交付，不再自己拍工作区快照**。官方清单在 git 仓库内覆盖较全（含 shell 写的）；仓库外只覆盖文件工具，纯 shell/脚本写文件默认不提醒。要补这一类，设置里开「高级补漏」（`supplement`，默认关）；它仍是启发式，受 LIMITATIONS 的盲点限制。宿主没有官方 `workspaceChanges` 服务时基础文件提醒停用（告警一次），不会悄悄退回旧机制。
-- **索引新鲜度靠文件 mtime 判定，同秒可能漏报**。判据是「今天日志的 mtime 晚于 `_日志索引.md` 的 mtime」，同秒写入时不成立。NTFS 精度到 100ns，实际几乎撞不上。
 - **不扫历史**。不读已完成会话，不生成摘要。
 - **状态是工作区级的**。同一工作区多个会话共享一个状态文件，不同工作区互不影响。
 - **工作区自带同名技能会盖过插件版**。DSH 的技能优先级是「工作区 `.dsh\skills`（rank 100）高于插件运行时注册（rank 250）」。想让插件版成为唯一来源，就别在工作区放 `.dsh\skills\annals\SKILL.md`。
