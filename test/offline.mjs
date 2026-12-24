@@ -141,6 +141,13 @@ function makeShell() {
 function makeCtx(root, options = {}) {
   const handlers = new Map();
   const registered = { skills: [], sections: [], tools: [] };
+  // 离线测试默认模拟一个「正常工作的官方 workspaceChanges」：turn/start 拍快照，
+  // turn-stopping 前把差值作为 workspace/changes 事件与摘要交出来。需要测官方缺失
+  // 或自定义摘要的用例传 workspaceChanges（含 null），此时不启用自动模拟。
+  const autoOfficial = !Object.prototype.hasOwnProperty.call(options, 'workspaceChanges');
+  const auto = autoOfficial
+    ? { root, summaries: new Map(), nextSeq: 1 }
+    : undefined;
   const ctx = {
     handlers,
     registered,
@@ -164,7 +171,14 @@ function makeCtx(root, options = {}) {
           }),
         };
       }
-      if (name === 'workspaceChanges') return options.workspaceChanges;
+      if (name === 'workspaceChanges') {
+        if (!auto) return options.workspaceChanges;
+        return {
+          summary(_sessionId, seq) {
+            return auto.summaries.get(seq);
+          },
+        };
+      }
       return undefined;
     },
     skills: { register(skill) { registered.skills.push(skill); return () => {}; } },
@@ -180,6 +194,7 @@ function makeCtx(root, options = {}) {
     shell: makeShell(),
     workingDirectory: { get() { return root; } },
   };
+  if (auto) ctx.__autoOfficial = auto;
   return ctx;
 }
 
@@ -189,7 +204,52 @@ function makeCtx(root, options = {}) {
  * @param {...any} args - 参数。
  */
 function emit(ctx, event, ...args) {
+  if (ctx.__autoOfficial) autoOfficialBeforeEmit(ctx.__autoOfficial, event, args);
   for (const fn of ctx.handlers.get(event) ?? []) fn(...args);
+}
+
+/**
+ * 离线模拟官方摘要。真实宿主在 turn-stopping 阶段比对 git/文件工具快照并把
+ * workspace/changes 追加到会话；这里用同样的轮首/轮尾工作区快照差值近似。
+ */
+function autoOfficialBeforeEmit(auto, event, args) {
+  if (event === 'session/event') {
+    const [session, ev] = args;
+    if (session === null || typeof session !== 'object' || Array.isArray(session)) return;
+    if (typeof session.snapshotEvents === 'function' && !Array.isArray(session.__autoEvents)) return;
+    if (!Array.isArray(session.__autoEvents)) {
+      session.__autoEvents = [];
+      session.snapshotEvents = () => session.__autoEvents;
+    }
+    session.__autoEvents.push(ev);
+    if (ev?.type === 'turn/start') {
+      session.__autoStart = { turn: ev.data?.turn, stamp: snapshotWorkspaceStamp(auto.root) };
+    } else if (ev?.type === 'turn/end') {
+      session.__autoStart = undefined;
+    }
+    return;
+  }
+  if (event !== 'agent/turn-stopping') return;
+  const { agent, turn } = args[0] ?? {};
+  const session = agent?.session;
+  if (session === null || typeof session !== 'object' || !Array.isArray(session.__autoEvents)) return;
+  const start = session.__autoStart;
+  if (start === undefined || start.turn !== turn) return;
+  const changed = workspaceChangedPaths(start.stamp, snapshotWorkspaceStamp(auto.root));
+  if (changed.length === 0) return;
+  const seq = auto.nextSeq++;
+  auto.summaries.set(seq, { total: changed.length, files: changed.map((path) => ({ path })) });
+  session.__autoEvents.push({ type: 'workspace/changes', seq, data: { turn } });
+}
+
+/** 模拟工具执行前 waterfall：annals 在其中记候选，然后放行（next）。 */
+function emitPreExecute(ctx, agent, name, args) {
+  let released = false;
+  emit(ctx, 'tools/pre-execute', { name, arguments: args, agent }, () => {
+    released = true;
+    return Promise.resolve();
+  });
+  assert.equal(released, true, `${name} 的 pre-execute 必须调用 next()`);
 }
 
 /** 让 agent/created 里的异步 bootstrap 跑完。 */
@@ -224,7 +284,7 @@ test('Config：导出 Standard Schema，validate 填充默认值', () => {
   assert.equal(Config['~standard'].vendor, 'schemastery');
 
   // 这些字段必须都是 volatile，否则 settings.describe() 里不会出现 annals 命名空间。
-  for (const field of ['enabled', 'skill', 'section', 'persona', 'personaPreset', 'personaCustoms', 'reminder', 'trackOutside', 'initTool', 'skipSubagents']) {
+  for (const field of ['enabled', 'skill', 'section', 'persona', 'personaPreset', 'personaCustoms', 'reminder', 'supplement', 'initTool', 'skipSubagents']) {
     assert.equal(Config.dict[field].meta.volatile, true, field + ' 应为 volatile');
   }
 
@@ -237,8 +297,8 @@ test('Config：导出 Standard Schema，validate 填充默认值', () => {
   }
   assert.equal(typeof defaults.value.persona.get, 'function', 'persona 应是引用对象');
   assert.equal(defaults.value.persona.get(), false, 'persona 默认应为 false');
-  assert.equal(typeof defaults.value.trackOutside.get, 'function', 'trackOutside 应是引用对象');
-  assert.equal(defaults.value.trackOutside.get(), false, 'trackOutside 默认应为 false');
+  assert.equal(typeof defaults.value.supplement.get, 'function', 'supplement 应是引用对象');
+  assert.equal(defaults.value.supplement.get(), false, 'supplement 默认应为 false');
   assert.equal(defaults.value.personaPreset.get(), 'standard', 'personaPreset 默认应为 standard');
   assert.deepEqual(defaults.value.personaCustoms.get(), [], 'personaCustoms 默认应为空数组');
 
@@ -1887,7 +1947,6 @@ async function probeSetup(t) {
   const session = {
     id: 'session-probe',
     header: { origin: 'primary' },
-    snapshotEvents: () => [],
   };
   const agent = makeAgent(session);
   emit(ctx, 'agent/created', { agent, source: 'startup' });
@@ -2075,18 +2134,17 @@ test('官方清单里有今天的日志 → 不催写日志', async (t) => {  co
   assert.match(agent.steers[0].content[0].text, /_日志索引\.md/);
 });
 
-test('trackOutside=true：改动落在工作区外、官方清单看得见 → 照样提醒（issue #1 回归）', async (t) => {
+test('默认基础层：改动落在工作区外、官方清单看得见 → 照样提醒', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  // 工作区里一个文件都没动（快照会说 false），改动在桌面。
-  // 修复前：快照拿到就全信快照 → changed=false → 官方看得见也永远轮不到 → 从不提醒。
+  // 默认基础层只认官方摘要，不再按工作区过滤。工作区里一个文件都没动，改动在桌面。
   const ctx = makeCtx(root, {
     workspaceChanges: {
       summary: () => ({ total: 1, files: [{ path: 'C:\\Users\\someone\\Desktop\\报告.md' }] }),
     },
   });
   await initWorkspace(ctx, root);
-  apply(ctx, { trackOutside: true });
+  apply(ctx, {});
 
   const session = {
     id: 'session-offline',
@@ -2098,18 +2156,18 @@ test('trackOutside=true：改动落在工作区外、官方清单看得见 → �
   await tick();
 
   emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
-  // 工作区内什么都不写 —— 这是关键，快照必然判 false
+  // 工作区内什么都不写 —— 官方清单里的区外文件也必须触发提醒
   emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
   assert.equal(agent.steers.length, 1);
   assert.match(agent.steers[0].content[0].text, /还没有写今天的日志/);
 });
 
-test('默认工作区模式：工作区外的官方清单变化不提醒', async (t) => {
+test('官方清单 total>0 但 files 为空（截断）→ 仍按 total 提醒', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root, {
     workspaceChanges: {
-      summary: () => ({ total: 1, files: [{ path: 'C:\\Users\\someone\\Desktop\\报告.md' }] }),
+      summary: () => ({ total: 3, files: [] }),
     },
   });
   await initWorkspace(ctx, root);
@@ -2126,7 +2184,8 @@ test('默认工作区模式：工作区外的官方清单变化不提醒', async
 
   emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
   emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
-  assert.equal(agent.steers.length, 0);
+  assert.equal(agent.steers.length, 1);
+  assert.match(agent.steers[0].content[0].text, /还没有写今天的日志/);
 });
 
 test('官方清单看不见 shell 写的日志 → 靠 mtime 认出来，别催写', async (t) => {
@@ -2170,7 +2229,7 @@ test('官方清单看不见 shell 写的日志 → 靠 mtime 认出来，别催�
   assert.match(agent.steers[0].content[0].text, /_日志索引\.md/);
 });
 
-test('官方服务没有本轮事件 → 不采信，退回关键词判定', async (t) => {
+test('官方服务在但没有本轮摘要且无补漏 → 不猜、不提醒（不再退回自建快照）', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root, {
@@ -2196,8 +2255,8 @@ test('官方服务没有本轮事件 → 不采信，退回关键词判定', asy
     data: { name: 'write', arguments: JSON.stringify({ file_path: 'src/a.js' }) },
   });
   emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
-  // 官方清单采信不了，但工作区快照看得见真改动 → 提醒照发
-  assert.equal(agent.steers.length, 1);
+  // 旧版会用自建工作区快照兜底；新版基础层只认官方摘要，没有就等下一轮或靠补漏。
+  assert.equal(agent.steers.length, 0);
 });
 
 // ---- `>` 重定向：把「有 > 就算写」收紧成「真的引向文件才算 ----
@@ -2682,12 +2741,12 @@ test('pathStampsChangedSince：改了 / 新建 / 删除都算变', () => {
   assert.equal(pathStampsChangedSince(before, new Map(before)), false);
 });
 
-test('trackOutside=true：工作区外的 shell 写（关键词认不出的写法）→ 点名路径抓到并提醒', async (t) => {
+test('supplement=true：工作区外的 shell 写（关键词认不出的写法）→ 点名路径抓到并提醒', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root);
   await initWorkspace(ctx, root);
-  apply(ctx, { trackOutside: true });
+  apply(ctx, { supplement: true });
 
   const session = { header: { origin: 'primary' } };
   const agent = makeAgent(session);
@@ -2704,13 +2763,7 @@ test('trackOutside=true：工作区外的 shell 写（关键词认不出的写�
   // 这条命令里没有 Set-Content、没有 rm/mv/cp、没有重定向 ——
   // 关键词三层全落空，旧代码直接 return，一个字节的证据都不取。
   // 但命令串里写着一个具体的绝对路径，stat 它就有客观结论。
-  emit(ctx, 'session/event', session, {
-    type: 'tool/call',
-    data: {
-      name: 'pwsh',
-      arguments: JSON.stringify({ command: `node -e "require('fs').writeFileSync('${outside}','x')"` }),
-    },
-  });
+  emitPreExecute(ctx, agent, 'pwsh', { command: `node -e "require('fs').writeFileSync('${outside}','x')"` });
   // 命令真的执行了：文件从不存在变成存在
   writeFileSync(outside, 'x\n', 'utf8');
   emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
@@ -2719,7 +2772,7 @@ test('trackOutside=true：工作区外的 shell 写（关键词认不出的写�
   assert.match(agent.steers[0].content[0].text, /还没有写今天的日志/);
 });
 
-test('默认工作区模式：工作区外的 shell 写不提醒', async (t) => {
+test('默认基础层：工作区外的 shell 写不走补漏，不提醒', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root);
@@ -2736,25 +2789,19 @@ test('默认工作区模式：工作区外的 shell 写不提醒', async (t) => 
   rmSync(outside, { force: true });
 
   emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
-  emit(ctx, 'session/event', session, {
-    type: 'tool/call',
-    data: {
-      name: 'pwsh',
-      arguments: JSON.stringify({ command: `node -e "require('fs').writeFileSync('${outside}','x')"` }),
-    },
-  });
+  emitPreExecute(ctx, agent, 'pwsh', { command: `node -e "require('fs').writeFileSync('${outside}','x')"` });
   writeFileSync(outside, 'x\n', 'utf8');
   emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
 
   assert.equal(agent.steers.length, 0);
 });
 
-test('trackOutside=true：同一路径被两条命令先后点到，第二次不覆盖轮首基准', async (t) => {
+test('supplement=true：同一路径被两条命令先后点到，第二次不覆盖轮首基准', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root);
   await initWorkspace(ctx, root);
-  apply(ctx, { trackOutside: true });
+  apply(ctx, { supplement: true });
 
   const session = { header: { origin: 'primary' } };
   const agent = makeAgent(session);
@@ -2767,11 +2814,11 @@ test('trackOutside=true：同一路径被两条命令先后点到，第二次不
 
   const command = `node -e "require('fs').writeFileSync('${outside}','x')"`;
   emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
-  emit(ctx, 'session/event', session, { type: 'tool/call', data: { name: 'pwsh', arguments: JSON.stringify({ command }) } });
+  emitPreExecute(ctx, agent, 'pwsh', { command });
   writeFileSync(outside, 'x\n', 'utf8');
   // 第二条命令又点到同一个路径 —— 此刻文件已存在。
   // 若这里重拍基准，就和轮尾那张一模一样了，改动会被抹掉。
-  emit(ctx, 'session/event', session, { type: 'tool/call', data: { name: 'pwsh', arguments: JSON.stringify({ command }) } });
+  emitPreExecute(ctx, agent, 'pwsh', { command });
   emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
 
   assert.equal(agent.steers.length, 1, '首条命令的改动不能被第二条命令的基准覆盖掉');
@@ -2782,7 +2829,7 @@ test('点名路径没变、其他证据也没有 → 不催（这一路不制造
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root);
   await initWorkspace(ctx, root);
-  apply(ctx, {});
+  apply(ctx, { supplement: true });
 
   const session = { header: { origin: 'primary' } };
   const agent = makeAgent(session);
@@ -2796,10 +2843,7 @@ test('点名路径没变、其他证据也没有 → 不催（这一路不制造
 
   emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
   // 只读它，不写：`Get-Content` 一个写关键词都没有，路径也确实没变
-  emit(ctx, 'session/event', session, {
-    type: 'tool/call',
-    data: { name: 'pwsh', arguments: JSON.stringify({ command: `Get-Content ${outside}` }) },
-  });
+  emitPreExecute(ctx, agent, 'pwsh', { command: `Get-Content ${outside}` });
   emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
 
   assert.equal(agent.steers.length, 0);
@@ -2854,7 +2898,7 @@ test('只读过会话记录、文件被别处追加 → 不催（这一路不制
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root);
   await initWorkspace(ctx, root);
-  apply(ctx, {});
+  apply(ctx, { supplement: true });
 
   const session = { header: { origin: 'primary' } };
   const agent = makeAgent(session);
@@ -2872,10 +2916,7 @@ test('只读过会话记录、文件被别处追加 → 不催（这一路不制
 
   emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
   // 只读它：`Get-Content` 一个写关键词都没有。
-  emit(ctx, 'session/event', session, {
-    type: 'tool/call',
-    data: { name: 'pwsh', arguments: JSON.stringify({ command: `Get-Content '${transcript}'` }) },
-  });
+  emitPreExecute(ctx, agent, 'pwsh', { command: `Get-Content '${transcript}'` });
   // 但 DSH 自己在这期间又追加了一段 —— 文件确实变了，只是不是我改的。
   writeFileSync(transcript, 'AAAAaaaa', 'utf8');
   emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
@@ -2919,12 +2960,12 @@ test('isEnvMutation：只认装/卸插件与 DSH 家目录写，不误伤临时�
   assert.equal(isEnvMutation(''), false);
 });
 
-test('trackOutside=true：环境变更（装插件）但没写日志 → 单独催一次，文案指向运行环境', async (t) => {
+test('supplement=true：环境变更（装插件）但没写日志 → 单独催一次，文案指向运行环境', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root);
   await initWorkspace(ctx, root);
-  apply(ctx, { trackOutside: true });
+  apply(ctx, { supplement: true });
 
   const session = { header: { origin: 'primary' } };
   const agent = makeAgent(session);
@@ -2932,17 +2973,14 @@ test('trackOutside=true：环境变更（装插件）但没写日志 → 单独�
   await tick();
 
   emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
-  emit(ctx, 'session/event', session, {
-    type: 'tool/call',
-    data: { name: 'pwsh', arguments: JSON.stringify({ command: 'dsh plugin --profile web add "@michengai/dsh-archive-manager@1.1.18"' }) },
-  });
+  emitPreExecute(ctx, agent, 'pwsh', { command: 'dsh plugin --profile web add "@michengai/dsh-archive-manager@1.1.18"' });
   emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
 
   assert.equal(agent.steers.length, 1);
   assert.match(agent.steers[0].content[0].text, /运行环境/);
 });
 
-test('默认工作区模式：环境变更不提醒', async (t) => {
+test('默认基础层：环境变更不提醒', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root);
@@ -2955,10 +2993,7 @@ test('默认工作区模式：环境变更不提醒', async (t) => {
   await tick();
 
   emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
-  emit(ctx, 'session/event', session, {
-    type: 'tool/call',
-    data: { name: 'pwsh', arguments: JSON.stringify({ command: 'dsh plugin --profile web add "@michengai/dsh-archive-manager@1.1.18"' }) },
-  });
+  emitPreExecute(ctx, agent, 'pwsh', { command: 'dsh plugin --profile web add "@michengai/dsh-archive-manager@1.1.18"' });
   emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
 
   assert.equal(agent.steers.length, 0);
@@ -3131,7 +3166,7 @@ test('annals_init 报告里带一句「忽略目录」的提示', async (t) => {
   assert.match(report, /忽略那个目录/);
 });
 
-test('自动发现：同一目录连续两轮无归因变化 → 点名提示忽略', async (t) => {
+test('自动发现已退出提醒主链：同一目录连续两轮变化不再误判成别的插件自动写', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root);
@@ -3155,6 +3190,207 @@ test('自动发现：同一目录连续两轮无归因变化 → 点名提示忽
   writeFileSync(join(root, '.dsh-meow', 'mem.md'), 'v3-even-longer', 'utf8');
   emit(ctx, 'agent/turn-stopping', { agent, turn: 2 });
   assert.equal(agent.steers.length, 2);
-  assert.match(agent.steers[1].content[0].text, /连续 2 轮在变/);
-  assert.match(agent.steers[1].content[0].text, /忽略 \.dsh-meow/);
+  assert.match(agent.steers[1].content[0].text, /还没有写今天的日志/);
+  assert.doesNotMatch(agent.steers[1].content[0].text, /连续 2 轮在变/);
+});
+
+// ---------------------------------------------------------------------------
+// 官方分层：服务缺失 / 晚到摘要 / pre-execute 补漏
+// ---------------------------------------------------------------------------
+
+test('官方服务缺失：告警只一次，present 仍提醒，不退回自建快照', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root, { workspaceChanges: null });
+  const warnings = [];
+  ctx.logger.warn = (...args) => warnings.push(args.join(' '));
+  await initWorkspace(ctx, root);
+  apply(ctx, {});
+
+  const session = { header: { origin: 'primary' } };
+  const agent = makeAgent(session);
+  emit(ctx, 'agent/created', { agent, source: 'startup' });
+  await tick();
+
+  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
+  emit(ctx, 'session/event', session, {
+    type: 'deliverables/presented',
+    data: { turn: 1, files: [{ path: 'C:\\Users\\someone\\Desktop\\report.md' }] },
+  });
+  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
+  assert.equal(agent.steers.length, 1, 'present 提醒是独立基础信号，不依赖官方服务');
+  assert.match(agent.steers[0].content[0].text, /通过 present 交付了文件/);
+
+  // 下一轮真的动了工作区文件，但官方服务缺失 → 不再用自建快照兜底。
+  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 2 } });
+  writeFileSync(join(root, 'src.js'), 'x\n', 'utf8');
+  emit(ctx, 'agent/turn-stopping', { agent, turn: 2 });
+  assert.equal(agent.steers.length, 1);
+  assert.equal(warnings.length, 1, '服务缺失只告警一次');
+  assert.match(warnings[0], /workspaceChanges/);
+});
+
+test('supplement=true：任意工具名经过 tools/pre-execute 都能补 shell 写盘', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  await initWorkspace(ctx, root);
+  apply(ctx, { supplement: true });
+
+  const session = { header: { origin: 'primary' } };
+  const agent = makeAgent(session);
+  emit(ctx, 'agent/created', { agent, source: 'startup' });
+  await tick();
+
+  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
+  // ops_bash 不在旧 SHELL_TOOLS 白名单里；新观察器不认工具名，只看参数里的 command。
+  emitPreExecute(ctx, agent, 'ops_bash', { command: 'npm install' });
+  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
+  assert.equal(agent.steers.length, 1);
+  assert.match(agent.steers[0].content[0].text, /还没有写今天的日志/);
+});
+
+test('supplement=true：远端 host 的 pre-execute 不当作本地写盘', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  await initWorkspace(ctx, root);
+  apply(ctx, { supplement: true });
+
+  const session = { header: { origin: 'primary' } };
+  const agent = makeAgent(session);
+  emit(ctx, 'agent/created', { agent, source: 'startup' });
+  await tick();
+
+  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
+  emit(ctx, 'tools/pre-execute', {
+    name: 'pwsh',
+    arguments: { command: 'npm install' },
+    agent,
+    host: 'remote-host',
+  }, () => {});
+  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
+  assert.equal(agent.steers.length, 0);
+});
+
+test('官方摘要晚到：turn-stopping 先跑 → workspace/changes 后到 → microtask 重判', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const summaries = new Map();
+  const ctx = makeCtx(root, {
+    workspaceChanges: { summary: (_sessionId, seq) => summaries.get(seq) },
+  });
+  await initWorkspace(ctx, root);
+  apply(ctx, {});
+
+  const events = [];
+  const session = {
+    id: 'session-late-summary',
+    header: { origin: 'primary' },
+    snapshotEvents: () => events,
+  };
+  const agent = makeAgent(session);
+  emit(ctx, 'agent/created', { agent, source: 'startup' });
+  await tick();
+
+  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
+  writeFileSync(join(root, 'late.txt'), 'x\n', 'utf8');
+  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
+  assert.equal(agent.steers.length, 0, '摘要未就绪时不能下结论');
+
+  // 官方顺序：先把事件追加进会话（触发 session/event），再 records.set。
+  // annals 在事件回调里只排 microtask，因此能看到随后写入的摘要。
+  const event = { type: 'workspace/changes', seq: 42, data: { turn: 1 } };
+  events.push(event);
+  emit(ctx, 'session/event', session, event);
+  summaries.set(42, { total: 1, files: [{ path: 'late.txt' }] });
+  await tick();
+
+  assert.equal(agent.steers.length, 1);
+  assert.match(agent.steers[0].content[0].text, /还没有写今天的日志/);
+});
+
+test('官方摘要晚到但轮次已结束 → turn/end 清掉补偿锚点，不再催', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const summaries = new Map();
+  const ctx = makeCtx(root, {
+    workspaceChanges: { summary: (_sessionId, seq) => summaries.get(seq) },
+  });
+  await initWorkspace(ctx, root);
+  apply(ctx, {});
+
+  const events = [];
+  const session = {
+    id: 'session-late-after-end',
+    header: { origin: 'primary' },
+    snapshotEvents: () => events,
+  };
+  const agent = makeAgent(session);
+  emit(ctx, 'agent/created', { agent, source: 'startup' });
+  await tick();
+
+  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
+  writeFileSync(join(root, 'late.txt'), 'x\n', 'utf8');
+  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
+  emit(ctx, 'session/event', session, { type: 'turn/end', data: { turn: 1 } });
+  const event = { type: 'workspace/changes', seq: 43, data: { turn: 1 } };
+  events.push(event);
+  emit(ctx, 'session/event', session, event);
+  summaries.set(43, { total: 1, files: [{ path: 'late.txt' }] });
+  await tick();
+
+  assert.equal(agent.steers.length, 0);
+});
+
+test('官方清单仍尊重忽略清单：全忽略不催，混入普通文件才催，截断时保守', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const summaries = new Map();
+  const ctx = makeCtx(root, {
+    workspaceChanges: { summary: (_sessionId, seq) => summaries.get(seq) },
+  });
+  await initWorkspace(ctx, root);
+  mkdirSync(join(root, '.dsh'), { recursive: true });
+  writeFileSync(
+    join(root, '.dsh', 'annals.json'),
+    JSON.stringify({ version: 1, ignoreDirs: ['.dsh-meow'], dismissed: {} }),
+    'utf8',
+  );
+  apply(ctx, {});
+
+  const events = [];
+  const session = {
+    id: 'session-ignore-official',
+    header: { origin: 'primary' },
+    snapshotEvents: () => events,
+  };
+  const agent = makeAgent(session);
+  emit(ctx, 'agent/created', { agent, source: 'startup' });
+  await tick();
+
+  const runTurn = (turn, seq, summary) => {
+    summaries.set(seq, summary);
+    events.push({ type: 'workspace/changes', seq, data: { turn } });
+    emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn } });
+    emit(ctx, 'agent/turn-stopping', { agent, turn });
+  };
+
+  runTurn(1, 1, {
+    total: 2,
+    files: [{ path: '.dsh-meow/a.md' }, { path: join(root, '.dsh-meow', 'b.md') }],
+  });
+  assert.equal(agent.steers.length, 0, '全部变化落在忽略目录，不该催');
+
+  runTurn(2, 2, {
+    total: 2,
+    files: [{ path: '.dsh-meow/a.md' }, { path: 'src/a.js' }],
+  });
+  assert.equal(agent.steers.length, 1, '混有普通文件仍要催');
+
+  runTurn(3, 3, {
+    total: 600,
+    files: [{ path: '.dsh-meow/a.md' }],
+  });
+  assert.equal(agent.steers.length, 2, 'files 被截断时不能证明全被忽略，保守提醒');
 });

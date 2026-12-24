@@ -8,7 +8,7 @@
 // 两类策略：
 //  1) 派生数字（源码行数、用例数）—— 直接禁写。看一眼 wc -l / pnpm test 就有，
 //     写进文档只会过时。见第一个 test。
-//  2) 结构计数（工具数、字段数、证据条数、LIMITATIONS 条数）—— 由 schema/代码
+//  2) 结构计数（工具数、字段数、提醒基础层口径、LIMITATIONS 条数）—— 由 schema/代码
 //     决定，值得写死，但必须与代码一致，改了不改就红。见其余 test。
 
 import { test } from 'node:test';
@@ -67,14 +67,10 @@ test('配置字段数：Config schema 与文档总数一致', () => {
   assert.ok(docTotal, '文档里找不到「十六个字段」的总数表述');
 });
 
-test('「N 条证据」全文只有一个口径', () => {
-  const nums = new Set();
-  for (const [, t] of DOCS) {
-    // 排除「另两条证据仍在」这类合法表述：它指的是三条里剩下的两条，不是把系统口径说成两条
-    for (const m of t.matchAll(/(?<!另)([一二三四五六两])\s*条[^\n]{0,6}证据/g)) nums.add(m[1]);
-  }
-  assert.ok(nums.size <= 1, `证据条数口径分裂：${[...nums].join(' / ')}（应统一为「三条」）`);
-  assert.ok(nums.has('三'), '文档里找不到「三条证据」的说法');
+test('提醒基础层口径统一：官方变更清单 + present，不再出现旧「三条证据」', () => {
+  assert.match(M, /DSH 官方变更清单/, 'README 应说明默认认 DSH 官方变更清单');
+  assert.match(M, /present/, 'README 应说明 present 是基础提醒来源');
+  assert.ok(!/三条证据/.test(A + L + M), '文档里仍残留旧的「三条证据」口径');
 });
 
 test('交叉引用锚点在目标文档都存在（防悬空链接）', () => {
