@@ -8,9 +8,9 @@
 dsh-annals/
 ├── lib/
 │   ├── index.js        · 薄入口 + barrel：inject/name/Config，re-export core/*
-│   ├── core/           · 叶子：paths/resources/prompts/messages/ids；机制与编排：impl（状态/写日志/工作区配置/忽略清单）、detection（shell 证据）、apply（薄编排）
+│   ├── core/           · 叶子：paths/resources/prompts/messages/ids；机制与编排：impl（状态/写日志/工作区配置/忽略清单）、detection（路径提取/日志路径识别）、env-surface（当前实例环境文件快照）、apply（薄编排）
 │   ├── tools/          · 五个工具各一文件：init/query/links/write/ignore
-│   ├── events/         · 每个事件监听一文件：agent-created/session-events/probe-miss/reminder/dispose
+│   ├── events/         · 每个事件监听一文件：agent-created/session-events/path-observer/probe-miss/reminder/dispose
 │   ├── query.js        · 检索算法，纯函数、不碰 ctx、可单测
 │   └── links.js        · 双向链接：解析反引号引用、建索引、出链入链
 ├── scripts/            · 一次性/维护 CLI（不参与 runtime）
@@ -47,10 +47,10 @@ dsh-annals/
 - `paths.js` 路径 / 常量 / 版本戳（`isV2Workspace`、`logFileRel`、`generatorRelF` 等）
 - `resources.js` 包内资源读取；`messages.js` 消息构造；`prompts.js` 注入文本与工具描述
 - `impl.js` 工作区状态、写日志、目录扫描、工作区配置与忽略清单（`classifyWorkspace` / `initWorkspace` / `bootstrapWorkspace` / `writeLogEntry` 等）
-- `detection.js` shell / 环境写入证据；`apply.js` 薄编排（skill / section / persona + 共享 deps）
+- `detection.js` 路径提取、日志路径识别与 `SKIP_RE`；`env-surface.js` 当前实例环境文件观察范围、快照与比较；`apply.js` 薄编排（skill / section / persona + 共享 deps）
 - `ids.js` 稳定条目 id 与 schema 版本（`idFor` / `SCHEMA_VERSION`）
 
-`tools/` 每个工具一个文件（init / query / links / write / ignore，各导出一个 `register*`）；`events/` 每个监听一个文件（agent-created / session-events / probe-miss / reminder / dispose）。
+`tools/` 每个工具一个文件（init / query / links / write / ignore，各导出一个 `register*`）；`events/` 每个监听一个文件（agent-created / session-events / path-observer / probe-miss / reminder / dispose）。
 
 ---
 
@@ -76,12 +76,12 @@ export const inject = ['skills', 'systemPrompt', 'tools', 'fs', 'shell', 'workin
 | 事件 | 什么时候 | 用来做什么 |
 |---|---|---|
 | `agent/created` | 新会话建立 | 判定工作区状态，`undecided` 时注入一次询问引导 |
-| `session/event` → `turn/start` | 每轮开始 | 拍轮首所有日期日志的 mtime 快照表；重置逐轮状态 |
+| `session/event` → `turn/start` | 每轮开始 | 拍轮首所有日期日志的 mtime 快照表；`supplement && envReminder` 时另拍当前实例环境文件快照；重置逐轮状态 |
 | `session/event` → `deliverables/presented` | `present` 成功交付后 | 记本轮有交付（含 PTC 嵌套）；基础触发依据之一 |
 | `session/event` → `tool/call` | 工具**执行前** | 文件工具（write/edit 等）记 `writtenPaths`、日志路径与 `wroteLog` 补充；不再观察 shell |
 | `session/event` → `workspace/changes` | 官方摘要追加到会话时 | 若本轮 turn-stopping 先跑且 pending 匹配，`queueMicrotask` 后重判提醒 |
 | `session/event` → `turn/end` | 轮次结束 | 清掉未触发的 pending 补偿锚点 |
-| `tools/pre-execute` | 工具调用准备阶段（waterfall） | 仅 `supplement: true`：观察任意工具的 `command/cmd/script` 参数，收点名路径、疑似写盘、环境变更；必须 `return next()` |
+| `tools/pre-execute` | 工具调用准备阶段（waterfall） | 仅 `supplement: true`：观察任意工具的 `command/cmd/script` 参数，收集点名绝对路径候选并在首次出现时拍基准；必须 `return next()` |
 | `agent/turn-stopping` | 轮次即将收尾 | 读官方摘要 + present（+ 可选补漏）判「该提醒吗」，是则 `agent.steer()` 插一条消息 |
 | `session/disposed` | 会话销毁 | 清掉该会话的逐会话状态 |
 
@@ -126,11 +126,10 @@ return (await pathExists(ctx, cwd, `${LOG_DIR}/${INDEX_SCRIPT}`)) ? 'enabled' : 
 | `logDate` | 轮首那天的日期 | 和 `logStamps` 一起圈出本轮经过的日期区间（轮首日到轮尾当天） |
 | `logStamps` | 轮首时所有日期日志 `日期 → {mtimeMs, size}` | 判「这轮写没写日志」的客观依据；跨零点后写次日日志也能认出来 |
 | `presented` | 本轮是否收到成功的 `present` 交付 | 基础触发依据；空文件列表或别的轮次不算 |
-| `pathStamps` | 命令串里点名过的路径 → 轮首戳 | 仅 `supplement`；**跨 `tools/pre-execute` 累积**，到轮尾才整体比对 |
-| `shellSuspect` | 本轮见过疑似写盘的 shell 命令 | 仅 `supplement`；关键词只作补漏的一票 |
+| `pathStamps` | 命令串里点名过的路径 → 首次出现时戳 | 仅 `supplement`；**跨 `tools/pre-execute` 累积**，到轮尾才整体比对 |
+| `envSnapshot` / `envChanged` | 轮首当前实例环境文件快照 / 轮尾比对结果缓存 | 仅 `supplement && envReminder`；路径与树大小上限见 LIMITATIONS |
 | `pendingTurn` / `pendingAgent` | 本轮 turn-stopping 时官方摘要尚未就绪 | 等 `workspace/changes` 到达后 microtask 重判；`turn/end`、下一轮或事件到达后清掉 |
-| `reminded` | 已提醒过的轮次号 | 每轮最多一次 |
-| `envWrite` / `envReminded` | 本轮是否改过运行环境 / 已就环境变更提醒过的轮次 | 与工作区改动**分开计**，见「环境变更单开一路」 |
+| `reminded` / `envReminded` | 文件/环境提醒已发过的轮次号 | 每轮最多一次；6a 文件提醒优先，环境提醒不会与它叠加 |
 
 `turn/start` 时如果发现 `state.workspace === undefined`（会话恢复、插件热重载后继续旧会话），会补判一次状态 —— 但**只判状态、不注入引导**，引导只在 `agent/created` 时问一次。
 
@@ -173,13 +172,14 @@ return (await pathExists(ctx, cwd, `${LOG_DIR}/${INDEX_SCRIPT}`)) ? 'enabled' : 
 
 ### 高级补漏（`supplement: true`，默认关闭）
 
-官方清单的盲区（仓库外 shell、gitignored、非 git 工作区等）可由这一层补一点，但它仍是启发式，不保证覆盖。
+官方清单的盲区（仓库外 shell、gitignored、非 git 工作区等）可由这一层补一点，但它仍是补漏，不保证覆盖。它不再用命令文本猜「像不像写盘」或「像不像改环境」，只看两类文件事实：命令里点名的绝对路径有没有真的变；当前实例的少数环境文件有没有真的变。
 
-**入口是 `tools/pre-execute`，不是 `tool/call` 白名单。** 它挂在共享 tools waterfall 上，顶层调用、PTC 内嵌调用和第三方工具（如 `ops_bash`）都经过；handler 签名 `(exec, next)`，最后必须 `return next()`。只有 `enabled && supplement && exec.host === undefined` 且 `exec.agent?.session` 存在时采集：
+#### 点名路径：`tools/pre-execute` 收集候选，轮尾 stat 才投票
+
+**入口不是工具名白名单。** 它挂在共享 tools waterfall 上，顶层调用、PTC 内嵌调用和第三方工具（如 `ops_bash`）都经过；handler 签名 `(exec, next)`，最后必须 `return next()`。只有 `enabled && supplement && exec.host === undefined` 且 `exec.agent?.session` 存在时采集：
 
 - 参数取 `command ?? cmd ?? script`（字符串）；不看工具名。
-- 先对 `collectShellPaths(command)` 抽出的绝对路径拍 `pathStamps`（同一路径只记第一次，轮切清空）；首见发生在命令执行前。
-- `looksLikeShellWrite(command)` 为真记 `state.shellSuspect`；再为真时 `isEnvMutation(command)` 记 `state.envWrite`。
+- 对 `collectShellPaths(command)` 抽出的绝对路径拍 `pathStamps`（同一路径只记第一次，轮切清空）；首见发生在命令执行前。
 - 任何异常都吞掉并只写 debug log，不阻断工具执行。
 
 判定：
@@ -188,17 +188,16 @@ return (await pathExists(ctx, cwd, `${LOG_DIR}/${INDEX_SCRIPT}`)) ? 'enabled' : 
 |---|---|---|
 | 官方清单 | 见基础层 | 仓库外 shell/脚本；`ignoreDirs` 截断时保守 |
 | present | 成功的交付事件，含工作区外 | 只有模型真的调 `present` 才有 |
-| 点名路径（补漏） | 命令里出现的绝对路径有没有变 | 命令里没有路径的脚本写（`python gen.py`） |
-| 命令关键词（补漏） | 命令文本看起来像写盘 | 猜的，永远有写法猜不到 |
-| 环境变更（补漏） | 装/卸插件、写 DSH 家目录的命令 | 只认 shell 命令里能看出来的 |
+| 点名路径（补漏） | 命令里出现的绝对路径有没有变 | 命令参数里没有路径的脚本写（`python gen.py`、只传 `script_path`） |
+| 环境文件（补漏） | 当前实例的 profile 配置/清单与本地插件源码有没有变 | 范围外文件、纯内存/未落盘、其他实例 |
 
-`changedByFiles = 官方记录 total>0（经忽略清单抵消后） || byPathsVote || shellSuspect`。`byPaths === false` 绝不能否决其他证据：它只说明盯的几处没变。没有官方清单时补漏照常工作（凭它自己的 shell 证据），但基础文件提醒不会恢复自建快照。`supplement` 关闭时整条 `pre-execute` 观察不采集，路径/关键词/环境分支全不参与。
+`changedByFiles = 官方记录 total>0（经忽略清单抵消后） || byPathsVote`。`byPaths === false` 绝不能否决其他证据：它只说明盯的几处没变。没有官方清单时点名路径补漏照常工作，但基础文件提醒不会恢复自建快照。`supplement` 关闭时 `pre-execute` 候选观察和环境快照都不采集。
 
-### 点名路径仍只投赞成票，且只记首次
+### 点名路径只投赞成票，且只记首次
 
-`byPaths === false` 直接丢掉，只 `true` 参与。同一路径在本轮先出现后不改、第二条再出现时首见基准不覆盖。`pathStamps` 存在 `state.pathStamps`，跨命令累积到轮尾，轮切清空。`Get-Content` 这类只读命令只拍基准、不置 `shellSuspect`，不会催。
+`byPaths === false` 直接丢掉，只 `true` 参与。同一路径在本轮先出现后不改、第二条再出现时首见基准不覆盖。`pathStamps` 存在 `state.pathStamps`，跨命令累积到轮尾，轮切清空。`Get-Content` 这类只读命令也会拍基准，但轮尾没变就没有赞成票，不会催。
 
-`collectShellPaths` 的豁免（实现仍在 `lib/core/impl.js`）：临时目录、盘符根、家目录/`.dsh` 这类过宽目标、`.dsh\sessions|logs|storages|attachments` 等宿主常写路径；每条命令最多 `PATH_STAMP_LIMIT = 32` 个；here-string 正文里的路径不算。原因和旧版本相同。
+`collectShellPaths`（实现仍在 `lib/core/impl.js` 与 `lib/core/detection.js`）的候选支持 Windows `C:\` / `C:/` 正反斜杠、MSYS `/c/...` 与 POSIX 绝对路径；临时目录按边界过滤，盘符根、家目录/`.dsh` 这类过宽目标、`.dsh\sessions|logs|storages|attachments` 等宿主常写路径也豁免。每条命令最多 `PATH_STAMP_LIMIT = 32` 个；here-string 正文里的路径不算。原因与代价见 LIMITATIONS。
 
 ### `SKIP_RE`：用户说「不用记」
 
@@ -223,13 +222,16 @@ const SKIP_RE =
 
 ### 环境变更单开一路（6a-env）
 
-「装/卸插件、改 DSH 配置」这类写入常落在官方清单之外（`~/.dsh/profiles`、`$env:DSH_PROFILE_DIR`），2026-10-28 装 `dsh-archive-manager` 那次就漏过。
+「装/卸插件、改 DSH 配置」这类写入常落在官方清单之外（`~/.dsh/profiles`、`$env:DSH_PROFILE_DIR`），2026-10-28 装 `dsh-archive-manager` 那次就漏过。旧版靠关键词猜 shell 命令；2026-12-25 起改为比较**当前运行实例的环境文件快照**。
 
-`isEnvMutation()` 在 `tools/pre-execute` 时置 `state.envWrite`，轮尾多一条 **6a-env** 分支：写命令里出现 `dsh plugin add|remove|install|uninstall|update|link|unlink`，或写 `$env:DSH_PROFILE_DIR` / `%DSH_HOME%` / `.dsh\profiles` 等家目录路径，就算改过运行环境。它**不并入 `changed`**，与文件改动分开计；同一轮两条提醒互斥（6a 优先，因为它已经覆盖了「文件也改了」的情形）。
+只在 `supplement && envReminder` 时生效。`turn/start` 用 `resolveEnvScope(process.env)`：
 
-这条只在 `supplement && envReminder` 时生效。纯环境变更（只命中关键词 `dsh plugin add`，没有官方文件变化或点名路径变化）走 6a-env 专用文案，不让通用「改过文件」提醒抢在前面。
+- DSH home 取非空 `DSH_HOME`，缺省 `~/.dsh`；profile 目录取 `DSH_PROFILE_DIR`，或由安全的单段 `DSH_PROFILE` 推导 `<home>/profiles/<name>`；没有 profile 的启动方式只观察 home 配置。
+- 固定文件：当前 profile 的 `cordis.patch.yml`、`package.json`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`、`compatibility.json`，以及 DSH home 下的 `cordis.patch.yml`。
+- 本地插件源码：从 profile `package.json` 的 dependencies 里只挑 `link:` / `file:` 指向的现存目录（相对路径按 profile 解析；不碰 tarball、registry 依赖），递归拍树快照；每棵最多 5000 个文件、总发现上限 64 个目录，超限/读不了的树整棵不参与比较，不拿半张表说「变了」。
+- 不观察：会话、日志、缓存、`storages`、`attachments`、凭据、其他 profile/home、`node_modules`、`.git` 等。具体排除与边界见 LIMITATIONS。
 
-刻意不认裸 `pnpm add` / `npm install` —— 它们在临时目录试跑也是写命令，改的却是临时的 `node_modules`，不是运行环境，认了只会误报。
+轮尾重拍并只比变化：固定文件自身或有关来源出现新增/删除/`mtimeMs`/`size` 改变，即 `envChanged`。**不并入 `changedByFiles`**；同一轮文件提醒优先，环境提醒只在 `!wroteLog`、未提醒且 `envReminder` 开时发一次，专用文案。发送时同时在 `reminded` 与 `envReminded` 记本轮，避免官方摘要晚到重判时叠加第二条。纯环境变更（文件提醒条件不成立）也能单独提醒。
 
 ---
 
@@ -570,7 +572,7 @@ export function readFlag(config, field, fallback = true) {
 - **日志日期快照与区间判定**：`snapshotLogStamps` 两种布局、`logWroteInRange` 新增/改动/删除、区间外旧日志不算、跨零点写次日日志不误催、只改旧日志仍提醒
 - **工具**：`annals_init` 两个分支、`annals_query` 检索入口
 - **检索质量**：真机踩出来的回归
-- **shell 命令判定**：误报回归（`rm ` 子串、`2>&1`、here-string、临时目录豁免、上限截断）；`tools/pre-execute` 对任意工具名/远端 host 的处理
+- **路径提取与环境快照**：正反斜杠/MSYS/POSIX/形近临时根、点名的绝对路径首次拍基准、here-string 剥离、上限截断；环境范围解析与 profile 缺失、`link:`/`file:` 插件目录发现、固定文件与源码树变化、噪声排除/超限、双开关、同轮文件与环境只提醒一次；`tools/pre-execute` 对任意工具名/远端 host 的处理
 - **漏查探测**：只记，不打扰
 - **自指误报**：插件自己写的状态文件不能算「工作区改过」
 - **工作区忽略清单**：目录名规范化、官方清单完整时整棵忽略、变化归属、连续两轮候选的纯函数、`annals_ignore` 五个 action、初始化报告提示

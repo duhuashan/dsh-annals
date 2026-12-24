@@ -62,29 +62,27 @@
 
 **代价**：忽略目录里一次改超过 `maxFiles` 个文件，会被按「可能有别处改动」保守提醒；这个场景下用户得再忽略一次或关掉提醒。旧版用自建快照可以精确跳过整棵目录，但新基础层不再扫描工作区，无法补这个精度。
 
-### 7. 高级补漏：不在工具名白名单，在 `tools/pre-execute` 看参数
+### 7. 高级补漏：不在工具名白名单，在 `tools/pre-execute` 收路径候选
 
 `supplement: true` 时才挂观察：`ctx.on('tools/pre-execute', (exec, next) => ...)` 是共享 waterfall，顶层调用、PTC 嵌套调用和第三方工具（`ops_bash` 等）都经过；handler 必须在任何情况下 `return next()`，异常只写 debug log，不能挡工具执行。
 
-只采样本机（`exec.host === undefined`）且 `exec.agent?.session` 存在的调用；从 `exec.arguments` 取 `command ?? cmd ?? script`（非空字符串），因此不需要维护 shell 工具名单。路径基准在命令真正执行前拍，关键词判定也在这里做：
+只采样本机（`exec.host === undefined`）且 `exec.agent?.session` 存在的调用；从 `exec.arguments` 取 `command ?? cmd ?? script`（非空字符串），因此不需要维护 shell 工具名单。这里只做一件事：对 `collectShellPaths(command)` 抽出的绝对路径在首次出现时拍 `pathStamps`（同一路径不覆盖）。**不再判断命令像不像写盘，也不再从命令文本猜环境变更。**
 
-- `looksLikeShellWrite(command)` 为真 → `state.shellSuspect = true`；同时 `isEnvMutation(command)` 才置 `state.envWrite = true`。
-- `collectShellPaths(command)` 的路径第一次出现时拍 `pathStamps`（同一路径不覆盖）。
-- `supplement: false` 时整个观察不采集，路径/关键词/环境分支都不参与。
-
-**盲点**：脚本内部执行的写文件操作，命令串里看不到；参数不是这三个字段的工具也不会被识别。它只是补官方盲区的启发式，不是第二套精确监控。
+**盲点**：命令参数里没有目标路径的脚本写（`python gen.py`、只传 `script_path`）看不到；路径放在 shell/脚本变量里不展开；远端 host 不采样。它是补官方盲区的启发式，不是第二套精确监控。
 
 ### 8. 点名路径比对只投赞成票，且只在首次出现时拍基准
 
-`byPaths` 盯的是一组具体路径；`false` 只意味着「盯的那几处没动」，别处一概没看。拿它否决官方摘要或关键词，等于把「我没查」当成「没发生」。因此 `byPaths === false` 直接丢掉，只有 `true` 参与补漏。
+`byPaths` 盯的是一组具体路径；`false` 只意味着「盯的那几处没动」，别处一概没看。拿它否决官方摘要，等于把「我没查」当成「没发生」。因此 `byPaths === false` 直接丢掉，只有 `true` 参与补漏。
 
-同一路径被同一轮多条命令先后点到时，后一条不重拍 —— 否则「第一枪改了、第二枪只是读」会把基准改写成「改过之后」，轮尾比对成了自己跟自己比，改动凭空消失。基准存在 `state.pathStamps`，跨 `tools/pre-execute` 累积到轮尾，轮切清空。
+同一路径被同一轮多条命令先后点到时，后一条不重拍 —— 否则「第一枪改了、第二枪只是读」会把基准改写成「改过之后」，轮尾比对成了自己跟自己比，改动凭空消失。基准存在 `state.pathStamps`，跨 `tools/pre-execute` 累积到轮尾，轮切清空。只读命令也会拍基准，但没变就没有赞成票，不会催。
 
 ### 9. 点名路径上限、临时目录与宿主常写路径的豁免
 
-`PATH_STAMP_LIMIT = 32`：防 `find C:\ -name x` 这种把整台机器写进命令串的形态。临时根（`D:\Temp`、`os.tmpdir()` 等）里的路径不盯：写临时文件本来就不算改工作区。盘符根（`C:\`）同样丢掉。here-string（`@'…'@`）正文里的路径也剥掉 —— 那是要写进文件的数据，不是命令的操作数。
+`PATH_STAMP_LIMIT = 32`：防 `find C:\ -name x` 这种把整台机器写进命令串的形态。`extractAbsolutePaths` 认 Windows 反斜杠/正斜杠盘符（`C:\x`、`C:/x`）、MSYS `/c/...`（归一成 `C:\...`）与 POSIX 绝对路径；不认相对路径和 `~`（要靠 cwd/用户解析，工作区外说不清）。临时根（`D:\Temp`、`os.tmpdir()` 等）按**目录边界**过滤：`D:\Temp\x` 算临时，`D:\Tempest\x` 不算；临时根里的路径不盯，写临时文件本来就不算改工作区。盘符根（`C:\`）和 POSIX 根 `/` 同样丢掉。here-string（`@'…'@`）正文里的路径指数据正文，不是命令操作数，也会剥掉。
 
 `.dsh\sessions`、`.dsh\logs`、`.dsh\storages`、`.dsh\attachments` 四棵子树（含目录本身）以及家目录、`.dsh` 本身等过宽目标也被排除：宿主每步都在写会话记录，只要读过它就能把点名比对变成必然的「改过」。代价是：真的通过命令改这些宿主目录里的文件，这条证据看不到（官方摘要或 `present` 仍在）。
+
+**仍会漏的形状**：带空格的路径会被按空格截断；变量拼接后的路径不展开；命令只写了临时路径而脚本又写别处时看不到。这些不靠加关键词补，宁可漏一票也不制造误报。
 
 ### 10. 用户说「这轮不记日志」时用固定词组匹配，不做语义推断
 
@@ -100,24 +98,34 @@
 
 **已知认不出**：`别记录这个错误，改用记忆里的方案`（局部否定会被当成整轮）。这属于正则的表达力上限，不是 bug。
 
-### 11. 关键词补漏只在 `supplement` 下生效，而且只是一票
+### 11. 命令关键词猜法已删除（2026-12-25）
 
-**默认基础层完全不看命令文本**。开启 `supplement` 后，`looksLikeShellWrite(command)` 为真记 `shellSuspect`；它和路径戳共同补官方看不到的 shell 写盘。只要关键词命中就足以提醒（除非是「纯环境变更」——见下一条的专用文案），不要求先有官方/路径证据，否则 `npm install` 这类没写具体路径的补漏就永远轮不到。
+旧版在 `supplement` 下用 `looksLikeShellWrite(command)` 把命令文本猜成「疑似写盘」，再叠 `isEnvMutation(command)` 猜「是否改了 DSH 环境」。这两套已整体删除，当前代码里没有 shell 关键词、工具名白名单或环境路径正则分支；不在文档里保留它们的判定表。
 
-这套判定是猜的。历史误报源包括：
+**为什么删**：命令关键词永远认不全写法（脚本内部、`script_path`、变量拼接、UI 设置写入都漏），又容易误认只读命令；把「环境」缩成几条 `.dsh` 子路径/命令行字面量也不符合当前实例的真实环境文件布局。现在改由路径戳（第 7–9 条）和环境文件快照（第 12 条）两种文件事实回答，删掉猜词这一票，少一类不可证明的证据。
 
-- `echo "==== form 枚举定义 ===="` 里的 `form`（含 `rm `）
-- `2>&1` 里的 `>`
-- here-string 正文里出现的指令词
-- 只碰 `D:\Temp` 的命令
+历史误报（`echo "==== form 枚举定义 ===="` 中的 `form`、`2>&1` 中的 `>`、here-string 正文里的指令词、只碰 `D:\Temp` 的命令等）和对应的关键词例外都不再是运行时行为；新增覆盖应写「某个文件真的变了/没变」的用例，不要恢复关键词例外。
 
-均已单独修掉（`SHELL_WRITE_HINTS` 只收长到不会偶然撞上的词，短词根走 `SHELL_WRITE_RE`），但它终究是启发式。0.5.3 补的 `dsh plugin add|remove|…`、`[System.IO.File]::WriteAllText(...)`、`Invoke-WebRequest … -OutFile`、`git clone`、`npm ci` 也只在 `supplement` 下作为这一票生效。
+### 12. 环境文件观察：当前实例的白名单，不是全 home 监控
 
-### 12. 环境变更单开一路提醒，归 `supplement` 管
+环境变更提醒在 `supplement && envReminder` 时工作：`turn/start` 调 `resolveEnvScope(process.env)` 得到范围并拍 `snapshotEnvSurface`，轮尾提醒判定时重拍，由 `envSurfaceChangedSince` 给出 `envChanged`。只有 `!wroteLog`、本轮未提醒且 `envReminder` 开时发一条 **6a-env** 专用文案；同一轮文件提醒优先，发送时同时写入 `reminded` / `envReminded`，官方摘要晚到重判不会发第二条。
 
-装/卸插件、改 DSH 配置这类命令写入常落在仓库外（`~/.dsh/profiles`、`$env:DSH_PROFILE_DIR`）；官方 git 快照可能看不到（尤其非 git 或 gitignored 部分），旧的自建快照也抓不到。`supplement` 下 `isEnvMutation(command)` 置 `state.envWrite`，轮尾多一条 **6a-env** 分支：写命令里出现 `dsh plugin add|remove|install|uninstall|update|link|unlink`，或写 `$env:DSH_PROFILE_DIR` / `%DSH_HOME%` / `.dsh\profiles` 等家目录路径，就算改过运行环境。
+**范围怎么定**（`lib/core/env-surface.js`）：
 
-它**不并入 `changedByFiles`**，与文件改动分开计；同一轮两条提醒互斥（通用文件提醒优先，因为它已经覆盖了「文件也改了」的情形）。**纯环境变更**（只命中关键词、没有官方文件变化或点名路径变化）走 6a-env 专用文案，不让通用「改过文件」提醒抢在前面。只在 `supplement && envReminder` 时生效；`envReminder` 默认 true，但 `supplement` 默认 false。为什么裸 `pnpm add` / `install` 不算，见 [ARCHITECTURE.md](ARCHITECTURE.md#环境变更单开一路6a-env)。
+- home：非空 `DSH_HOME`，否则 `homedir()/.dsh`。不读取显式配置覆盖或更多 home 解析优先级；运行时环境没给对，就观察不到那个 home。
+- profile：非空 `DSH_PROFILE_DIR`（必须是绝对路径）；否则仅当 `DSH_PROFILE` 是安全单段名时推导 `<home>/profiles/<name>`。没有 profile 的启动方式只观察 home 的 `cordis.patch.yml`。
+- 固定文件（`mtimeMs` 或 `size` 变化都算）：当前 profile 的 `cordis.patch.yml`、`package.json`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`、`compatibility.json`，以及 home 的 `cordis.patch.yml`。
+- 本地插件源码：只从 profile `package.json` 的 dependencies 里挑 `link:` / `file:` 指向的本地目录（相对路径按 profile 目录解析），不发现 tarball 或 registry 包；目录清单来自官方 profile 清单，`local-plugins` 不是被写死的目录名。
+
+**明确不看**：`sessions`、`logs`、`cache`、`storages`、`attachments`、`.credentials.yaml`、`.env`、`AGENTS.md`、技能目录、`~/.agents`、`%APPDATA%\DSH`、其他 profile/home、`node_modules`、`.git`；本地源码树递归时整棵跳过 `.git/.hg/.svn/node_modules/.cache`，不跟随符号链接。这样不会因为会话日志、缓存、storages 频写而每轮都催，也不读取凭据内容。
+
+**代价与盲区**：
+
+1. 只观察当前进程解析到的 home/profile，其他隔离 home、其他 profile、另一个 Windows 用户、启动器数据目录都不在范围；`envChanged=true` 只代表当前实例这份白名单里真的变了。
+2. 文件布局绑定当前 DSH 0.3.0-rc.4 的 profile 清单结构；升级 DSH 若改目录/依赖写法，需要维护 `ENV_PROFILE_FILES` 或发现逻辑，否则会漏。无官方保留的 `local-plugins` 假设。
+3. 每棵源码树最多 5000 个文件、最多发现 64 个本地目录；超限或读不了的树整棵标 `unreliable` 并整棵不比较（不会拿半张表说变了），因此大插件仓/超大目录会漏，避免整盘遍历。
+4. 只看轮首到轮尾之间的磁盘变化：轮中后才加载插件没有轮首基准；纯内存设置未落盘、外部服务状态、同一 mtime/size 的原样重写不算；`node_modules` 内手改、symlink 指向目标的变化不保证捕获。装/卸插件通常命中 `package.json`/`pnpm-lock.yaml`，改 `link:` 本地源码命中源码树，这两类主场景有专门离线用例。
+5. 环境快照与路径戳不并入 `changedByFiles`；同一轮只发一条提醒。若用户只开了 `supplement` 关了 `envReminder`，不拍环境快照也不提示。`enabled` 为假时整条链路不注册。
 
 ---
 

@@ -26,7 +26,7 @@ AI 开一个新会话，之前的事一件不剩。上一轮定下的方案、�
 
 ### 它不读心
 
-插件靠文件改动触发：DSH 的官方变更清单说这一轮有文件变化（不按工作区内、外过滤），或者模型通过 `present` 交付了文件，它才会在收尾提醒 AI 判断要不要记。你想的、聊的，只要没落成文件、也没让它记，就不进日志。官方清单也有盲区（例如仓库外由 shell 脚本直接写文件）；默认不补这部分，要连这类本会话的 shell 写入也一起看，可以在设置里打开「高级补漏」。
+插件靠文件事实触发：DSH 的官方变更清单说这一轮有文件变化（不按工作区内、外过滤），或者模型通过 `present` 交付了文件，它才会在收尾提醒 AI 判断要不要记。你想的、聊的，只要没落成文件、也没让它记，就不进日志。官方清单也有盲区（例如仓库外由 shell 脚本直接写文件）；默认不补这部分，打开「高级补漏」后，还会看本会话命令点名的绝对路径是否真的变了，以及当前 DSH 实例的环境文件（profile 配置/插件清单、本地插件源码）是否真的变了。
 
 所以别期待太多，它不替你写周报。能指望的是这几件：
 
@@ -109,12 +109,12 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 |---|---|
 | 官方变更清单报了本轮有改动，或通过 `present` 交付了文件，但没写今天的日志 | 催它判断该不该记、该记就写 |
 
-官方清单由宿主 `dsh-workspace-changes` 服务给出：git 工作区里，仓库内任何来源的改动（含 shell）都在清单里；仓库外只有文件工具（`write` / `edit` / `apply_patch` 等）的改动才看得到。设置页打开「高级补漏」（`supplement`，默认关闭）后，额外观察本会话经过 `tools/pre-execute` 的 shell 等工具参数：
+官方清单由宿主 `dsh-workspace-changes` 服务给出：git 工作区里，仓库内任何来源的改动（含 shell）都在清单里；仓库外只有文件工具（`write` / `edit` / `apply_patch` 等）的改动才看得到。设置页打开「高级补漏」（`supplement`，默认关闭）后，额外观察两类文件事实：
 
 | 高级补漏额外提醒 | 说明 |
 |---|---|
-| 这一轮的命令疑似写盘（官方清单没报） | 命令里点名的绝对路径变了，或命令文本看起来像写盘，补一条文件提醒。不再按 `pwsh` / `bash` 固定工具名；`ops_bash`、PTC 内嵌 shell 调用也走同一入口。看不到脚本内部的文件操作 |
-| 这一轮装了/卸了插件、改了 DSH 配置，但没写日志 | 单独催一次；`envReminder` 关掉时不发 |
+| 这一轮命令里点名的绝对路径真的变了（官方清单没报） | 轮首对命令里的绝对路径拍基准、轮尾 stat 比对；只有改/建/删才补一条文件提醒。不再判断命令像不像写盘，不按 `pwsh` / `bash` 固定工具名；`ops_bash`、PTC 内嵌 shell 调用也走同一入口。看不到脚本内部没写进命令串的文件操作 |
+| 这一轮当前 DSH 实例的环境文件真的变了，但没写日志 | 比较轮首/轮尾快照：当前 profile 的 `cordis.patch.yml`、`package.json`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`、`compatibility.json`，DSH home 的 `cordis.patch.yml`，以及 profile 清单里 `link:` / `file:` 指向目录的本地插件源码。`envReminder` 关掉时不发 |
 
 官方 `workspaceChanges` 服务不可用时，基础文件提醒停用并只在日志里告警一次，不再拿 annals 自己拍的工作区快照顶替；`present` 和高级补漏仍照常工作。官方摘要是异步写入时，插件会等 `workspace/changes` 事件到达后补判当前轮。
 
@@ -156,7 +156,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 | 常驻规矩 | 一段精简版日志规矩，每轮都在系统提示里 | 防止「模型没加载技能就忘了要记」 |
 | 小鲸鱼人设 | 标准版/精简版/自定义三种语气提示，默认关闭，设置页可开 | 想让每轮对话多一点趣味时 |
 | 轮次提醒 | 轮次收尾时看 DSH 官方变更清单有没有本轮改动、或有没有 `present` 交付，却没写日志 | 提醒本身不占你注意力，只在它漏记时出现 |
-| 环境变更提醒 | 开启 `supplement` 后，判断这一轮装/卸了插件、改了 DSH 配置却没写日志 | 这类写入常在官方变更清单之外，开高级补漏才提醒 |
+| 环境变更提醒 | 开启 `supplement` 后，按当前实例环境文件快照判断 profile 配置/插件清单或本地插件源码是否真的变了却没写日志 | 这类文件常在官方变更清单之外，开高级补漏才观察 |
 | `annals_init` | 一次初始化整个日志系统 | 首次启用；或反悔后重新启用 |
 | `annals_query` | 按内容找：忘了一件事在哪，用关键词捞 | 动手做一件「感觉做过」的事之前 |
 | `annals_links` | 按关系找：知道是哪一条，看它引了谁、谁引了它 | 改文件前想知道以前哪些条目碰过它 |
@@ -203,7 +203,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 | 字段 | 默认 | 含义 | GUI |
 |---|---|---|---|
 | `enabled` | `true` | 总开关 | ✅ |
-| `supplement` | `false` | 高级补漏：默认关闭，只认 DSH 官方变更清单和 `present` 交付；开启后额外观察本会话 shell 等工具的疑似写盘（含官方看不到的仓库外/被忽略文件），并启用环境变更提醒 | ✅ |
+| `supplement` | `false` | 高级补漏：默认关闭，只认 DSH 官方变更清单和 `present` 交付；开启后额外观察命令点名的绝对路径是否真变（补官方看不到的仓库外/被忽略文件），并比较当前实例环境文件快照（profile 配置/插件清单、本地插件源码） | ✅ |
 | `probe` | `false` | 检索记录：把每次 AI 调用插件检索工具记到 `日志\annals-probe.jsonl`，默认关闭 | ✅ |
 | `persona` | `false` | 小鲸鱼人设总开关；关闭时任何预设都不注入（默认关闭） | ✅ |
 | `personaPreset` | `standard` | 人设预设：`standard` / `simple` / `custom:<id>`；`persona: true` 时生效 | ✅ |
@@ -211,7 +211,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 | `skill` | `true` | 注册 `annals` 技能 | ❌ 只能改 YAML |
 | `section` | `true` | 注入常驻日志规矩 | ❌ 只能改 YAML |
 | `reminder` | `true` | 轮次收尾提醒（官方变更清单有改动或 `present` 交付但没写今天日志） | ❌ 只能改 YAML |
-| `envReminder` | `true` | 环境变更提醒（需同时开启 `supplement`；装/卸插件、改 DSH 配置但没写日志） | ❌ 只能改 YAML |
+| `envReminder` | `true` | 环境变更提醒（需同时开启 `supplement`；当前实例环境文件快照真的变了却没写日志） | ❌ 只能改 YAML |
 | `initTool` | `true` | 注册 `annals_init` 工具 | ❌ 只能改 YAML |
 | `skipSubagents` | `true` | 子代理会话不提醒 | ❌ 只能改 YAML |
 | `disabledPresets` | `[]` | 在这些 preset 的会话里不启用本插件（不提醒/不注入/不探针）；按 preset id 前缀匹配，含 `*` 时按 glob，具体预设名在 `cordis.patch.yml` 里配 | ❌ 只能改 YAML |
@@ -297,7 +297,8 @@ node --test test/docs.test.mjs           # 文档一致性（行数/计数/锚�
 下面这些是你真会撞上的。纯内部实现（为什么这么判、踩过什么坑）在 [LIMITATIONS.md](LIMITATIONS.md)。
 
 - **默认不自动写日志，也不自动跑生成器**。只提醒；该不该记、记什么、什么时候跑生成器，由模型判断。开了 `annals_write` 并由模型调用，它负责写一条、跑生成器校验，并默认提交当日这一个文件（`commit:false` 可关），但仍然不判断该不该记。
-- **默认只认 DSH 官方变更清单和 `present` 交付，不再自己拍工作区快照**。官方清单在 git 仓库内覆盖较全（含 shell 写的）；仓库外只覆盖文件工具，纯 shell/脚本写文件默认不提醒。要补这一类，设置里开「高级补漏」（`supplement`，默认关）；它仍是启发式，受 LIMITATIONS 的盲点限制。宿主没有官方 `workspaceChanges` 服务时基础文件提醒停用（告警一次），不会悄悄退回旧机制。
+- **默认只认 DSH 官方变更清单和 `present` 交付，不再自己拍工作区快照**。官方清单在 git 仓库内覆盖较全（含 shell 写的）；仓库外只覆盖文件工具，纯 shell/脚本写文件默认不提醒。要补这一类，设置里开「高级补漏」（`supplement`，默认关）：命令里点名的绝对路径靠轮尾 stat 才作数，不再用命令关键词猜；另比较当前实例环境文件快照。两者都是补漏而非完整监控，受 LIMITATIONS 的盲点限制。宿主没有官方 `workspaceChanges` 服务时基础文件提醒停用（告警一次），不会悄悄退回旧机制。
+- **环境观察只看当前运行实例**。只认 `DSH_HOME` 与当前 profile 的官方配置/清单，以及 profile `package.json` 里 `link:` / `file:` 指向目录的本地插件源码；不扫会话、日志、缓存、`storages`、凭据、其他 profile/home，也不保证手改 profile `node_modules` 内部文件或放在别处的任意插件仓库。目录布局随 DSH 版本；没有 profile 的启动方式只观察 home 配置。`envReminder` 默认 true，但仍需同时开启 `supplement`。
 - **不扫历史**。不读已完成会话，不生成摘要。
 - **状态是工作区级的**。同一工作区多个会话共享一个状态文件，不同工作区互不影响。
 - **工作区自带同名技能会盖过插件版**。DSH 的技能优先级是「工作区 `.dsh\skills`（rank 100）高于插件运行时注册（rank 250）」。想让插件版成为唯一来源，就别在工作区放 `.dsh\skills\annals\SKILL.md`。
