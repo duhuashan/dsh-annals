@@ -10,7 +10,7 @@
 
 ### 1. 「日志写没写」靠 mtime，不认命令写法
 
-轮首（`turn/start`）给今天的日志文件拍一次 `{mtimeMs, size}` 快照，轮尾再拍一次，变了就算写过。
+轮首（`turn/start`）给工作区内所有日期日志文件拍一张 `日期 → {mtimeMs, size}` 表（`snapshotLogStamps`，按月与扁平布局都扫），轮尾重拍一次。用 `logWroteInRange` 检查 `[轮首日期, 轮尾当天]` 区间内有没有任一日期新建、改动或被删，有就算写过。这样跨零点后写次日日志也能认出来；只改更早日期旧日志不算（不会冒充本轮写了日志）。
 
 **好处是写法无关**：`Set-Content`、`[System.IO.File]::WriteAllText`、`>>`、Node 的 `appendFileSync` 一视同仁；且能抓住「写了又还原」（内容一致但 mtime 变了）。
 
@@ -19,6 +19,8 @@
 **另有一条副作用是想要的行为**：读取日志不改 mtime，所以「命令里提到日志路径但只是 `Get-Content`」不会被误判成写过。
 
 官方摘要 `files` 命中 `LOG_PATH_RE` 也算写过；`tool/call` 看到的结构化文件工具路径仍补记 `wroteLog`。这三路都是「写过」的并集，只影响是否重复催写，不参与文件变化判定。
+
+**索引新鲜度提醒已删除（2026-12-25）**：`annals_write` 写入时总跑生成器校验，手工写日志忘跑索引是边缘场景，不再保留 `isIndexStale` 判定、`logDirty` 粘性状态、`remindedIndex` 与对应提醒文案。手工写日志后请自己运行 `node 日志\_生成器\build-index.mjs`。
 
 ### 2. 「改没改文件」交给官方 workspaceChanges，不再自己拍整区快照
 
