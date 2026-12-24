@@ -6,7 +6,7 @@
 
 ---
 
-## 一、提醒引擎：判「改没改文件」
+## 一、提醒引擎：官方清单为基础，补漏为选项
 
 ### 1. 「日志写没写」靠 mtime，不认命令写法
 
@@ -18,63 +18,73 @@
 
 **另有一条副作用是想要的行为**：读取日志不改 mtime，所以「命令里提到日志路径但只是 `Get-Content`」不会被误判成写过。
 
-### 2. 「改没改文件」靠工作区快照，不再猜命令行
+官方摘要 `files` 命中 `LOG_PATH_RE` 也算写过；`tool/call` 看到的结构化文件工具路径仍补记 `wroteLog`。这三路都是「写过」的并集，只影响是否重复催写，不参与文件变化判定。
 
-轮首扫一遍工作区，记下每个文件的 `mtimeMs:size`；轮尾再扫一遍，两张不一样就是改过 —— 一次同时覆盖**改动 / 新建 / 删除**，与命令怎么写完全无关（`echo`、`Set-Content`、`node -e`、here-string 一视同仁）。
+### 2. 「改没改文件」交给官方 workspaceChanges，不再自己拍整区快照
 
-**代价**：
+基础层唯一认的文件变化是 DSH 宿主 `workspaceChanges` 对**本轮**给出的摘要：`summary.total > 0` 就是有改动。annals 不再在轮首/轮尾扫描整个工作区（`snapshotWorkspaceStamp` 等纯函数仅留给离线测试模拟官方摘要和旧纯函数测试，不在提醒热路径上）。
 
-1. 「动过」即算改，用编辑器打开再原样保存也算；
-2. 大目录（`node_modules` 那种）每次要扫全量，超过 **20000 个文件**会放弃本次判定（`SCAN_FILE_LIMIT`）；`trackOutside` 打开时退回旧关键词逻辑，默认模式只退回结构化文件工具写过的 `state.writtenPaths`，不采信命令关键词；
-3. `.git` 目录必须跳过 —— `git status` / `git add` 本身会重写 `.git\index`，不跳会把自己扫成「改过」。
+**为什么**：官方在 git 工作区用轮首/轮尾快照，仓库内一切来源的改动都能看到（包括 shell、脚本、第三方工具）；仓库外的文件工具写入也经过 `fs/*-intent` 捕获。它比自建目录扫描更全，也不再需要 annals 在大仓库里每轮遍历 2 万文件。
 
-### 3. 文件工具这条路上还有一层路径过滤
+**代价/盲区**：
 
-`write` / `edit` / `str_replace_editor` 的 `file_path` 是**结构化参数**，可以直接判在不在工作区内；判不了（拿不到 cwd、参数里没路径）一律当成在里面，**宁可多报不要漏报**。
+1. 官方看不到的写入 annals 基础层也看不到：仓库外的纯 shell / 脚本 / 第三方工具直接写文件、gitignored 文件、非 git 工作区的 shell 写。要补这些只能显式打开 `supplement`。
+2. 官方摘要的 `files` 最多列配置的 `maxFiles`（默认 500）个，但 `total` 是全量。因此 `total > 0 && files.length === 0` 仍按「改了」处理。
+3. 官方的覆盖范围由宿主版本决定，升级 DSH 可能改变行为；annals 不假设其内部实现，只消费其公开 `summary` 与 `workspace/changes` 事件。
 
-判据细节（`isInsideWorkspace`）：`..` 逃出工作区 → false（比的是 `..` + 分隔符，`.foo` 这种点开头的目录名不会被误伤）；跨盘符 → false。
+### 3. 官方摘要三态：不能在「还没算完」时下结论
 
-### 4. 三条独立证据取并集（`trackOutside` 模式）
+`officialChanges` 返回 `{ available, recorded, total, files }`：
 
-默认工作区模式（`trackOutside: false`）只取**工作区快照**、**官方清单中经 `isInsideWorkspace` 过滤的工作区内文件**，以及 **`present` 成功交付**；工作区外的官方清单、点名路径、命令关键词都不参与。开启 `trackOutside` 后才回到三条证据（工作区快照 / 官方清单含区外 / 点名路径）取并集。各自看得见什么、看不见什么，以及为什么「取并集不是谁优先」，**只在 [ARCHITECTURE.md](ARCHITECTURE.md#三条证据与日志-mtime) 里写一次**，这里不重抄那张表。
+- `available: false`：服务缺失或接口不完整。
+- `available: true, recorded: false`：服务在但没有本轮 `workspace/changes` 事件，或 summary 还没就绪。
+- `available: true, recorded: true`：拿到摘要。
 
-**0.1.3 及以前是「快照拿到就全信快照」**，导致工作区外的改动（如桌面）快照判 false、官方看见了也轮不到 —— 该提醒的从不提醒。见 issue #1。
+`agent/turn-stopping` 是串行监听，Cordis 按注册顺序逐个 `await`；官方也在自己的监听里追加事件，而且先 append 事件、后 `records.set`。annals 先跑时看不到摘要，不能把「还没算」当作「没改」。因此遇到 `available && !recorded` 会记下 `pendingTurn` / `pendingAgent`；`session/event` 收到同轮 `workspace/changes` 后 `queueMicrotask`，等同步的 append 与 `records.set` 都完成再调 `evaluateReminder` 重判。`turn/end` 或下一轮 `turn/start` 清掉 pending，`reminded` 保证最多一次提醒。
 
-### 5. 点名路径比对只投赞成票，永不投否决票
+> 没有 `workspace/changes` 事件的轮次（正常零改动）不补偿；不会凭空猜摘要。
 
-它盯的是一组具体路径，说 false 只意味着「我盯的那几处没动」，别处一概没看 —— 拿它否决别的证据，就等于把「我没查」当成「没发生」，正是要修的那个病。
+### 4. 官方服务缺失只告警一次，不静默退回自建快照
 
-所以它的 `false` 被直接丢掉，只有 `true` 参与并集。这也是它敢只 stat 几十个路径、不扫目录的原因。
+`ctx.get('workspaceChanges')` 拿不到或没有 `summary` 时，基础文件提醒停用；每个插件实例第一次遇到时写一条 `logger.warn`，之后静默。`present` 不依赖它；`supplement` 的 shell 补漏也不依赖它。
 
-### 6. 点名路径只在 `tool/call` 首次出现时拍基准
+**为什么不退回旧快照**：旧快照已被证明覆盖不全且易误报；同时维护两套「改没改」判据会让行为随宿主版本分叉。宁可明确告警、功能降级，也不假装照常工作。
 
-同一路径被同一轮的多条命令先后点到时，后一条不重拍 —— 否则「第一枪改了、第二枪只是读」会把基准改写成「改过之后」，轮尾比对就成了自己跟自己比，改动凭空消失。
+### 5. `present` 是独立的第二条基础事实
 
-基准存在 `state.pathStamps` 里跨 `tool/call` 累积到轮尾，轮切时清空。
+`session/event` 收到 `deliverables/presented` 且 `files.length > 0`、轮次匹配，就记本轮 `presented`；轮尾若实时状态没收到（插件在轮中途加载），再从 `session.snapshotEvents()` 查一次当前轮兜底。它不依赖官方文件清单，也不受工作区边界限制，覆盖「只交付已有成品、文件没新改」的情形。空文件列表或别轮事件不算；只有 `presented` 而无文件变化时用单独的文案。
 
-`tool/call` 事件由宿主在**命令真正执行之前**提交，所以拍下来的一定是执行前的状态（`dsh-agent-loop` 的 `appendToolCall` 先于 `dispatch`）。
+### 6. 忽略清单只对完整的官方文件列表生效
 
-### 7. 点名路径有上限（32 个/条命令），且豁免临时目录与盘符根
+用户通过 `annals_ignore` 把目录加入 `.dsh\annals.json` 的 `ignoreDirs` 后，收尾判定仍会看官方 `files`：只有 `files.length >= total`（列表未截断）且其中**每个**路径都落在忽略目录内，才把 `total > 0` 抵消。`files` 被截断时无法证明所有变化都被忽略，宁可提醒。`files` 为空而 `total > 0` 同样不会抵消。
 
-`PATH_STAMP_LIMIT = 32`。防的是 `find C:\ -name x` 这种把整台机器写进命令串的形态 —— 不设上限就从「几十次 stat」退化成「一次全盘扫描」。
+**代价**：忽略目录里一次改超过 `maxFiles` 个文件，会被按「可能有别处改动」保守提醒；这个场景下用户得再忽略一次或关掉提醒。旧版用自建快照可以精确跳过整棵目录，但新基础层不再扫描工作区，无法补这个精度。
 
-**临时目录**（`D:\Temp`、`os.tmpdir()` 等）里的路径不盯：写临时文件本来就不算改工作区，盯它只是白 stat 一遍。
+### 7. 高级补漏：不在工具名白名单，在 `tools/pre-execute` 看参数
 
-**盘符根**（`C:\`）同样丢掉，盯它等于盯整块盘。
+`supplement: true` 时才挂观察：`ctx.on('tools/pre-execute', (exec, next) => ...)` 是共享 waterfall，顶层调用、PTC 嵌套调用和第三方工具（`ops_bash` 等）都经过；handler 必须在任何情况下 `return next()`，异常只写 debug log，不能挡工具执行。
 
-**here-string**（`@'…'@`）正文里的路径也剥掉 —— 那是要写进文件的**数据**，不是命令的操作数。
+只采样本机（`exec.host === undefined`）且 `exec.agent?.session` 存在的调用；从 `exec.arguments` 取 `command ?? cmd ?? script`（非空字符串），因此不需要维护 shell 工具名单。路径基准在命令真正执行前拍，关键词判定也在这里做：
 
-### 8. 宿主自己持续写的路径不进点名集合
+- `looksLikeShellWrite(command)` 为真 → `state.shellSuspect = true`；同时 `isEnvMutation(command)` 才置 `state.envWrite = true`。
+- `collectShellPaths(command)` 的路径第一次出现时拍 `pathStamps`（同一路径不覆盖）。
+- `supplement: false` 时整个观察不采集，路径/关键词/环境分支都不参与。
 
-`.dsh\sessions`、`.dsh\logs`、`.dsh\storages`、`.dsh\attachments` 这四棵子树（含目录本身）被排除。
+**盲点**：脚本内部执行的写文件操作，命令串里看不到；参数不是这三个字段的工具也不会被识别。它只是补官方盲区的启发式，不是第二套精确监控。
 
-**为什么**：会话记录 `session.v4.jsonl.zstd` 是宿主每一步都在追加的，只要某个回合用 `pwsh` 读过或解压过它，那轮的点名比对**必然**报「改过」。
+### 8. 点名路径比对只投赞成票，且只在首次出现时拍基准
 
-同理排除「宽得没意义」的目标：盘符根、家目录本身、家目录下的 `.dsh`。
+`byPaths` 盯的是一组具体路径；`false` 只意味着「盯的那几处没动」，别处一概没看。拿它否决官方摘要或关键词，等于把「我没查」当成「没发生」。因此 `byPaths === false` 直接丢掉，只有 `true` 参与补漏。
 
-这是 0.1.5 修的。**代价**：真的去改 `.dsh\sessions` 里的文件不会被这条证据发现（另两条证据仍在）。
+同一路径被同一轮多条命令先后点到时，后一条不重拍 —— 否则「第一枪改了、第二枪只是读」会把基准改写成「改过之后」，轮尾比对成了自己跟自己比，改动凭空消失。基准存在 `state.pathStamps`，跨 `tools/pre-execute` 累积到轮尾，轮切清空。
 
-### 9. 用户说「这轮不记日志」时用固定词组匹配，不做语义推断
+### 9. 点名路径上限、临时目录与宿主常写路径的豁免
+
+`PATH_STAMP_LIMIT = 32`：防 `find C:\ -name x` 这种把整台机器写进命令串的形态。临时根（`D:\Temp`、`os.tmpdir()` 等）里的路径不盯：写临时文件本来就不算改工作区。盘符根（`C:\`）同样丢掉。here-string（`@'…'@`）正文里的路径也剥掉 —— 那是要写进文件的数据，不是命令的操作数。
+
+`.dsh\sessions`、`.dsh\logs`、`.dsh\storages`、`.dsh\attachments` 四棵子树（含目录本身）以及家目录、`.dsh` 本身等过宽目标也被排除：宿主每步都在写会话记录，只要读过它就能把点名比对变成必然的「改过」。代价是：真的通过命令改这些宿主目录里的文件，这条证据看不到（官方摘要或 `present` 仍在）。
+
+### 10. 用户说「这轮不记日志」时用固定词组匹配，不做语义推断
 
 `SKIP_RE` 认这些：`不用记 / 不要记 / 不记 / 不记录 / 不写日志 / 不记日志 / 不碰日志 / 不动日志 / 别记 / 别写 / 别碰 / 别动 / 跳过日志 / 免记 / 无需记录 / 不需要记录`。
 
@@ -88,13 +98,9 @@
 
 **已知认不出**：`别记录这个错误，改用记忆里的方案`（局部否定会被当成整轮）。这属于正则的表达力上限，不是 bug。
 
-### 10. 保留下来的关键词判定只在 `trackOutside` 下、三种情况下生效
+### 11. 关键词补漏只在 `supplement` 下生效，而且只是一票
 
-1. 轮首 / 轮尾拍不到快照
-2. 工作区文件数超过上限
-3. 三条客观证据全都拿不到
-
-默认工作区模式不使用命令关键词（只认工作区快照、官方清单的工作区内文件、`present`；两路客观证据都拿不到时退回结构化文件工具的 `writtenPaths`）。打开 `trackOutside` 后，这套关键词判定才会在以下情况生效：
+**默认基础层完全不看命令文本**。开启 `supplement` 后，`looksLikeShellWrite(command)` 为真记 `shellSuspect`；它和路径戳共同补官方看不到的 shell 写盘。只要关键词命中就足以提醒（除非是「纯环境变更」——见下一条的专用文案），不要求先有官方/路径证据，否则 `npm install` 这类没写具体路径的补漏就永远轮不到。
 
 这套判定是猜的。历史误报源包括：
 
@@ -103,25 +109,23 @@
 - here-string 正文里出现的指令词
 - 只碰 `D:\Temp` 的命令
 
-均已单独修掉（`SHELL_WRITE_HINTS` 只收长到不会偶然撞上的词，短词根走 `SHELL_WRITE_RE`），但它终究是启发式。
+均已单独修掉（`SHELL_WRITE_HINTS` 只收长到不会偶然撞上的词，短词根走 `SHELL_WRITE_RE`），但它终究是启发式。0.5.3 补的 `dsh plugin add|remove|…`、`[System.IO.File]::WriteAllText(...)`、`Invoke-WebRequest … -OutFile`、`git clone`、`npm ci` 也只在 `supplement` 下作为这一票生效。
 
-0.5.3 又补了几种确定会写的形态（都当关键词/正则，不是新证据）：`dsh plugin add|remove|…`、`[System.IO.File]::WriteAllText(...)`、`Invoke-WebRequest … -OutFile`、`git clone`、`npm ci`。它们仍然只在上面那三种情况下生效。
+### 12. 环境变更单开一路提醒，归 `supplement` 管
 
-### 11. 环境变更（装/卸插件、改 DSH 配置）单开一路提醒，且归 `trackOutside` 管
+装/卸插件、改 DSH 配置这类命令写入常落在仓库外（`~/.dsh/profiles`、`$env:DSH_PROFILE_DIR`）；官方 git 快照可能看不到（尤其非 git 或 gitignored 部分），旧的自建快照也抓不到。`supplement` 下 `isEnvMutation(command)` 置 `state.envWrite`，轮尾多一条 **6a-env** 分支：写命令里出现 `dsh plugin add|remove|install|uninstall|update|link|unlink`，或写 `$env:DSH_PROFILE_DIR` / `%DSH_HOME%` / `.dsh\profiles` 等家目录路径，就算改过运行环境。
 
-这些写入落在**工作区外**（`~/.dsh/profiles`、`$env:DSH_PROFILE_DIR`），工作区快照判 `false`，「改了工作区文件」那条永远催不到 —— 2026-10-28 装 `dsh-archive-manager` 那次就是这么漏的。
-
-为什么单开一路（6a-env）、`isEnvMutation()` 怎么判、为什么裸 `pnpm add` / `install` 不算，见 [ARCHITECTURE.md](ARCHITECTURE.md#环境变更单开一路6a-env)。这条只记清：拆成独立提醒，不并入 `changed`；默认 `trackOutside: false` 时不生效，开启且 `envReminder` 为真才发。
+它**不并入 `changedByFiles`**，与文件改动分开计；同一轮两条提醒互斥（通用文件提醒优先，因为它已经覆盖了「文件也改了」的情形）。**纯环境变更**（只命中关键词、没有官方文件变化或点名路径变化）走 6a-env 专用文案，不让通用「改过文件」提醒抢在前面。只在 `supplement && envReminder` 时生效；`envReminder` 默认 true，但 `supplement` 默认 false。为什么裸 `pnpm add` / `install` 不算，见 [ARCHITECTURE.md](ARCHITECTURE.md#环境变更单开一路6a-env)。
 
 ---
 
 ## 二、初始化与沙箱
 
-### 12. 初始化写入按会话沙箱策略解析
+### 13. 初始化写入按会话沙箱策略解析
 
 插件直调 `ctx.fs.writeText` 时传 `sandboxPolicy.resolve({session})` 的策略；省略的话 fs-sandbox 后端会退回默认 `workspace-write` + 进程 cwd，在「打开的其他目录工作区」里初始化会被拒（`file access denied under workspace-write mode`）。已实测并修复。
 
-### 13. 初始化不在工作区根创建文件
+### 14. 初始化不在工作区根创建文件
 
 只写 `日志\` 与 `.dsh\log-system.json`。
 
@@ -129,7 +133,7 @@
 
 **注意**：位置校验的实际判据是「自己所在目录」或「自己的 `日志\` 子目录」里有 `.md` 文件 —— 若把脚本复制到一个同时也有 `日志\` 子目录的无关路径下，它会把那里当成独立工作区正常生成。后者在语义上是合法的（子目录确实可以是另一个工作区），所以只加了一条「祖先目录下也有 `日志\`」的 WARN 提示，不阻断。
 
-### 14. 初始化里的 `git init` 同样按会话沙箱策略执行
+### 15. 初始化里的 `git init` 同样按会话沙箱策略执行
 
 `ctx.shell.resolve` 不传 `sandboxPolicy` 时，`dsh-pwsh-sandbox` 会退回默认 `workspace-write` 并尝试 ACL 沙箱；本机 ACL 后端初始化失败（`windows-acl-run: AclSandbox init failed`），`git init` 被拒。
 
@@ -139,7 +143,7 @@
 
 ## 三、注册与宿主契约
 
-### 15. 技能注册必须带 `source`
+### 16. 技能注册必须带 `source`
 
 `ctx.skills.register()` 的 `validateRuntimeSkill` 不查 `source`，但 skill 工具加载时 `skills.get()` 会 `validateDefinition`，缺 `source` 抛：
 
@@ -149,31 +153,27 @@ loaded skill "annals" source must be a string
 
 已补 `source: 'dsh-annals'`。
 
-### 16. GUI 开关页来自 client 半
+### 17. GUI 开关页来自 client 半
 
 插件在 `package.json` 声明 `dsh.client.platform: "web"` 并导出 `./client`，宿主把它编进浏览器入口图（`/plugins` 路由，`window.__DSH_BOOT__` 里能看到 `dsh-annals` 条目）。
 
-**非 web profile 没有这一页**，只能改 `cordis.patch.yml`。设置页分「日志设置」「人设」两个 tab，共露 `enabled`、`trackOutside`、`probe`、`persona`、`personaPreset`、`personaCustoms` 六个控件；其余十个字段走 YAML。
+**非 web profile 没有这一页**，只能改 `cordis.patch.yml`。设置页分「日志设置」「人设」两个 tab，共露 `enabled`、`supplement`、`probe`、`persona`、`personaPreset`、`personaCustoms` 六个控件；其余十个字段走 YAML。
 
-### 17. `annals_write` 只做机械那半
+### 18. `annals_write` 只做机械那半
 
 工具算编号、拼骨架、写 CRLF、跑 `node 日志\_生成器\build-index.mjs`，非 0 就回滚这条。它**不判断该不该记**；写完默认只提交当日这一个文件（`commit:false` 可关）；`tier` 传了就必须与实测档位一致，不一致直接抛错、不落盘。前提是日志系统已初始化（`日志\_生成器\build-index.mjs` 存在，旧扁平 `日志\build-index.mjs` 也认），否则报错；宿主没有 `node` 时生成器跑不起来，同样回滚。
 
 ---
 
-## 四、自指误报：插件自己的写入不算「工作区改过」
+## 四、自指误报与忽略目录的边界
 
-`OWN_STATE_FILES = new Set([STATE_FILE, '日志/annals-probe.jsonl', '.dsh/annals.json'])` 被排除在整区快照之外（为什么排除、不整个跳过 `.dsh\` 或 `日志\` 的理由，见 [ARCHITECTURE.md](ARCHITECTURE.md#快照要跳过什么)）。
+默认基础层不再由 annals 扫描整个工作区：`workspaceChanges` 的摘要来自宿主的 git / 文件工具记录，`probe` 和 `annals_ignore` 自己用 Node 写状态文件不产生工具调用，也就不会把「调一次工具」算成「改了工作区」。`OWN_STATE_FILES` 仍留在 `snapshotWorkspaceStamp` / `classifyUnattributed` 这些旧的纯函数和测试辅助里（`lib/core/impl.js`），提醒主链不依赖它。
 
-**不排除会怎样**（实测 2026-10-25 18:46）：调一次 `annals_query` 会往 `日志\annals-probe.jsonl` 追加一行，轮尾快照因此判「工作区改过」，于是当场催「你改过文件但还没写今天的日志」—— 而那一轮只做了一次只读检索，什么都没改。
+（旧版曾整区拍快照，所以必须把 `STATE_FILE`、`日志/annals-probe.jsonl`、`.dsh/annals.json` 从快照里剔掉；0.11 起不再需要那样做。）
 
-危害不只是多一条提醒：它把「用这个工具」和「被催写日志」绑在了一起 —— **查得越多，被催得越勤**。这正好打在本工具要治的病上（检索意愿本来就低）。
+**忽略目录不是沙箱**：`ignoreDirs` 在基础层只作用于官方摘要 —— 仅当 `files` 完整且每个路径都在忽略目录内，才抵消本轮官方 `total > 0`。它不阻止任何进程写入；文件清单被截断、混入其他路径、或者 `supplement` 下 shell 命令点名了忽略目录时，仍可能提醒。它的语义是「不要只因为它在变就催」，不是从所有判断里抹掉。
 
-### 忽略目录不是沙箱
-
-`ignoreDirs` 只让整区快照跳过该目录，**不阻止**任何进程写它，也不影响 `tool/call` 关键词、点名路径等其他证据。如果这一轮命令明确点到了忽略目录里的绝对路径，或官方变更清单报了它，仍可能被算成改动 —— 忽略清单的语义是「不要只因为它在变就催」，不是「把它从所有判断里抹掉」。
-
-配置读不懂（JSON 损坏）时按空清单处理，并在 `annals_ignore list` 里提示；不阻断提醒。
+配置读不懂（JSON 损坏）时按空清单处理并在 `annals_ignore list` 里提示；不阻断提醒。
 
 ---
 
