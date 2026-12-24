@@ -82,6 +82,37 @@ test('高级补漏的当前文档只写路径戳与环境文件快照，不把�
   assert.match(L, /当前实例的白名单，不是全 home 监控/, 'LIMITATIONS 应说明环境观察的范围边界');
 });
 
+test('忽略清单只写现行语义：没有已删除的 dismiss，也不承诺永久不提醒', () => {
+  const P = read('lib/core/prompts.js');
+  const I = read('lib/tools/ignore.js');
+  const U = read('lib/core/impl.js');
+  for (const [name, txt] of [...DOCS, ['prompts.js', P]]) {
+    assert.ok(
+      !/dismiss|DISMISS_DAYS|暂缓提示/.test(txt),
+      `${name} 仍残留已删除的 dismiss / 暂缓提示`,
+    );
+    assert.ok(
+      !/整棵子树不再|不会再触发日志提醒|以后不再为它催日志|7\s*天内不再(?:为这些目录)?提示|以后这些目录的改动不会再/.test(txt),
+      `${name} 仍把忽略目录写成永久免提醒`,
+    );
+  }
+  assert.ok(
+    !/DISMISS_DAYS|暂缓提示|enum:\s*\[[^\]]*'dismiss'/.test(I),
+    'ignore.js 仍残留 dismiss 动作/暂缓提示',
+  );
+  assert.match(P, /不是沙箱/, '工具描述应说明忽略不是沙箱');
+  assert.match(M, /只作用于官方文件变化清单/, 'README 应说明忽略只作用于官方文件变化清单');
+  assert.match(A, /四个 action/, 'ARCHITECTURE 应写 annals_ignore 的四个 action');
+  assert.ok(
+    !/snapshotWorkspaceStamp|OWN_STATE_FILES|updateUnattributedDirs|classifyUnattributed|workspaceChangedPaths/.test(A + L),
+    'README/ARCHITECTURE/LIMITATIONS 仍引用已删除的自建快照或自动发现代码',
+  );
+  assert.ok(
+    !/export (?:async )?function (?:snapshotWorkspaceStamp|workspaceChangedPaths|classifyUnattributed|updateUnattributedDirs|isDismissed)\b/.test(U),
+    'impl.js 仍导出已删除的旧快照或自动发现函数',
+  );
+});
+
 test('交叉引用锚点在目标文档都存在（防悬空链接）', () => {
   const slug = (h) => h.toLowerCase().replace(/`/g, '').replace(/[^\w\u4e00-\u9fa5]+/g, '');
   const headings = {};

@@ -456,22 +456,18 @@ await writeStateFile(ctx, cwd, 'enabled', policy);
 `<工作区>\.dsh\annals.json`，每个工作区一份：
 
 ```json
-{ "version": 1, "ignoreDirs": [".dsh-meow"], "dismissed": { ".dsh-meow": "2026-10-28T12:00:00.000Z" } }
+{ "version": 1, "ignoreDirs": [".dsh-meow"] }
 ```
 
-`dismissed` 是用户说「不要」后的时间戳，7 天内同目录不再提示。配置损坏时按空清单处理，不阻断。
+配置损坏时按空清单处理，不阻断。旧字段会被忽略，下次写入时丢弃。
 
 ### 官方摘要与忽略清单
 
-提醒主链不再由 annals 自己扫工作区。轮尾读 `.dsh/annals.json` 的 `ignoreDirs`：只有官方 `workspaceChanges.files` 完整（`files.length >= total`）且每个路径都落在忽略目录里，才不计本轮文件变化；`files` 被截断或列表为空时仍按 `total > 0` 提醒。`OWN_STATE_FILES` 只约束遗留的快照纯函数，不影响官方摘要本身。
-
-### 自动发现（已退出提醒主链）
-
-旧版轮尾把自建快照的变化路径去掉本轮 `writtenPaths`、`pathStamps`、官方 `files`、`日志\` 自身和根目录文件，剩下的按一级目录聚合；`updateUnattributedDirs` 对同一目录连续 2 轮无归因变化才给候选。0.11 起自建整区快照退出提醒主链，官方摘要**不告诉 annals 这次改动是谁做的** —— 全算「无归因」会误伤正常的 shell 改动，所以提醒不再调用这条自动发现；`classifyUnattributed` / `updateUnattributedDirs` 暂且留作纯函数和测试辅助，忽略目录仍可手动用 `annals_ignore` 管理。
+提醒主链不再由 annals 自己扫工作区。轮尾读 `.dsh/annals.json` 的 `ignoreDirs`：只有官方 `workspaceChanges.files` 完整（`files.length >= total`）且每个路径都落在忽略目录里，才不计本轮文件变化；`files` 被截断或列表为空时仍按 `total > 0` 提醒。`ignoreDirs` 不作用于高级补漏的路径戳或环境文件观察。
 
 ### `annals_ignore`
 
-五个 action：`scan`（一级目录 + 文件数 + 是否像源码 + 是否已忽略）、`list`、`add`、`remove`、`dismiss`。`add` 校验工作区内相对路径、拒绝 `..` / 盘符根 / `日志` 根；目录内有 `.js` / `.ts` / `.py` / `.md` 等源码或文档时警告但允许保存。
+四个 action：`scan`（一级目录 + 文件数 + 是否像源码 + 是否已忽略）、`list`、`add`、`remove`。`add` 校验工作区内相对路径、拒绝 `..` / 盘符根 / `日志` 根；目录内有 `.js` / `.ts` / `.py` / `.md` 等源码或文档时警告但允许保存。工具的说明与返回都明确：忽略只过滤官方文件变化，不是沙箱，也不承诺未来绝不提醒。
 
 ### `annals_write`
 
@@ -575,7 +571,7 @@ export function readFlag(config, field, fallback = true) {
 - **路径提取与环境快照**：正反斜杠/MSYS/POSIX/形近临时根、点名的绝对路径首次拍基准、here-string 剥离、上限截断；环境范围解析与 profile 缺失、`link:`/`file:` 插件目录发现、固定文件与源码树变化、噪声排除/超限、双开关、同轮文件与环境只提醒一次；`tools/pre-execute` 对任意工具名/远端 host 的处理
 - **漏查探测**：只记，不打扰
 - **自指误报**：插件自己写的状态文件不能算「工作区改过」
-- **工作区忽略清单**：目录名规范化、官方清单完整时整棵忽略、变化归属、连续两轮候选的纯函数、`annals_ignore` 五个 action、初始化报告提示
+- **工作区忽略清单**：目录名规范化、官方清单完整且全部落入忽略目录才抵消、清单截断或混入普通文件时保守提醒、`annals_ignore` 四个 action（`scan` / `list` / `add` / `remove`）、已移除动作报错、旧字段清理、初始化报告提示
 
 `build-index.test.mjs` 覆盖：代码围栏屏蔽（含未闭合）、编号写法不规范（全角数字/顿号/缺空格）的 FAIL、编号重复/倒序/跳号的文案、BOM 剥离、日期不存在、非 UTF-8 WARN、同名目录与只读文件的友好报错、概览加粗变体、行尾 `\r\r\n` 收敛、幂等、默认 100 条窗口与 `--max-entries`/`--all` 的边界，以及 A/B 两种脚本位置。
 

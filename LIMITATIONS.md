@@ -24,7 +24,7 @@
 
 ### 2. 「改没改文件」交给官方 workspaceChanges，不再自己拍整区快照
 
-基础层唯一认的文件变化是 DSH 宿主 `workspaceChanges` 对**本轮**给出的摘要：`summary.total > 0` 就是有改动。annals 不再在轮首/轮尾扫描整个工作区（`snapshotWorkspaceStamp` 等纯函数仅留给离线测试模拟官方摘要和旧纯函数测试，不在提醒热路径上）。
+基础层唯一认的文件变化是 DSH 宿主 `workspaceChanges` 对**本轮**给出的摘要：`summary.total > 0` 就是有改动。annals 不再在轮首/轮尾扫描整个工作区，自建快照和配套的自动发现纯函数已删除。
 
 **为什么**：官方在 git 工作区用轮首/轮尾快照，仓库内一切来源的改动都能看到（包括 shell、脚本、第三方工具）；仓库外的文件工具写入也经过 `fs/*-intent` 捕获。它比自建目录扫描更全，也不再需要 annals 在大仓库里每轮遍历 2 万文件。
 
@@ -177,9 +177,9 @@ loaded skill "annals" source must be a string
 
 ## 四、自指误报与忽略目录的边界
 
-默认基础层不再由 annals 扫描整个工作区：`workspaceChanges` 的摘要来自宿主的 git / 文件工具记录，`probe` 和 `annals_ignore` 自己用 Node 写状态文件不产生工具调用，也就不会把「调一次工具」算成「改了工作区」。`OWN_STATE_FILES` 仍留在 `snapshotWorkspaceStamp` / `classifyUnattributed` 这些旧的纯函数和测试辅助里（`lib/core/impl.js`），提醒主链不依赖它。
+默认基础层不再由 annals 扫描整个工作区：`workspaceChanges` 的摘要来自宿主的 git / 文件工具记录，`probe` 和 `annals_ignore` 自己用 Node 写状态文件不产生工具调用，也就不会把「调一次工具」算成「改了工作区」。
 
-（旧版曾整区拍快照，所以必须把 `STATE_FILE`、`日志/annals-probe.jsonl`、`.dsh/annals.json` 从快照里剔掉；0.11 起不再需要那样做。）
+（旧版曾整区拍快照，所以必须把 `STATE_FILE`、`日志/annals-probe.jsonl`、`.dsh/annals.json` 从快照里剔掉；0.11 起自建快照、旧自动发现和这些排除表一并删除。离线测试只在 mock 里保留一个最小的树快照夹具来模拟官方摘要。）
 
 **忽略目录不是沙箱**：`ignoreDirs` 在基础层只作用于官方摘要 —— 仅当 `files` 完整且每个路径都在忽略目录内，才抵消本轮官方 `total > 0`。它不阻止任何进程写入；文件清单被截断、混入其他路径、或者 `supplement` 下 shell 命令点名了忽略目录时，仍可能提醒。它的语义是「不要只因为它在变就催」，不是从所有判断里抹掉。
 
