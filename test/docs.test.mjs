@@ -73,6 +73,15 @@ test('提醒基础层口径统一：官方变更清单 + present，不再出现�
   assert.ok(!/三条证据/.test(A + L + M), '文档里仍残留旧的「三条证据」口径');
 });
 
+test('高级补漏的当前文档只写路径戳与环境文件快照，不把命令关键词当现行判定', () => {
+  assert.match(A, /env-surface/, 'ARCHITECTURE 应说明环境文件观察模块');
+  assert.match(M, /当前(?: DSH)? 实例的环境文件/, 'README 应说明环境观察的当前实例范围');
+  assert.ok(!/looksLikeShellWrite|isEnvMutation|shellSuspect|envWrite/.test(A + M),
+    'README/ARCHITECTURE 仍残留旧命令关键词/状态名');
+  assert.ok(!/命令关键词（补漏）/.test(A + M), 'README/ARCHITECTURE 仍把命令关键词列为现行补漏来源');
+  assert.match(L, /当前实例的白名单，不是全 home 监控/, 'LIMITATIONS 应说明环境观察的范围边界');
+});
+
 test('交叉引用锚点在目标文档都存在（防悬空链接）', () => {
   const slug = (h) => h.toLowerCase().replace(/`/g, '').replace(/[^\w\u4e00-\u9fa5]+/g, '');
   const headings = {};
