@@ -60,7 +60,7 @@ window.__ModuleLoader__.load({
     };
 
     /**
-     * 全部设置字段。前三个是旧页面的开关，后两个是自定义人设字段。
+     * 全部设置字段。前四个是日志设置页的开关，后两个是自定义人设字段。
      * `kind` 决定 draft 的默认值与控件形态；`title/description` 给日志 tab 用。
      */
     const FIELDS = [
@@ -70,6 +70,13 @@ window.__ModuleLoader__.load({
         kind: 'boolean',
         title: '日志系统',
         description: '关掉后不注册技能、规矩、工具和提醒（已有日志数据不受影响）。其余选项在配置文件中维护。',
+      },
+      {
+        key: 'trackOutside',
+        default: false,
+        kind: 'boolean',
+        title: '监听工作区外改动',
+        description: '默认关闭：只提醒工作区变化，以及通过 present 交付的文件。开启后恢复旧版，监听本会话工具/命令对工作区外的修改，并启用环境变更提醒。',
       },
       {
         key: 'probe',
@@ -98,7 +105,7 @@ window.__ModuleLoader__.load({
     ];
 
     const DEFAULTS = Object.fromEntries(FIELDS.map((field) => [field.key, field.default]));
-    const LOG_FIELDS = FIELDS.filter((field) => field.key === 'enabled' || field.key === 'probe');
+    const LOG_FIELDS = FIELDS.filter((field) => field.key === 'enabled' || field.key === 'probe' || field.key === 'trackOutside');
     const PERSONA_SWITCH_FIELD = FIELDS.find((field) => field.key === 'persona');
 
     /** 从界面隐藏、但仍可在配置文件中修改的字段（默认全为 true）。 */

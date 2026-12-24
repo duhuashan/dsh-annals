@@ -224,7 +224,7 @@ test('Config：导出 Standard Schema，validate 填充默认值', () => {
   assert.equal(Config['~standard'].vendor, 'schemastery');
 
   // 这些字段必须都是 volatile，否则 settings.describe() 里不会出现 annals 命名空间。
-  for (const field of ['enabled', 'skill', 'section', 'persona', 'personaPreset', 'personaCustoms', 'reminder', 'initTool', 'skipSubagents']) {
+  for (const field of ['enabled', 'skill', 'section', 'persona', 'personaPreset', 'personaCustoms', 'reminder', 'trackOutside', 'initTool', 'skipSubagents']) {
     assert.equal(Config.dict[field].meta.volatile, true, field + ' 应为 volatile');
   }
 
@@ -237,6 +237,8 @@ test('Config：导出 Standard Schema，validate 填充默认值', () => {
   }
   assert.equal(typeof defaults.value.persona.get, 'function', 'persona 应是引用对象');
   assert.equal(defaults.value.persona.get(), false, 'persona 默认应为 false');
+  assert.equal(typeof defaults.value.trackOutside.get, 'function', 'trackOutside 应是引用对象');
+  assert.equal(defaults.value.trackOutside.get(), false, 'trackOutside 默认应为 false');
   assert.equal(defaults.value.personaPreset.get(), 'standard', 'personaPreset 默认应为 standard');
   assert.deepEqual(defaults.value.personaCustoms.get(), [], 'personaCustoms 默认应为空数组');
 
@@ -1768,6 +1770,102 @@ test('官方清单说改了、但没写日志 → 照样提醒', async (t) => {
 });
 
 // ---------------------------------------------------------------------------
+// 默认工作区模式：工作区变化 + present 交付
+// ---------------------------------------------------------------------------
+
+test('默认工作区模式：present 交付文件 → 提醒补写日志', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  await initWorkspace(ctx, root);
+  apply(ctx, {});
+
+  const session = {
+    id: 'session-present',
+    header: { origin: 'primary' },
+    snapshotEvents: () => [],
+  };
+  const agent = makeAgent(session);
+  emit(ctx, 'agent/created', { agent, source: 'startup' });
+  await tick();
+
+  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
+  emit(ctx, 'session/event', session, {
+    type: 'deliverables/presented',
+    data: {
+      turn: 1,
+      callId: 'call-present',
+      files: [{ path: 'C:\\Users\\someone\\Desktop\\report.pdf' }],
+    },
+  });
+  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
+
+  assert.equal(agent.steers.length, 1);
+  assert.match(agent.steers[0].content[0].text, /通过 present 交付了文件/);
+});
+
+test('present 事件不在实时监听里：靠会话快照仍能提醒', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  await initWorkspace(ctx, root);
+  apply(ctx, {});
+
+  const session = {
+    id: 'session-present-snapshot',
+    header: { origin: 'primary' },
+    snapshotEvents: () => [{
+      type: 'deliverables/presented',
+      seq: 3,
+      data: {
+        turn: 1,
+        callId: 'call-present-snapshot',
+        files: [{ path: 'C:\\Users\\someone\\Desktop\\report.pdf' }],
+      },
+    }],
+  };
+  const agent = makeAgent(session);
+  emit(ctx, 'agent/created', { agent, source: 'startup' });
+  await tick();
+
+  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
+  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
+
+  assert.equal(agent.steers.length, 1);
+  assert.match(agent.steers[0].content[0].text, /通过 present 交付了文件/);
+});
+
+test('present 事件没有文件或不是本轮 → 不提醒', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  await initWorkspace(ctx, root);
+  apply(ctx, {});
+
+  const session = {
+    id: 'session-present-ignored',
+    header: { origin: 'primary' },
+    snapshotEvents: () => [],
+  };
+  const agent = makeAgent(session);
+  emit(ctx, 'agent/created', { agent, source: 'startup' });
+  await tick();
+
+  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
+  emit(ctx, 'session/event', session, {
+    type: 'deliverables/presented',
+    data: { turn: 1, callId: 'empty', files: [] },
+  });
+  emit(ctx, 'session/event', session, {
+    type: 'deliverables/presented',
+    data: { turn: 2, callId: 'wrong-turn', files: [{ path: 'C:\\x\\y.pdf' }] },
+  });
+  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
+
+  assert.equal(agent.steers.length, 0);
+});
+
+// ---------------------------------------------------------------------------
 // 漏查探测：只记，不打扰
 // ---------------------------------------------------------------------------
 
@@ -1977,7 +2075,7 @@ test('官方清单里有今天的日志 → 不催写日志', async (t) => {  co
   assert.match(agent.steers[0].content[0].text, /_日志索引\.md/);
 });
 
-test('改动落在工作区外、官方清单看得见 → 照样提醒（issue #1 回归）', async (t) => {
+test('trackOutside=true：改动落在工作区外、官方清单看得见 → 照样提醒（issue #1 回归）', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   // 工作区里一个文件都没动（快照会说 false），改动在桌面。
@@ -1988,7 +2086,7 @@ test('改动落在工作区外、官方清单看得见 → 照样提醒（issue 
     },
   });
   await initWorkspace(ctx, root);
-  apply(ctx, {});
+  apply(ctx, { trackOutside: true });
 
   const session = {
     id: 'session-offline',
@@ -2004,6 +2102,31 @@ test('改动落在工作区外、官方清单看得见 → 照样提醒（issue 
   emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
   assert.equal(agent.steers.length, 1);
   assert.match(agent.steers[0].content[0].text, /还没有写今天的日志/);
+});
+
+test('默认工作区模式：工作区外的官方清单变化不提醒', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root, {
+    workspaceChanges: {
+      summary: () => ({ total: 1, files: [{ path: 'C:\\Users\\someone\\Desktop\\报告.md' }] }),
+    },
+  });
+  await initWorkspace(ctx, root);
+  apply(ctx, {});
+
+  const session = {
+    id: 'session-outside-default',
+    header: { origin: 'primary' },
+    snapshotEvents: () => [{ type: 'workspace/changes', seq: 42, data: { turn: 1 } }],
+  };
+  const agent = makeAgent(session);
+  emit(ctx, 'agent/created', { agent, source: 'startup' });
+  await tick();
+
+  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
+  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
+  assert.equal(agent.steers.length, 0);
 });
 
 test('官方清单看不见 shell 写的日志 → 靠 mtime 认出来，别催写', async (t) => {
@@ -2559,12 +2682,12 @@ test('pathStampsChangedSince：改了 / 新建 / 删除都算变', () => {
   assert.equal(pathStampsChangedSince(before, new Map(before)), false);
 });
 
-test('工作区外的 shell 写（关键词认不出的写法）→ 点名路径抓到并提醒', async (t) => {
+test('trackOutside=true：工作区外的 shell 写（关键词认不出的写法）→ 点名路径抓到并提醒', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root);
   await initWorkspace(ctx, root);
-  apply(ctx, {});
+  apply(ctx, { trackOutside: true });
 
   const session = { header: { origin: 'primary' } };
   const agent = makeAgent(session);
@@ -2596,12 +2719,42 @@ test('工作区外的 shell 写（关键词认不出的写法）→ 点名路径
   assert.match(agent.steers[0].content[0].text, /还没有写今天的日志/);
 });
 
-test('同一路径被两条命令先后点到：第二次不覆盖轮首基准', async (t) => {
+test('默认工作区模式：工作区外的 shell 写不提醒', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root);
   await initWorkspace(ctx, root);
   apply(ctx, {});
+
+  const session = { header: { origin: 'primary' } };
+  const agent = makeAgent(session);
+  emit(ctx, 'agent/created', { agent, source: 'startup' });
+  await tick();
+
+  const outside = join(homedir(), `.annals-pathstamp-default-${process.pid}.txt`);
+  t.after(() => rmSync(outside, { force: true }));
+  rmSync(outside, { force: true });
+
+  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
+  emit(ctx, 'session/event', session, {
+    type: 'tool/call',
+    data: {
+      name: 'pwsh',
+      arguments: JSON.stringify({ command: `node -e "require('fs').writeFileSync('${outside}','x')"` }),
+    },
+  });
+  writeFileSync(outside, 'x\n', 'utf8');
+  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
+
+  assert.equal(agent.steers.length, 0);
+});
+
+test('trackOutside=true：同一路径被两条命令先后点到，第二次不覆盖轮首基准', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  await initWorkspace(ctx, root);
+  apply(ctx, { trackOutside: true });
 
   const session = { header: { origin: 'primary' } };
   const agent = makeAgent(session);
@@ -2766,7 +2919,30 @@ test('isEnvMutation：只认装/卸插件与 DSH 家目录写，不误伤临时�
   assert.equal(isEnvMutation(''), false);
 });
 
-test('环境变更（装插件）但没写日志 → 单独催一次，文案指向运行环境', async (t) => {
+test('trackOutside=true：环境变更（装插件）但没写日志 → 单独催一次，文案指向运行环境', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  await initWorkspace(ctx, root);
+  apply(ctx, { trackOutside: true });
+
+  const session = { header: { origin: 'primary' } };
+  const agent = makeAgent(session);
+  emit(ctx, 'agent/created', { agent, source: 'startup' });
+  await tick();
+
+  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
+  emit(ctx, 'session/event', session, {
+    type: 'tool/call',
+    data: { name: 'pwsh', arguments: JSON.stringify({ command: 'dsh plugin --profile web add "@michengai/dsh-archive-manager@1.1.18"' }) },
+  });
+  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
+
+  assert.equal(agent.steers.length, 1);
+  assert.match(agent.steers[0].content[0].text, /运行环境/);
+});
+
+test('默认工作区模式：环境变更不提醒', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root);
@@ -2785,8 +2961,7 @@ test('环境变更（装插件）但没写日志 → 单独催一次，文案指
   });
   emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
 
-  assert.equal(agent.steers.length, 1);
-  assert.match(agent.steers[0].content[0].text, /运行环境/);
+  assert.equal(agent.steers.length, 0);
 });
 
 // ---------------------------------------------------------------------------

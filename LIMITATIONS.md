@@ -25,7 +25,7 @@
 **代价**：
 
 1. 「动过」即算改，用编辑器打开再原样保存也算；
-2. 大目录（`node_modules` 那种）每次要扫全量，超过 **20000 个文件**会放弃本次判定并退回旧逻辑（`SCAN_FILE_LIMIT`）；
+2. 大目录（`node_modules` 那种）每次要扫全量，超过 **20000 个文件**会放弃本次判定（`SCAN_FILE_LIMIT`）；`trackOutside` 打开时退回旧关键词逻辑，默认模式只退回结构化文件工具写过的 `state.writtenPaths`，不采信命令关键词；
 3. `.git` 目录必须跳过 —— `git status` / `git add` 本身会重写 `.git\index`，不跳会把自己扫成「改过」。
 
 ### 3. 文件工具这条路上还有一层路径过滤
@@ -34,9 +34,9 @@
 
 判据细节（`isInsideWorkspace`）：`..` 逃出工作区 → false（比的是 `..` + 分隔符，`.foo` 这种点开头的目录名不会被误伤）；跨盘符 → false。
 
-### 4. 三条独立证据取并集
+### 4. 三条独立证据取并集（`trackOutside` 模式）
 
-判「改没改文件」用的三条证据（工作区快照 / 官方清单 / 点名路径）各自看得见什么、看不见什么，以及为什么「取并集不是谁优先」，**只在 [ARCHITECTURE.md](ARCHITECTURE.md#三条证据与日志-mtime) 里写一次**，这里不重抄那张表。
+默认工作区模式（`trackOutside: false`）只取**工作区快照**、**官方清单中经 `isInsideWorkspace` 过滤的工作区内文件**，以及 **`present` 成功交付**；工作区外的官方清单、点名路径、命令关键词都不参与。开启 `trackOutside` 后才回到三条证据（工作区快照 / 官方清单含区外 / 点名路径）取并集。各自看得见什么、看不见什么，以及为什么「取并集不是谁优先」，**只在 [ARCHITECTURE.md](ARCHITECTURE.md#三条证据与日志-mtime) 里写一次**，这里不重抄那张表。
 
 **0.1.3 及以前是「快照拿到就全信快照」**，导致工作区外的改动（如桌面）快照判 false、官方看见了也轮不到 —— 该提醒的从不提醒。见 issue #1。
 
@@ -88,11 +88,13 @@
 
 **已知认不出**：`别记录这个错误，改用记忆里的方案`（局部否定会被当成整轮）。这属于正则的表达力上限，不是 bug。
 
-### 10. 保留下来的关键词判定只在三种情况下生效
+### 10. 保留下来的关键词判定只在 `trackOutside` 下、三种情况下生效
 
 1. 轮首 / 轮尾拍不到快照
 2. 工作区文件数超过上限
 3. 三条客观证据全都拿不到
+
+默认工作区模式不使用命令关键词（只认工作区快照、官方清单的工作区内文件、`present`；两路客观证据都拿不到时退回结构化文件工具的 `writtenPaths`）。打开 `trackOutside` 后，这套关键词判定才会在以下情况生效：
 
 这套判定是猜的。历史误报源包括：
 
@@ -105,11 +107,11 @@
 
 0.5.3 又补了几种确定会写的形态（都当关键词/正则，不是新证据）：`dsh plugin add|remove|…`、`[System.IO.File]::WriteAllText(...)`、`Invoke-WebRequest … -OutFile`、`git clone`、`npm ci`。它们仍然只在上面那三种情况下生效。
 
-### 11. 环境变更（装/卸插件、改 DSH 配置）单开一路提醒
+### 11. 环境变更（装/卸插件、改 DSH 配置）单开一路提醒，且归 `trackOutside` 管
 
 这些写入落在**工作区外**（`~/.dsh/profiles`、`$env:DSH_PROFILE_DIR`），工作区快照判 `false`，「改了工作区文件」那条永远催不到 —— 2026-10-28 装 `dsh-archive-manager` 那次就是这么漏的。
 
-为什么单开一路（6a-env）、`isEnvMutation()` 怎么判、为什么裸 `pnpm add` / `install` 不算，见 [ARCHITECTURE.md](ARCHITECTURE.md#环境变更单开一路6a-env)。这条只记清：拆成独立提醒，不并入 `changed`。
+为什么单开一路（6a-env）、`isEnvMutation()` 怎么判、为什么裸 `pnpm add` / `install` 不算，见 [ARCHITECTURE.md](ARCHITECTURE.md#环境变更单开一路6a-env)。这条只记清：拆成独立提醒，不并入 `changed`；默认 `trackOutside: false` 时不生效，开启且 `envReminder` 为真才发。
 
 ---
 
@@ -151,7 +153,7 @@ loaded skill "annals" source must be a string
 
 插件在 `package.json` 声明 `dsh.client.platform: "web"` 并导出 `./client`，宿主把它编进浏览器入口图（`/plugins` 路由，`window.__DSH_BOOT__` 里能看到 `dsh-annals` 条目）。
 
-**非 web profile 没有这一页**，只能改 `cordis.patch.yml`。设置页分「日志设置」「人设」两个 tab，共露 `enabled`、`probe`、`persona`、`personaPreset`、`personaCustoms` 五个控件；其余十个字段走 YAML。
+**非 web profile 没有这一页**，只能改 `cordis.patch.yml`。设置页分「日志设置」「人设」两个 tab，共露 `enabled`、`trackOutside`、`probe`、`persona`、`personaPreset`、`personaCustoms` 六个控件；其余十个字段走 YAML。
 
 ### 17. `annals_write` 只做机械那半
 

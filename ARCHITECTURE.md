@@ -77,7 +77,8 @@ export const inject = ['skills', 'systemPrompt', 'tools', 'fs', 'shell', 'workin
 |---|---|---|
 | `agent/created` | 新会话建立 | 判定工作区状态，`undecided` 时注入一次询问引导 |
 | `session/event` → `turn/start` | 每轮开始 | 拍轮首快照（今天日志的 mtime / 整个工作区的文件戳） |
-| `session/event` → `tool/call` | 工具**执行前** | 收点名路径、补判工作区状态、判断这轮改了没 |
+| `session/event` → `deliverables/presented` | `present` 成功交付后 | 记本轮有交付（含 PTC 嵌套）；默认模式的工作区外触发依据 |
+| `session/event` → `tool/call` | 工具**执行前** | 记文件工具写入、收点名路径（仅 `trackOutside`）、判断旧模式这轮改了没 |
 | `agent/turn-stopping` | 轮次即将收尾 | 判「该提醒吗」，是则 `agent.steer()` 插一条消息 |
 | `session/disposed` | 会话销毁 | 清掉该会话的逐会话状态 |
 
@@ -122,6 +123,7 @@ return (await pathExists(ctx, cwd, `${LOG_DIR}/${INDEX_SCRIPT}`)) ? 'enabled' : 
 | `logDate` | 轮首那天的日期 | **跨日长轮次**必须以轮首为准，否则 23:59 开轮、00:01 收尾会去比对「明天」那个还不存在的文件 |
 | `logStamp` | 轮首时今天日志的 `{mtimeMs, size}` | 判「这轮写没写日志」的客观依据 |
 | `workspaceStamp` | 轮首时整个工作区的文件戳快照 | 判「这轮改没改文件」 |
+| `presented` | 本轮是否收到成功的 `present` 交付 | 默认模式的工作区外触发；空文件列表或别的轮次不算 |
 | `pathStamps` | 命令串里点名过的路径 → 轮首戳 | **跨 `tool/call` 累积**，到轮尾才整体比对 |
 | `logDirty` | 写过日志但索引没跑 | **粘性标记**：索引停在旧快照是持续状态，只在写的那个 turn 检查会漏 |
 | `reminded` / `remindedIndex` | 已提醒过的轮次号 | 每轮每类提醒最多一次 |
@@ -134,6 +136,15 @@ return (await pathExists(ctx, cwd, `${LOG_DIR}/${INDEX_SCRIPT}`)) ? 'enabled' : 
 ## 提醒引擎：三条证据 + 日志 mtime
 
 这是整个插件最复杂的部分。它要回答两个问题：**这轮改了文件吗？这轮写日志了吗？**
+
+0.11（未发布）起，默认是**工作区模式**：只认工作区内的变化与模型成功 `present` 的文件；`trackOutside: true` 才恢复旧版全量监听。默认模式不使用命令串关键词，也不算官方清单里的工作区外文件。
+
+### 默认工作区模式（`trackOutside: false`）
+
+- **工作区变化**：轮首/轮尾的 `snapshotWorkspaceStamp` 差异（含 shell 写的），以及官方 `workspace/changes` 摘要里通过 `isInsideWorkspace(cwd, path)` 过滤后的文件。官方摘要本身也可能包含工作区外甚至仓库外的文件，不能用 `total > 0` 一刀切。
+- **`present` 交付**：`session/event` 收到 `deliverables/presented` 且 `files.length > 0`、轮次匹配就记本轮有交付；`present` 工具事件带 `{turn, callId, files}`，PTC 嵌套调用也产生。轮尾若实时状态没收到（插件在轮中途加载），再从 `session.snapshotEvents()` 查一次当前轮兜底。
+- **兜底**：快照与官方清单都拿不到（例如超过 `SCAN_FILE_LIMIT`）时，只采信 `state.writtenPaths`（`write` / `edit` 等结构化文件工具**工作区内**的路径），不退回 shell 命令关键词。
+- `byPaths`、`state.changed` 的 shell 关键词、环境变更分支（6a-env）默认都不参与；它们只在 `trackOutside` 打开后恢复。
 
 ### 为什么不用命令串猜
 
@@ -148,16 +159,16 @@ return (await pathExists(ctx, cwd, `${LOG_DIR}/${INDEX_SCRIPT}`)) ? 'enabled' : 
 
 ### 三条证据（与日志 mtime）
 
-下表首行回答「这轮写没写日志」（mtime）；其余三行是判断「这轮改没改文件」的客观证据，判改文件时只对后三条取并集。
+下表首行回答「这轮写没写日志」（mtime）；其余三行是 `trackOutside: true` 时判断「这轮改没改文件」的客观证据，判改文件时只对后三条取并集。默认模式只取其中的工作区快照、官方清单的工作区内文件，再加 `present`。
 
 | 证据 | 看得见什么 | 盲区 |
 |---|---|---|
 | **日志 mtime**（`snapshotLogStamp` + `logChangedSince`） | 今天那个日志文件这轮变没变 | 只有今天这一个文件；同秒可能漏 |
 | **工作区快照**（`snapshotWorkspaceStamp` + `workspaceChangedSince`） | 工作区内**一切**改动，含 shell 写的；一次同时覆盖改动/新建/删除 | 看不见工作区外；超过 `SCAN_FILE_LIMIT = 20000` 个文件就放弃 |
-| **官方变更清单**（`officialChanges`，来自 `dsh-workspace-changes`） | 文件工具改的**工作区外**文件 | 非 git 工作区里 shell 写的一律看不见 |
-| **点名路径**（`collectShellPaths` + `pathStamps`） | 命令串里出现过的绝对路径改没改 | 命令里没写路径的写法（`python gen.py`）完全不知 |
+| **官方变更清单**（`officialChanges`，来自 `dsh-workspace-changes`） | 文件工具改的文件；默认先按 `isInsideWorkspace` 过滤 | 非 git 工作区里 shell 写的一律看不见 |
+| **点名路径**（`collectShellPaths` + `pathStamps`） | 命令串里出现过的绝对路径改没改（仅 `trackOutside`） | 命令里没写路径的写法（`python gen.py`）完全不知 |
 
-**取并集，不是谁优先**。任一条说「改了」就是改了；都不说没改才盖过关键词误报。
+**`trackOutside` 下取并集，不是谁优先**。任一条说「改了」就是改了；都不说没改才盖过关键词误报。
 
 > 0.1.3 及以前是「快照拿到就全信快照」，导致改动落在工作区外（桌面）时快照判 false、官方明明看见了也轮不到 —— 该提醒的从不提醒。见 issue #1。
 
@@ -165,13 +176,19 @@ return (await pathExists(ctx, cwd, `${LOG_DIR}/${INDEX_SCRIPT}`)) ? 'enabled' : 
 
 ```js
 const byPathsVote = byPaths === true;
-let changed;
-if (byWorkspace !== undefined || official !== undefined || byPathsVote) {
-  changed = byWorkspace === true || byPathsVote || (official !== undefined && official.total > 0);
+let changedByFiles;
+if (!trackOutside) {
+  changedByFiles = byWorkspace === true || officialInsideChanged;
+  if (byWorkspace === undefined && official === undefined) {
+    changedByFiles = state.writtenPaths.size > 0;
+  }
+} else if (byWorkspace !== undefined || official !== undefined || byPathsVote) {
+  changedByFiles = byWorkspace === true || byPathsVote || (official !== undefined && official.total > 0);
   ...
 } else {
-  changed = state.changed;   // 三条客观证据全拿不到，退回关键词
+  changedByFiles = state.changed;   // 旧模式三条客观证据全拿不到，退回关键词
 }
+const changed = changedByFiles || presented;
 ```
 
 `byPaths === false` 被**直接丢掉**。它说 false 只意味着「我盯的那几处没动」，而它压根没盯过的地方太多 —— `python gen.py` 里写着删库它也不知道。拿它否决别的证据，等于把「我没查」当成「没发生」。
@@ -212,7 +229,9 @@ const SKIP_RE =
 
 「装/卸插件、改 DSH 配置」这类写入落在**工作区外**（`~/.dsh/profiles`、`$env:DSH_PROFILE_DIR`），工作区快照判 `false`，6a 永远催不到 —— 2026-10-28 装 `dsh-archive-manager` 那次就是这么漏的。
 
-现在 `isEnvMutation()` 在 `tool/call` 时单独置 `state.envWrite`，轮尾多一条 **6a-env** 分支：写命令里出现 `dsh plugin add|remove|install|uninstall|update|link|unlink`，或写 `$env:DSH_PROFILE_DIR` / `%DSH_HOME%` / `.dsh\profiles` 等家目录路径，就算改过运行环境。它**不并入 `changed`**，与「改了工作区文件」分开计；同一轮两条提醒互斥（6a 优先，因为它已经覆盖了「工作区也改了」的情形）。
+`isEnvMutation()` 在 `tool/call` 时单独置 `state.envWrite`，轮尾多一条 **6a-env** 分支：写命令里出现 `dsh plugin add|remove|install|uninstall|update|link|unlink`，或写 `$env:DSH_PROFILE_DIR` / `%DSH_HOME%` / `.dsh\profiles` 等家目录路径，就算改过运行环境。它**不并入 `changed`**，与「改了工作区文件」分开计；同一轮两条提醒互斥（6a 优先，因为它已经覆盖了「工作区也改了」的情形）。
+
+0.11 起这一路归 `trackOutside` 管：默认关闭时 6a-env 不生效；开启 `trackOutside` 且 `envReminder` 也为真时才发。
 
 刻意不认裸 `pnpm add` / `npm install` —— 它们在临时目录试跑也是写命令，改的却是临时的 `node_modules`，不是运行环境，认了只会误报。
 
@@ -466,12 +485,12 @@ await writeStateFile(ctx, cwd, 'enabled', policy);
 
 ## 配置系统
 
-### 十五个字段与 `.volatile()`
+### 十六个字段与 `.volatile()`
 
 ```js
 export const Config = z.object({
   enabled: z.boolean().default(true).volatile(),
-  // … 其余 14 个
+  // … 其余 15 个
 });
 ```
 
@@ -490,11 +509,11 @@ export function readFlag(config, field, fallback = true) {
 
 **不能直接读 `config.字段`** —— 那拿到的是对象，永远真值。
 
-### GUI 只渲染 5 个
+### GUI 只渲染 6 个
 
-`client/client.js` 的 `FIELDS` 有 `enabled`、`probe`、`persona`、`personaPreset`、`personaCustoms`。其余十个字段（`skill` / `section` / `reminder` / `envReminder` / `initTool` / `skipSubagents` / `disabledPresets` / `queryTool` / `linksTool` / `writeTool`）只能改 `cordis.patch.yml`。
+`client/client.js` 的 `FIELDS` 有 `enabled`、`trackOutside`、`probe`、`persona`、`personaPreset`、`personaCustoms`。其余十个字段（`skill` / `section` / `reminder` / `envReminder` / `initTool` / `skipSubagents` / `disabledPresets` / `queryTool` / `linksTool` / `writeTool`）只能改 `cordis.patch.yml`。
 
-这是有意的：前五个是日志系统与人设的基础行为，少一个插件就不完整，不该让用户以为「每个都该调」；`queryTool` / `linksTool` 是工具注册开关，同属基础能力。GUI 上摆太多开关，只会制造「关了也能用」的错觉。
+这是有意的：日志设置页的开关与两个人设选择已经是日常会调的部分；`queryTool` / `linksTool` 等工具注册开关属于基础能力，补齐要靠 YAML。GUI 上摆太多开关，只会制造「关了也能用」的错觉。
 
 ### 设置页：单入口 + 页内 tab
 
@@ -551,7 +570,7 @@ export function readFlag(config, field, fallback = true) {
 - **工作区状态**：三态判定、老工作区兼容
 - **注册**：技能 / 规矩 / 工具注册形态、Config schema 形状
 - **引导注入**：`undecided` 时注入、已启用时不注入
-- **提醒**：触发与跳过、「不用记」豁免话术（`SKIP_RE` 的 24 条正反样本）
+- **提醒**：默认工作区模式、`trackOutside` 全量模式、`present` 实时/快照、触发与跳过、「不用记」豁免话术（`SKIP_RE` 的 24 条正反样本）
 - **索引新鲜度提醒**：不存在 / 陈旧 / 已最新 / 开关关闭
 - **工具**：`annals_init` 两个分支、`annals_query` 检索入口
 - **检索质量**：真机踩出来的回归
