@@ -3,9 +3,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync, statSync, utimesSync, unlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync, rmSync, statSync, utimesSync, unlinkSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
-import { join, dirname, resolve } from 'node:path';
+import { join, dirname, resolve, relative, sep } from 'node:path';
 
 import {
   apply,
@@ -30,14 +30,8 @@ import {
   logChangedSince,
   logWroteInRange,
   isInsideWorkspace,
-  snapshotWorkspaceStamp,
-  workspaceChangedSince,
-  workspaceChangedPaths,
-  classifyUnattributed,
-  updateUnattributedDirs,
   scanTopLevelDirs,
   parseRequestedDirs,
-  isDismissed,
   normalizeIgnoreDir,
   isIgnoredPath,
   readWorkspaceConfig,
@@ -97,6 +91,54 @@ function restoreEnv(env) {
 /** @returns {string} 一次性的工作区根。 */
 function makeRoot() {
   return mkdtempSync(join(tmpdir(), 'dsh-annals-test-'));
+}
+
+/**
+ * 测试夹具：模拟官方 workspaceChanges 的轮首/轮尾树快照。
+ * 生产代码里已没有整区快照纯函数；这里只服务于离线宿主模拟，跳过插件自己的状态文件。
+ */
+function snapshotTestTree(root) {
+  const out = new Map();
+  const own = new Set(['.dsh/log-system.json', '.dsh/annals.json', '日志/annals-probe.jsonl']);
+  const walk = (dir) => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.name === '.git') continue;
+      const full = join(dir, entry.name);
+      const rel = relative(root, full).split(sep).join('/');
+      if (own.has(rel)) continue;
+      if (entry.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      try {
+        const stat = statSync(full);
+        out.set(full, `${stat.mtimeMs}:${stat.size}`);
+      } catch {
+        // 读不到的文件不参与模拟
+      }
+    }
+  };
+  walk(root);
+  return out;
+}
+
+function diffTestTree(before, after) {
+  if (before === undefined || after === undefined) return undefined;
+  const out = [];
+  for (const [path, stamp] of after) {
+    if (before.get(path) !== stamp) out.push(path);
+  }
+  for (const path of before.keys()) {
+    if (!after.has(path)) out.push(path);
+  }
+  return out;
 }
 
 /**
@@ -256,7 +298,7 @@ function autoOfficialBeforeEmit(auto, event, args) {
     }
     session.__autoEvents.push(ev);
     if (ev?.type === 'turn/start') {
-      session.__autoStart = { turn: ev.data?.turn, stamp: snapshotWorkspaceStamp(auto.root) };
+      session.__autoStart = { turn: ev.data?.turn, stamp: snapshotTestTree(auto.root) };
     } else if (ev?.type === 'turn/end') {
       session.__autoStart = undefined;
     }
@@ -268,7 +310,7 @@ function autoOfficialBeforeEmit(auto, event, args) {
   if (session === null || typeof session !== 'object' || !Array.isArray(session.__autoEvents)) return;
   const start = session.__autoStart;
   if (start === undefined || start.turn !== turn) return;
-  const changed = workspaceChangedPaths(start.stamp, snapshotWorkspaceStamp(auto.root));
+  const changed = diffTestTree(start.stamp, snapshotTestTree(auto.root));
   if (changed.length === 0) return;
   const seq = auto.nextSeq++;
   auto.summaries.set(seq, { total: changed.length, files: changed.map((path) => ({ path })) });
@@ -580,7 +622,7 @@ test('apply 注册技能、规矩、工具', (t) => {
   assert.ok(ignore, '没有注册 annals_ignore —— 忽略目录是这一步的全部目的');
   assert.equal(ignore.parameters.type, 'object');
   assert.deepEqual(ignore.parameters.required, ['action']);
-  assert.deepEqual(ignore.parameters.properties.action.enum, ['scan', 'list', 'add', 'remove', 'dismiss']);
+  assert.deepEqual(ignore.parameters.properties.action.enum, ['scan', 'list', 'add', 'remove']);
   assert.equal(ignore.output.schema.type, 'string');
   assert.equal(typeof ignore.output.render, 'function');
   assert.deepEqual(ignore.output.render(null, 'x'), [{ type: 'text', text: 'x' }]);
@@ -2016,28 +2058,6 @@ test('自指误报：只调 annals_query、什么都没改 → 不催写日志',
   assert.equal(agent.steers.length, before, '只调了一次只读检索，不该被催写日志');
 });
 
-test('自指误报：状态文件被排除，但 .dsh\\skills 下的改动照常算数', async (t) => {
-  const root = makeRoot();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const ctx = makeCtx(root);
-  await initWorkspace(ctx, root);
-  apply(ctx, {});
-
-  const before = snapshotWorkspaceStamp(root);
-  assert.ok(before instanceof Map);
-
-  // 插件自己写状态文件：不该被看见。
-  mkdirSync(join(root, '.dsh'), { recursive: true });
-  writeFileSync(join(root, '.dsh', 'log-system.json'), '{"enabled":true}\n', 'utf8');
-  recordProbe(ctx, root, { tool: 'annals_query', query: 'x', hits: 1 });
-  assert.equal(workspaceChangedSince(before, snapshotWorkspaceStamp(root)), false, '插件自己的状态文件不该算工作区改动');
-
-  // 用户/模型在 .dsh\skills 里干正事：必须照常算数 —— 不能因为排除就整个跳过 .dsh\。
-  mkdirSync(join(root, '.dsh', 'skills'), { recursive: true });
-  writeFileSync(join(root, '.dsh', 'skills', 'x.md'), 'x\n', 'utf8');
-  assert.equal(workspaceChangedSince(before, snapshotWorkspaceStamp(root)), true, '.dsh\\skills 下的改动必须照常算数');
-});
-
 test('官方清单里有今天的日志 → 不催写日志，也不催索引', async (t) => {  const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root, {
@@ -2388,50 +2408,6 @@ test('isInsideWorkspace：路径判定，判不了的一律当成在里面', () 
   assert.equal(isInsideWorkspace(undefined, join('D:', 'Temp', 'x.mjs')), true, '拿不到 cwd');
   assert.equal(isInsideWorkspace(root, ''), true, '没有路径');
   assert.equal(isInsideWorkspace(root, undefined), true, '路径不是字符串');
-});
-
-test('snapshotWorkspaceStamp / workspaceChangedSince：改 / 建 / 删都抓得到', (t) => {
-  const root = makeRoot();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  mkdirSync(join(root, '日志'), { recursive: true });
-  writeFileSync(join(root, '日志', 'a.md'), 'a\n', 'utf8');
-
-  const before = snapshotWorkspaceStamp(root);
-  assert.ok(before instanceof Map, '应返回 Map');
-  assert.ok(before.size > 0, '应扫到文件');
-  assert.equal(workspaceChangedSince(before, snapshotWorkspaceStamp(root)), false, '一字未动');
-
-  // 改内容
-  writeFileSync(join(root, '日志', 'a.md'), 'ab\n', 'utf8');
-  assert.equal(workspaceChangedSince(before, snapshotWorkspaceStamp(root)), true, '改内容');
-
-  // 新建
-  const afterModify = snapshotWorkspaceStamp(root);
-  writeFileSync(join(root, 'new.md'), 'x\n', 'utf8');
-  assert.equal(workspaceChangedSince(afterModify, snapshotWorkspaceStamp(root)), true, '新建文件');
-
-  // 删除
-  const afterCreate = snapshotWorkspaceStamp(root);
-  rmSync(join(root, 'new.md'));
-  assert.equal(workspaceChangedSince(afterCreate, snapshotWorkspaceStamp(root)), true, '删文件');
-
-  // 边界
-  assert.equal(workspaceChangedSince(undefined, before), undefined, '轮首没拍到 → 判不了');
-  assert.equal(workspaceChangedSince(before, undefined), undefined, '轮尾拍不到 → 判不了');
-  assert.equal(snapshotWorkspaceStamp(''), undefined, '没有 cwd → 拍不了');
-});
-
-test('snapshotWorkspaceStamp：跳过 .git（否则 git status 自己就会让快照变脏）', (t) => {
-  const root = makeRoot();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  mkdirSync(join(root, '.git', 'objects'), { recursive: true });
-  writeFileSync(join(root, '.git', 'index'), 'idx\n', 'utf8');
-  writeFileSync(join(root, 'a.md'), 'a\n', 'utf8');
-
-  const before = snapshotWorkspaceStamp(root);
-  // 只动 .git 里的东西 —— 真实的 git 命令（status / add）就是这样
-  writeFileSync(join(root, '.git', 'index'), 'idx2\n', 'utf8');
-  assert.equal(workspaceChangedSince(before, snapshotWorkspaceStamp(root)), false, '.git 内变化不算改工作区');
 });
 
 test('只发 tool/call 不落盘：不再被当成改过文件', async (t) => {
@@ -2806,119 +2782,33 @@ test('忽略清单：目录名规范化只接受工作区内相对路径', () =>
   assert.equal(isIgnoredPath('a', ['a/b']), false);
 });
 
-test('快照：ignoreDirs 整棵跳过，插件自己的状态文件始终跳过', (t) => {
+test('工作区配置：旧 dismissed 字段读取时丢弃，只保留 ignoreDirs', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  mkdirSync(join(root, '.dsh-meow'), { recursive: true });
-  mkdirSync(join(root, 'src'), { recursive: true });
+  const ctx = makeCtx(root);
   mkdirSync(join(root, '.dsh'), { recursive: true });
-  mkdirSync(join(root, '日志'), { recursive: true });
-  writeFileSync(join(root, '.dsh-meow', 'mem.md'), 'x', 'utf8');
-  writeFileSync(join(root, 'src', 'a.js'), 'x', 'utf8');
-  writeFileSync(join(root, '.dsh', 'log-system.json'), '{}', 'utf8');
-  writeFileSync(join(root, '.dsh', 'annals.json'), '{}', 'utf8');
-  writeFileSync(join(root, '日志', 'annals-probe.jsonl'), '{}', 'utf8');
-
-  const all = snapshotWorkspaceStamp(root, []);
-  assert.ok([...all.keys()].some((p) => p.endsWith('mem.md')), '不传忽略清单时应看到 .dsh-meow');
-  for (const own of ['log-system.json', 'annals.json', 'annals-probe.jsonl']) {
-    assert.ok(![...all.keys()].some((p) => p.endsWith(own)), own + ' 是插件自己的状态文件，应跳过');
-  }
-
-  const ignored = snapshotWorkspaceStamp(root, ['.dsh-meow']);
-  assert.ok(![...ignored.keys()].some((p) => p.includes('.dsh-meow')), '忽略目录整棵子树应跳过');
-
   writeFileSync(
     join(root, '.dsh', 'annals.json'),
-    JSON.stringify({ version: 1, ignoreDirs: ['.dsh-meow'] }),
+    JSON.stringify({
+      version: 1,
+      ignoreDirs: ['.dsh-meow'],
+      dismissed: { '.dsh-meow': '2026-10-28T12:00:00.000Z' },
+    }),
     'utf8',
   );
-  const byConfig = snapshotWorkspaceStamp(root);
-  assert.ok(![...byConfig.keys()].some((p) => p.includes('.dsh-meow')), '省略参数时应读工作区配置');
-});
-
-test('workspaceChangedPaths / classifyUnattributed：变化路径归属', () => {
-  const cwd = 'C:\\ws';
-  const before = new Map([
-    [`${cwd}\\a.txt`, '1:1'],
-    [`${cwd}\\gone.txt`, '1:1'],
-    [`${cwd}\\.dsh-meow\\m.md`, '1:1'],
-  ]);
-  const after = new Map([
-    [`${cwd}\\a.txt`, '2:1'],
-    [`${cwd}\\new.txt`, '1:1'],
-    [`${cwd}\\.dsh-meow\\m.md`, '2:1'],
-  ]);
-  const changed = workspaceChangedPaths(before, after);
-  assert.deepEqual(
-    changed.sort(),
-    [`${cwd}\\a.txt`, `${cwd}\\gone.txt`, `${cwd}\\new.txt`, `${cwd}\\.dsh-meow\\m.md`].sort(),
+  const config = await readWorkspaceConfig(ctx, root);
+  assert.deepEqual(config.ignoreDirs, ['.dsh-meow']);
+  assert.equal('dismissed' in config, false, 'dismiss 已移除，读取旧文件也不应再带出该字段');
+  const written = await writeWorkspaceConfig(ctx, root, config);
+  assert.equal('dismissed' in written, false);
+  assert.equal(
+    'dismissed' in JSON.parse(readFileSync(join(root, '.dsh', 'annals.json'), 'utf8')),
+    false,
+    '再写回时旧 dismissed 字段应被清掉',
   );
-  const filtered = workspaceChangedPaths(before, after, { cwd, ignoreDirs: ['.dsh-meow'] });
-  assert.ok(!filtered.some((p) => p.includes('.dsh-meow')), '忽略目录两侧都应滤掉');
-
-  const root = makeRoot();
-  try {
-    const paths = [
-      join(root, '.dsh-meow', 'm.md'),
-      join(root, 'src', 'a.js'),
-      join(root, '日志', 'x.md'),
-      join(root, 'readme.md'),
-    ];
-    assert.deepEqual([...classifyUnattributed(paths, root, {})], [['.dsh-meow', 1], ['src', 1]]);
-    const attributed = classifyUnattributed(paths, root, {
-      writtenPaths: new Set([join(root, 'src', 'a.js')]),
-      pathStamps: new Map([[join(root, '.dsh-meow', 'm.md'), 'x']]),
-    });
-    assert.equal(attributed.size, 0, '本轮写过的路径与命令点名的路径都应排除');
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
 });
 
-test('updateUnattributedDirs：连续两轮才出候选，dismiss 期内不提示', () => {
-  const root = makeRoot();
-  try {
-    const state = { unattributed: new Map(), writtenPaths: new Set(), pathStamps: new Map() };
-    const config = { version: 1, ignoreDirs: [], dismissed: {} };
-    const path = join(root, '.dsh-meow', 'm.md');
-
-    assert.equal(updateUnattributedDirs(state, root, [path], [], 1, config), undefined);
-    assert.equal(state.unattributed.get('.dsh-meow').count, 1);
-    assert.deepEqual(updateUnattributedDirs(state, root, [path], [], 2, config), {
-      dir: '.dsh-meow', turns: 2, files: 1,
-    });
-
-    // 已提示过 → 不再返回
-    state.unattributed.get('.dsh-meow').prompted = true;
-    assert.equal(updateUnattributedDirs(state, root, [path], [], 3, config), undefined);
-
-    // 中间断一轮 → 重新从 1 数
-    const state2 = { unattributed: new Map(), writtenPaths: new Set(), pathStamps: new Map() };
-    updateUnattributedDirs(state2, root, [path], [], 1, config);
-    updateUnattributedDirs(state2, root, [], [], 2, config);
-    assert.equal(state2.unattributed.size, 0);
-    assert.equal(updateUnattributedDirs(state2, root, [path], [], 3, config), undefined);
-    assert.equal(state2.unattributed.get('.dsh-meow').count, 1);
-
-    // dismiss 7 天内不参与
-    const state3 = { unattributed: new Map(), writtenPaths: new Set(), pathStamps: new Map() };
-    const dismissed = { version: 1, ignoreDirs: [], dismissed: { '.dsh-meow': new Date().toISOString() } };
-    assert.equal(updateUnattributedDirs(state3, root, [path], [], 1, dismissed), undefined);
-    assert.equal(state3.unattributed.size, 0);
-
-    // 7 天后重新参与
-    const expired = { version: 1, ignoreDirs: [], dismissed: { '.dsh-meow': new Date(Date.now() - 8 * 86400000).toISOString() } };
-    assert.equal(updateUnattributedDirs(state3, root, [path], [], 1, expired), undefined);
-    assert.deepEqual(updateUnattributedDirs(state3, root, [path], [], 2, expired), {
-      dir: '.dsh-meow', turns: 2, files: 1,
-    });
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('annals_ignore：add 写清单并警告源码文件，list/remove/dismiss/scan 可用', async (t) => {
+test('annals_ignore：add 写清单并给出限定说明，list/remove/scan 可用，dismiss 已移除', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root);
@@ -2941,11 +2831,16 @@ test('annals_ignore：add 写清单并警告源码文件，list/remove/dismiss/s
   const added = await tool.execute({ action: 'add', dirs: ['.dsh-meow'] }, exec);
   assert.match(added, /已加入忽略清单/);
   assert.match(added, /源码\/文档文件/);
+  assert.match(added, /不保证以后绝不提醒/);
   const parsed = JSON.parse(readFileSync(join(root, '.dsh', 'annals.json'), 'utf8'));
   assert.deepEqual(parsed.ignoreDirs, ['.dsh-meow']);
+  assert.equal('dismissed' in parsed, false);
 
   assert.match(await tool.execute({ action: 'list' }, exec), /- \.dsh-meow/);
-  assert.match(await tool.execute({ action: 'dismiss', dirs: ['.dsh-meow'] }, exec), /已暂缓提示/);
+  await assert.rejects(
+    () => tool.execute({ action: 'dismiss', dirs: ['.dsh-meow'] }, exec),
+    /不认识 action「dismiss」/,
+  );
   assert.match(await tool.execute({ action: 'remove', dirs: ['.dsh-meow'] }, exec), /已从忽略清单移除/);
 });
 
@@ -2957,7 +2852,7 @@ test('annals_init 报告里带一句「忽略目录」的提示', async (t) => {
   assert.match(report, /忽略那个目录/);
 });
 
-test('自动发现已退出提醒主链：同一目录连续两轮变化不再误判成别的插件自动写', async (t) => {
+test('旧自动发现提示不再出现：同一目录连续两轮变化只发普通补写提醒', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root);
