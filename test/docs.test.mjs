@@ -133,6 +133,21 @@ test('忽略清单只写现行语义：没有已删除的 dismiss，也不承诺
   );
 });
 
+test('会话级暂停开关：文档写清按 session 持久化与界面入口，旧固定词组判断已删除', () => {
+  for (const [name, txt] of DOCS) {
+    assert.ok(!/SKIP_RE/.test(txt), `${name} 仍残留已删除的 SKIP_RE`);
+  }
+  assert.match(M, /会话标题栏/, 'README 应说明开关放在会话标题栏');
+  assert.match(M, /annals-sessions\.json/, 'README 应说明暂停状态的持久化文件');
+  assert.match(A, /\/annals\/api\/mute/, 'ARCHITECTURE 应说明会话开关 HTTP 路由');
+  assert.match(A, /conversation\.session\.header\.utilities/, 'ARCHITECTURE 应说明按钮注册的 slot');
+  assert.match(A, /annals-sessions\.json/, 'ARCHITECTURE 应说明暂停状态的持久化文件');
+  const D = read('lib/core/detection.js');
+  assert.ok(!/SKIP_RE/.test(D), 'detection.js 仍残留 SKIP_RE');
+  assert.match(read('lib/events/reminder.js'), /isSessionMuted/, '提醒入口应检查 session 开关');
+  assert.match(read('lib/tools/write.js'), /isSessionMuted/, 'annals_write 入口应检查 session 开关');
+});
+
 test('交叉引用锚点在目标文档都存在（防悬空链接）', () => {
   const slug = (h) => h.toLowerCase().replace(/`/g, '').replace(/[^\w\u4e00-\u9fa5]+/g, '');
   const headings = {};

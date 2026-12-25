@@ -1838,6 +1838,129 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /**
+     * 会话标题栏的小开关：只控制当前会话要不要记日志。
+     * 状态由 Host 持久化；读不到状态、写工具关闭或会话无工作区时整个按钮隐藏，
+     * 避免给出点不动的假按钮。这里不碰工具表、不注入提示，所以不会抖前缀缓存。
+     */
+    function AnnalsMuteButton(props) {
+      const sid = props && props.sessionId ? String(props.sessionId) : '';
+      const [view, setView] = React.useState({ available: false, muted: false, loaded: false });
+      const [busy, setBusy] = React.useState(false);
+      const [hover, setHover] = React.useState(false);
+      const [error, setError] = React.useState('');
+
+      React.useEffect(() => {
+        let alive = true;
+        setError('');
+        if (!sid) {
+          setView({ available: false, muted: false, loaded: false });
+          return undefined;
+        }
+        fetch('/annals/api/mute?session=' + encodeURIComponent(sid))
+          .then((r) => r.json())
+          .then((payload) => {
+            if (!alive) return;
+            const available = !!(payload && payload.available === true);
+            setView({ available, muted: available && payload.muted === true, loaded: true });
+          })
+          .catch(() => {
+            if (alive) setView({ available: false, muted: false, loaded: true });
+          });
+        return () => { alive = false; };
+      }, [sid]);
+
+      if (!sid || !view.available) return null;
+
+      const toggle = () => {
+        if (busy) return;
+        const next = !view.muted;
+        setBusy(true);
+        fetch('/annals/api/mute', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ session: sid, muted: next }),
+        })
+          .then((r) => r.json().then((payload) => ({ ok: r.ok, payload })))
+          .then(({ ok, payload }) => {
+            if (!ok || !payload || typeof payload.muted !== 'boolean') {
+              throw new Error((payload && payload.error) || '保存失败');
+            }
+            setView({ available: payload.available !== false, muted: payload.muted, loaded: true });
+            setError('');
+          })
+          .catch((e) => {
+            setError(String((e && e.message) || e || '保存失败'));
+          })
+          .finally(() => { setBusy(false); });
+      };
+
+      const label = view.muted
+        ? 'annals：本会话写日志已暂停，点击恢复'
+        : 'annals：本会话写日志已开启，点击暂停';
+      const iconColor = view.muted
+        ? 'var(--dsw-alias-label-tertiary, #8f8f8f)'
+        : 'var(--dsw-alias-label-secondary, #9a9a9a)';
+
+      return h(
+        'span',
+        { style: { display: 'inline-flex', alignItems: 'center', gap: '4px', minWidth: 0 } },
+        h(
+          'button',
+          {
+            type: 'button',
+            'aria-label': label,
+            'aria-pressed': view.muted,
+            title: error ? label + '（' + error + '）' : label,
+            disabled: busy,
+            onClick: toggle,
+            onMouseEnter: () => setHover(true),
+            onMouseLeave: () => setHover(false),
+            style: {
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              width: '28px',
+              height: '28px',
+              padding: 0,
+              borderRadius: '7px',
+              border: '1px solid transparent',
+              background: hover && !busy ? 'var(--dsw-alias-bg-hover, rgba(127,127,127,.12))' : 'transparent',
+              color: iconColor,
+              opacity: view.muted ? 0.62 : 1,
+              cursor: busy ? 'wait' : 'pointer',
+              transition: 'background .12s ease, color .12s ease, opacity .12s ease',
+            },
+          },
+          h(
+            'svg',
+            {
+              width: 16,
+              height: 16,
+              viewBox: '0 0 24 24',
+              fill: 'none',
+              stroke: 'currentColor',
+              strokeWidth: 1.7,
+              strokeLinecap: 'round',
+              strokeLinejoin: 'round',
+              'aria-hidden': 'true',
+              style: { display: 'block', pointerEvents: 'none' },
+            },
+            h('rect', { x: 5, y: 3, width: 14, height: 18, rx: 2 }),
+            h('path', { d: 'M8.5 8h7M8.5 12h7M8.5 16h4' }),
+            view.muted ? h('path', { d: 'M3.5 3.5l17 17' }) : null,
+          ),
+        ),
+        error
+          ? h('span', {
+              role: 'status',
+              title: error,
+              style: { fontSize: '11px', color: 'var(--dsw-alias-danger, #e5484d)', whiteSpace: 'nowrap' },
+            }, '保存失败')
+          : null,
+      );
+    }
+
     return {
       // `remote.settings` 必须逐级声明：Cordis 的 inject 不做嵌套展开。
       inject: ['slots', 'remote', 'remote.settings', 'theme'],
@@ -1864,6 +1987,17 @@ window.__ModuleLoader__.load({
               ),
             ),
           'annals: log view',
+        );
+
+        ctx.effect(
+          () =>
+            ctx.slots.inject('conversation.session.header.utilities', () =>
+              ctx.slots.register(
+                { name: 'conversation.session.header.utilities', id: 'annals-mute', order: 90, label: 'annals 写日志开关' },
+                AnnalsMuteButton,
+              ),
+            ),
+          'annals: mute switch',
         );
       },
     };
