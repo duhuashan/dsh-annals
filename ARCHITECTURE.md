@@ -47,7 +47,7 @@ dsh-annals/
 - `paths.js` 路径 / 常量 / 版本戳（`isV2Workspace`、`logFileRel`、`generatorRelF` 等）
 - `resources.js` 包内资源读取；`messages.js` 消息构造；`prompts.js` 注入文本与工具描述
 - `impl.js` 工作区状态、写日志、目录扫描、工作区配置与忽略清单（`classifyWorkspace` / `initWorkspace` / `bootstrapWorkspace` / `writeLogEntry` 等）
-- `detection.js` 路径提取、日志路径识别与 `SKIP_RE`；`env-surface.js` 当前实例环境文件观察范围、快照与比较；`apply.js` 薄编排（skill / section / persona + 共享 deps）
+- `detection.js` 路径提取与日志路径识别；`session-mutes.js` 会话级暂停状态；`env-surface.js` 当前实例环境文件观察范围、快照与比较；`apply.js` 薄编排（skill / section / persona / Web API + 共享 deps）
 - `ids.js` 稳定条目 id 与 schema 版本（`idFor` / `SCHEMA_VERSION`）
 
 `tools/` 每个工具一个文件（init / query / links / write / ignore，各导出一个 `register*`）；`events/` 每个监听一个文件（agent-created / session-events / path-observer / probe-miss / reminder / dispose）。
@@ -135,6 +135,17 @@ return hasGen ? 'enabled' : 'undecided';
 
 `turn/start` 时如果发现 `state.workspace === undefined`（会话恢复、插件热重载后继续旧会话），会补判一次状态 —— 但**只判状态、不注入引导**，引导只在 `agent/created` 时问一次。
 
+### 会话级暂停写日志
+
+`.dsh\annals-sessions.json` 按 session id 记暂停状态：`{ "version": 1, "muted": { "<sessionId>": "<ISO 时间>" } }`。它和 `.dsh\annals.json` 忽略清单、`.dsh\log-system.json` 工作区启用状态三者分开，互不覆盖。`setSessionMuted` 写临时文件再 rename，只增删当前 session 的键；文件缺失或损坏时 `readSessionMutes` 返回空状态（提醒与写入 fail-open），但 `setSessionMuted` 拒绝覆盖损坏文件。
+
+两个入口在读取真实状态：
+
+- `evaluateReminder` 开头解析出 cwd 后先查 `isSessionMuted(cwd, session.id)`，命中即返回：普通文件提醒、`present`、环境提醒和漏查探测都不再往下走。
+- `annals_write.execute` 在拿 cwd 后、`writeLogEntry` 前检查；命中则抛错，不写文件、不跑生成器。`annals_query` / `annals_links` / `annals_init` / `probe` 以及提醒里的只读工作都不受它影响。
+
+工具表与系统提示不按开关动态增删，避免 `annals_write` 从 schema 里消失导致前缀缓存失效；`skipSubagents` 仍按原逻辑先跳过子代理。按钮和 HTTP 路由见下面的 Web API 段。
+
 ---
 
 ## 提醒引擎：官方变更清单为基础，补漏为选项
@@ -201,22 +212,9 @@ return hasGen ? 'enabled' : 'undecided';
 
 `collectShellPaths`（实现仍在 `lib/core/impl.js` 与 `lib/core/detection.js`）的候选支持 Windows `C:\` / `C:/` 正反斜杠、MSYS `/c/...` 与 POSIX 绝对路径；临时目录按边界过滤，盘符根、家目录/`.dsh` 这类过宽目标、`.dsh\sessions|logs|storages|attachments` 等宿主常写路径也豁免。每条命令最多 `PATH_STAMP_LIMIT = 32` 个；here-string 正文里的路径不算。原因与代价见 LIMITATIONS。
 
-### `SKIP_RE`：用户说「不用记」
+### 用户说「不用记」不再由插件猜
 
-```js
-const SKIP_RE =
-  /不[用要]记|不记(?!得|录)|不记录(?!一下)|不[用要]?[写记碰动]日志|别[记写碰动](?!不)|无需记录|不需要记录|跳过日志|免记/;
-```
-
-三处负向断言是踩出来的：
-
-- `不记(?!得|录)` —— 挡「不记得」，否则「我不记得那个了」会被当成不让记
-- `不记录(?!一下)` —— 挡「不记录一下的话…请写」，否则会被当成整轮不让记
-- `别[记写碰动](?!不)` —— 挡「动不动」，否则「别动不动就改我代码」会被当成不让碰日志
-
-取向是**宁可漏压也不误压**：漏压只多提醒一次，误压是该提醒时不提醒。
-
-已知认不出的：`别记录这个错误，改用记忆里的方案` —— 局部否定会被当成整轮。这是正则表达力的上限，不是 bug。
+2026-12-26 起删除了用户原话的固定词组匹配：用户原话不再参与提醒开关的机械判断。插件照常按文件事实评估并提醒，由加载了 `annals` 技能的模型按该轮上下文判断写不写；不该写时按提醒里的要求说明理由。想明确暂停一个会话，用会话标题栏的开关（见上）。`state.userText` 仍保留给 probe 对照，不控制提醒。
 
 ### 索引提醒已删除
 
@@ -531,9 +529,20 @@ export function readFlag(config, field, fallback = true) {
 
 ---
 
+## 会话开关的 Web 边界
+
+`installWebApi(web, deps)` 在 `/annals/api/mute` 上提供两个方法：
+
+- `GET /annals/api/mute?session=<id>` 返回 `{ available, muted, corrupt }`；`available` 表示插件与 `annals_write` 当前启用。
+- `POST /annals/api/mute`（JSON `{ session, muted }`）只接受 `workspaceForSession(sid)` 能解析到已注册工作区的 session id，不接受客户端传 cwd；布尔和请求体校验失败一律 4xx，损坏状态文件返回 500 且不改原文件。`writeAvailable` 为假时返回 409。
+
+解析 session 归属时先问 live `agents` 服务，再回查 `workspaceRegistry` 的 `sessionIds`。Web 客户端在 `conversation.session.header.utilities` 注册一个小本子图标：GET 到 `available:false` 就隐藏；点击发 POST，失败保持旧状态并短暂标「保存失败」。这不改工具注册和系统提示，因此不会改变请求前缀。
+
+---
+
 ## 测试策略
 
-测试文件以 `package.json` 的 `scripts.test` 为准（脚本逐项列出，不用 glob；当前 24 个），全部离线，不需要 DSH 宿主。`pnpm test` 一条命令跑完（具体 pass / skip 数以输出为准）。CI 只在 Windows 上跑（测试夹具含盘符/反斜杠路径与 PowerShell 形态）。
+测试文件以 `package.json` 的 `scripts.test` 为准（脚本逐项列出，不用 glob；当前 25 个），全部离线，不需要 DSH 宿主。`pnpm test` 一条命令跑完（具体 pass / skip 数以输出为准）。CI 只在 Windows 上跑（测试夹具含盘符/反斜杠路径与 PowerShell 形态）。
 
 下面是主要入口（不是完整清单）：
 
@@ -545,8 +554,9 @@ export function readFlag(config, field, fallback = true) {
 | `test/version.test.mjs` | 版本号一致性与打包清单（见下） |
 | `test/e2e-sandbox.test.mjs` | 包装 `e2e-sandbox.mjs`：真实磁盘初始化全流程 |
 | `test/docs.test.mjs` | 文档一致性：工具数、字段数、交叉引用锚点、证据口径、提交范围与资产备份承诺 |
+| `test/web-mute.test.mjs` | `/annals/api/mute` 的 GET/POST、校验、损坏文件、409 与持久化 |
 
-`pnpm test` 的 `scripts.test` 是**显式列出各测试文件**（当前 24 个），不是 glob。原因有两个：`offline.mjs` 不带 `.test` 后缀，`test/*.test.mjs` 匹配不到它，那些用例会**静默地一条都不跑**；而 `node --test` 无参数时的默认发现规则又会把 `test/` 下所有 `.mjs` 都当测试文件执行，包括 `e2e-sandbox.mjs` —— 它是个独立脚本，被直接执行时目标目录是 `%TEMP%\annals-e2e-<pid>` 且不自删，每跑一次留一个垃圾目录。两个坑都只在「换个跑法」时才暴露，所以这里写死文件名。
+`pnpm test` 的 `scripts.test` 是**显式列出各测试文件**（当前 25 个），不是 glob。原因有两个：`offline.mjs` 不带 `.test` 后缀，`test/*.test.mjs` 匹配不到它，那些用例会**静默地一条都不跑**；而 `node --test` 无参数时的默认发现规则又会把 `test/` 下所有 `.mjs` 都当测试文件执行，包括 `e2e-sandbox.mjs` —— 它是个独立脚本，被直接执行时目标目录是 `%TEMP%\annals-e2e-<pid>` 且不自删，每跑一次留一个垃圾目录。两个坑都只在「换个跑法」时才暴露，所以这里写死文件名。
 
 ### version.test.mjs：为什么需要它
 
@@ -568,7 +578,7 @@ export function readFlag(config, field, fallback = true) {
 - **工作区状态**：三态判定、老工作区兼容
 - **注册**：技能 / 规矩 / 工具注册形态、Config schema 形状
 - **引导注入**：`undecided` 时注入、已启用时不注入
-- **提醒**：官方摘要三态、服务缺失告警、摘要晚到（microtask 重判 / turn-end 清理）、忽略清单、`supplement` 补漏、`present` 实时/快照、触发与跳过、「不用记」豁免话术（`SKIP_RE` 的 24 条正反样本）
+- **提醒**：官方摘要三态、服务缺失告警、摘要晚到（microtask 重判 / turn-end 清理）、忽略清单、`supplement` 补漏、`present` 实时/快照；旧「不用记」短语不再静音、按 session 的暂停开关（提醒/写入/隔离/损坏）
 - **日志日期快照与区间判定**：`snapshotLogStamps` 两种布局、`logWroteInRange` 新增/改动/删除、区间外旧日志不算、跨零点写次日日志不误催、只改旧日志仍提醒
 - **工具**：`annals_init` 两个分支、`annals_query` 检索入口
 - **检索质量**：真机踩出来的回归

@@ -84,19 +84,13 @@
 
 **仍会漏的形状**：带空格的路径会被按空格截断；变量拼接后的路径不展开；命令只写了临时路径而脚本又写别处时看不到。这些不靠加关键词补，宁可漏一票也不制造误报。
 
-### 10. 用户说「这轮不记日志」时用固定词组匹配，不做语义推断
+### 10. 会话级暂停：不改工具表，只挡写入与提醒
 
-`SKIP_RE` 认这些：`不用记 / 不要记 / 不记 / 不记录 / 不写日志 / 不记日志 / 不碰日志 / 不动日志 / 别记 / 别写 / 别碰 / 别动 / 跳过日志 / 免记 / 无需记录 / 不需要记录`。
+用户点会话标题栏的小本子图标即暂停当前 session。状态存在 `.dsh\annals-sessions.json`：`{ "version": 1, "muted": { "<sessionId>": "<ISO 时间>" } }`，和忽略清单 `.dsh\annals.json`、启用状态 `.dsh\log-system.json` 分开。`evaluateReminder` 开头读 `isSessionMuted`，命中就 return；`annals_write.execute` 在 `writeLogEntry` 前拒绝且不落盘；`annals_query` / `annals_links` / `annals_init` / probe 不受影响。按 session id 隔离：另一个会话、重开 DSH 后同一 session 都按自己的键判断；子代理有自己的 session，不继承父会话静音。
 
-三处负向断言是踩出来的：
+**为什么不从工具表里删掉 `annals_write`**：工具 schema 是请求前缀的一部分，某个会话突然少一个工具会让前缀缓存从该位置失效。所以按钮只改持久状态和界面，工具数、描述、系统提示都不动。代价是模型仍可能看到 `annals_write` 并调用它；此时它拿到明确错误而不是成功。
 
-- `不记(?!得|录)` 挡「不记得」
-- `不记录(?!一下)` 挡「不记录一下的话…请写」
-- `别[记写碰动](?!不)` 挡「动不动」（否则「别动不动就改我代码」会被误当成不让碰日志）
-
-**取向是宁可漏压也不误压** —— 漏压只多提醒一次，误压是该提醒时不提醒。
-
-**已知认不出**：`别记录这个错误，改用记忆里的方案`（局部否定会被当成整轮）。这属于正则的表达力上限，不是 bug。
+**状态文件**：文件缺失/损坏按「未暂停」fail-open，避免坏文件把写日志锁死；但写回拒绝覆盖损坏文件，保留现场供修。无 TTL；关闭开关只删这个 session 的键。插件卸载不会监听或挂 UI 残留，文件留在工作区，重新装回后沿用；想全部清掉就人工删 `.dsh\annals-sessions.json`。Web 按钮在 `enabled` / `writeTool` 关闭或 session 解析不到工作区时隐藏；直接 POST 仍由服务端 `writeAvailable` 与会话归属校验兜底。
 
 ### 11. 命令关键词猜法已删除（2026-12-25）
 
@@ -163,11 +157,11 @@ loaded skill "annals" source must be a string
 
 已补 `source: 'dsh-annals'`。
 
-### 17. GUI 开关页来自 client 半
+### 17. GUI 开关页与标题栏按钮来自 client 半
 
 插件在 `package.json` 声明 `dsh.client.platform: "web"` 并导出 `./client`，宿主把它编进浏览器入口图（`/plugins` 路由，`window.__DSH_BOOT__` 里能看到 `dsh-annals` 条目）。
 
-**非 web profile 没有这一页**，只能改 `cordis.patch.yml`。设置页分「日志设置」「人设」两个 tab，共露 `enabled`、`supplement`、`probe`、`persona`、`personaPreset`、`personaCustoms` 六个控件；其余十个字段走 YAML。
+**非 web profile 没有这一页**，只能改 `cordis.patch.yml`。设置页分「日志设置」「人设」两个 tab，共露 `enabled`、`supplement`、`probe`、`persona`、`personaPreset`、`personaCustoms` 六个控件；其余十个字段走 YAML。Web 端还在 `conversation.session.header.utilities` 注册一个 `annals-mute` 小本子按钮，只做「暂停/恢复当前 session」；它不占配置字段，也不进设置页。`/annals/api/mute` 是唯一会写状态的 HTTP 路径，其余日志 API 仍只读；按钮显示与否由 `/annals/api/mute` 返回的 `available` 决定。
 
 ### 18. `annals_write` 只做机械那半
 

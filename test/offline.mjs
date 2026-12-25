@@ -43,6 +43,9 @@ import {
   discoverLocalPluginDirs,
   snapshotEnvSurface,
   envSurfaceChangedSince,
+  readSessionMutes,
+  setSessionMuted,
+  isSessionMuted,
   recordProbe,
   writeLogEntry,
   commitLogChanges,
@@ -1056,26 +1059,9 @@ test('跨零点：只改了区间之外的旧日志 → 仍按没写今天日志
   assert.match(agent.steers[0].content[0].text, /还没有写今天的日志/);
 });
 
-test('提醒：用户说「不用记」就跳过', async (t) => {
-  const root = makeRoot();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const ctx = makeCtx(root);
-  await initWorkspace(ctx, root);
-  apply(ctx, {});
-
-  const session = { header: {} };
-  const agent = makeAgent(session);
-  emit(ctx, 'agent/created', { agent, source: 'startup' });
-  await tick();
-
-  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
-  emit(ctx, 'session/event', session, {
-    type: 'user/message',
-    data: { source: { kind: 'user' }, content: [{ type: 'text', text: '这次不用记' }] },
-  });
-  emit(ctx, 'session/event', session, { type: 'tool/call', data: { name: 'write', arguments: '{"file_path":"a.txt"}' } });
-  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
-  assert.equal(agent.steers.length, 0);
+test('提醒：用户说「不用记」不再被插件猜着跳过', async (t) => {
+  // SKIP_RE 已删除：插件不猜「用户这句是让别记整轮」，由模型按技能判断。
+  assert.equal(await steerCountAfterSaying(t, '这次不用记'), 1);
 });
 
 /**
@@ -1108,20 +1094,20 @@ async function steerCountAfterSaying(t, userText) {
   return agent.steers.length;
 }
 
-test('提醒：用户说「这轮不记日志」就跳过', async (t) => {
-  assert.equal(await steerCountAfterSaying(t, '这轮不记日志'), 0);
+test('提醒：用户说「这轮不记日志」仍照常提醒，由模型决定不写', async (t) => {
+  assert.equal(await steerCountAfterSaying(t, '这轮不记日志'), 1);
 });
 
-test('提醒：用户说「这次不写日志」就跳过', async (t) => {
-  assert.equal(await steerCountAfterSaying(t, '这次不写日志'), 0);
+test('提醒：用户说「这次不写日志」仍照常提醒，由模型决定不写', async (t) => {
+  assert.equal(await steerCountAfterSaying(t, '这次不写日志'), 1);
 });
 
-test('提醒：用户说「别碰日志」就跳过', async (t) => {
-  assert.equal(await steerCountAfterSaying(t, '别碰日志'), 0);
+test('提醒：用户说「别碰日志」仍照常提醒，由模型决定不写', async (t) => {
+  assert.equal(await steerCountAfterSaying(t, '别碰日志'), 1);
 });
 
-test('提醒：用户说「这个别动了」就跳过', async (t) => {
-  assert.equal(await steerCountAfterSaying(t, '这个别动了'), 0);
+test('提醒：用户说「这个别动了」仍照常提醒，由模型决定不写', async (t) => {
+  assert.equal(await steerCountAfterSaying(t, '这个别动了'), 1);
 });
 
 test('提醒：用户说「不要忘记写日志」仍然提醒', async (t) => {
@@ -1132,12 +1118,115 @@ test('提醒：用户说「别动不动就改我代码」仍然提醒', async (t
   assert.equal(await steerCountAfterSaying(t, '别动不动就改我代码'), 1);
 });
 
-test('提醒：局部否定当整轮是已知缺陷', { skip: '正则分不清「别记录这个错误」里否定的是「这个错误」还是整轮日志' }, async (t) => {
+test('提醒：含「别记录这个错误」的短语也提醒，插件不再猜否定范围', async (t) => {
   assert.equal(await steerCountAfterSaying(t, '别记录这个错误，改用记忆里的方案'), 1);
 });
 
-test('提醒：否定词不是记/写/碰/动时仍提醒', { skip: '「更」不在字符类里，宁可漏压不可误压' }, async (t) => {
+test('提醒：含「别更新记录」的短语也提醒，插件不再猜否定范围', async (t) => {
   assert.equal(await steerCountAfterSaying(t, '别更新记录，等会儿再说'), 1);
+});
+
+test('会话开关：按 session 持久化，取消只删本键；损坏文件只读不覆盖', (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const file = join(root, '.dsh', 'annals-sessions.json');
+
+  setSessionMuted(root, 's1', true);
+  let doc = readSessionMutes(root);
+  assert.equal(doc.corrupt, false);
+  assert.equal(doc.exists, true);
+  assert.equal(typeof doc.muted.s1, 'string');
+  assert.ok(!Number.isNaN(Date.parse(doc.muted.s1)));
+  let disk = JSON.parse(readFileSync(file, 'utf8'));
+  assert.equal(disk.version, 1);
+
+  setSessionMuted(root, 's2', true);
+  setSessionMuted(root, 's1', false);
+  doc = readSessionMutes(root);
+  assert.deepEqual(Object.keys(doc.muted), ['s2']);
+  setSessionMuted(root, 's1', false); // 幂等
+  assert.deepEqual(Object.keys(readSessionMutes(root).muted), ['s2']);
+
+  const broken = '{not json';
+  writeFileSync(file, broken, 'utf8');
+  doc = readSessionMutes(root);
+  assert.equal(doc.corrupt, true);
+  assert.deepEqual(doc.muted, {});
+  assert.equal(isSessionMuted(root, 's2'), false, '损坏时 fail-open，不把写日志锁死');
+  assert.throws(() => setSessionMuted(root, 's1', true), /状态文件损坏/);
+  assert.equal(readFileSync(file, 'utf8'), broken, '写回失败时不得覆盖损坏原文件');
+});
+
+test('会话开关：静音的 session 不提醒，另一个 session 照常提醒', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  await initWorkspace(ctx, root);
+  apply(ctx, {});
+
+  const session1 = { id: 's-muted', header: {} };
+  const session2 = { id: 's-sound', header: {} };
+  const agent1 = makeAgent(session1);
+  const agent2 = makeAgent(session2);
+  emit(ctx, 'agent/created', { agent: agent1, source: 'startup' });
+  emit(ctx, 'agent/created', { agent: agent2, source: 'startup' });
+  await tick();
+  setSessionMuted(root, session1.id, true);
+
+  mkdirSync(join(root, 'src'), { recursive: true });
+  for (const [agent, session, file] of [[agent1, session1, 'a.js'], [agent2, session2, 'b.js']]) {
+    emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
+    writeFileSync(join(root, 'src', file), 'x\n', 'utf8');
+    emit(ctx, 'session/event', session, { type: 'tool/call', data: { name: 'write', arguments: JSON.stringify({ file_path: `src/${file}` }) } });
+    emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
+  }
+
+  assert.equal(agent1.steers.length, 0, '静音 session 的普通提醒被压掉');
+  assert.equal(agent2.steers.length, 1, '另一个 session 不受影响');
+});
+
+test('会话开关：静音时环境提醒也压掉', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { ctx, session, agent, state, d } = reminderHarness(root, localDate(), undefined);
+  session.id = 's-env-muted';
+  setSessionMuted(root, session.id, true);
+  state.envSnapshot = { files: { a: '1' } };
+  state.envChanged = undefined;
+  d.supplement = true;
+  d.wantEnvReminder = true;
+  evaluateReminder(ctx, d, session, agent, 1);
+  assert.equal(agent.steers.length, 0);
+});
+
+test('annals_write：静音时拒绝且无副作用；别的 session 不受影响，解除后能写', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  await initWorkspace(ctx, root);
+  apply(ctx, {});
+
+  const tool = ctx.registered.tools.find((x) => x.name === 'annals_write');
+  const session1 = { id: 's-write-muted', header: {} };
+  const session2 = { id: 's-write-sound', header: {} };
+  const agent1 = makeAgent(session1);
+  const agent2 = makeAgent(session2);
+  setSessionMuted(root, session1.id, true);
+
+  const before = snapshotTestTree(root);
+  await assert.rejects(
+    () => tool.execute({ title: '不应落盘的标题', body: '静音时调用应被拒绝' }, { agent: agent1 }),
+    /本会话已暂停记录日志/,
+  );
+  assert.deepEqual(snapshotTestTree(root), before, '拒绝必须发生在写条目前，零副作用');
+
+  const report2 = await tool.execute({ title: '另一个会话照常写', body: '开关按 session 生效' }, { agent: agent2 });
+  assert.match(report2, /已写入|已记|日志/);
+  const report1 = await (async () => {
+    setSessionMuted(root, session1.id, false);
+    return tool.execute({ title: '解除后本会话能写', body: '重新开启开关' }, { agent: agent1 });
+  })();
+  assert.match(report1, /已写入|已记|日志/);
 });
 
 test('提醒：子代理会话跳过', async (t) => {
