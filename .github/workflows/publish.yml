@@ -8,11 +8,9 @@ name: publish
 # 直接 throw。OIDC 把「证明我是我」这件事交给 GitHub 的 id-token，
 # registry 验签后放行，绕开这道坎。
 #
-# 为什么 runs-on 必须写 windows-latest 而不是 ubuntu-latest：
-# lib/index.js 里的 ABS_PATH_RE = /[A-Za-z]:\\[^\s"';|)]+/g 只认盘符路径，
-# test/offline.mjs 有一批断言用它抽 shell 命令里的绝对路径。在 Linux 上
-# 这些断言拿到的永远是空数组，会直接 fail。这不是「顺手选个平台」，
-# 是这个仓库的测试本身带着 Windows 假设。
+# 当前只在 windows-latest 上测试：测试夹具包含盘符/反斜杠路径与 PowerShell
+# 命令形态，Linux/macOS 没有验证过。主程序依赖 DSH 的 workspaceChanges
+# 与当前 DSH 版本绑定，支持范围见 package.json 的 engines.dsh 与 README。
 
 on:
   # 手动触发：首次发布与排障用这个，不依赖打 tag。
@@ -36,14 +34,16 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
-          # 仓库里只有 pnpm-lock.yaml，没有 package-lock.json。
-          # setup-node 自动开启的包管理器缓存找不到 npm 的 lockfile 会直接失败。
+          # 仓库用 pnpm-lock.yaml；缓存由 pnpm 自己管理，不用 setup-node 的 npm 缓存。
           package-manager-cache: false
 
-      # 不用 `npm ci`：它强制要求 package-lock.json 存在，而本仓库用 pnpm。
-      - run: npm install --no-audit --no-fund
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
 
-      - run: npm test
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm test
 
   publish:
     needs: test

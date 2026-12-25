@@ -45,6 +45,7 @@ import {
   envSurfaceChangedSince,
   recordProbe,
   writeLogEntry,
+  commitLogChanges,
   composeEntryBlock,
   isRealDate,
   localTime,
@@ -187,6 +188,7 @@ function makeShell() {
     calls,
     resolve(request) {
       const spec = { command: request.command, workdir: request.workdir, sandboxPolicy: request.sandboxPolicy };
+      if (request.stdin !== undefined) spec.stdin = request.stdin;
       calls.push(spec);
       return spec;
     },
@@ -349,7 +351,18 @@ function makeAgent(session, injects = []) {
 
 test('模块导出：名字与服务依赖', () => {
   assert.equal(name, 'annals');
-  assert.deepEqual(inject, ['skills', 'systemPrompt', 'tools', 'fs', 'shell', 'workingDirectory', 'agentPresets']);
+  assert.deepEqual(inject, ['skills', 'systemPrompt', 'tools', 'fs', 'shell', 'workingDirectory']);
+  assert.equal(inject.includes('agentPresets'), false, 'agentPresets 是可选服务，不能卡插件加载');
+});
+
+test('agentPresets 缺席时仍能加载：disabledPresets 只是不生效', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  delete ctx.agentPresets;
+  const realGet = ctx.get.bind(ctx);
+  ctx.get = (name) => (name === 'agentPresets' ? undefined : realGet(name));
+  assert.doesNotThrow(() => apply(ctx, { disabledPresets: ['demo-'] }));
 });
 
 test('Config：导出 Standard Schema，validate 填充默认值', () => {
@@ -1298,13 +1311,14 @@ test('annals_write：默认注册，写入一条并落 CRLF、生成器后退出
   assert.ok(text.includes('   单行正文。'), '正文段缩进 3（v3 自由正文，无「正文：」前缀）');
   assert.ok(text.includes('   - 子项一') && text.includes('   - 子项二'), '子项');
   assert.ok(ctx.shell.calls.some((c) => c.command === 'node 日志\\build-index.mjs'), '应跑一次生成器');
-  // 默认代 commit：只 add / commit 当日这一个文件，路径限定。
+  // 日志目录在主仓时默认代 commit：只 add / commit 当日这一个文件，路径限定。
   const addCall = ctx.shell.calls.find((c) => c.command.startsWith('git add -- '));
-  const commitCall = ctx.shell.calls.find((c) => c.command.startsWith('git commit -m '));
+  const commitCall = ctx.shell.calls.find((c) => c.command.startsWith('git commit -F -'));
   assert.ok(addCall, '应 git add 当日文件');
   assert.ok(addCall.command.includes(`${localDate()}.md`), 'add 的应是当日文件');
   assert.ok(commitCall, '应 git commit');
-  assert.ok(commitCall.command.includes(`docs: ${localDate()} 标题甲`), 'commit 标题应是 docs: 日期 标题');
+  assert.ok(String(commitCall.stdin).includes(`docs: ${localDate()} 标题甲`), 'commit 标题应走 stdin');
+  assert.ok(!commitCall.command.includes('标题甲'), '标题不能拼进 shell 命令行');
   assert.match(report, /已提交/, '报告应说明已提交');
 });
 
@@ -1343,6 +1357,53 @@ test('annals_write：提交失败时条目保留、报告降级不抛错', async
   assert.match(report, /已写入/, '条目应仍写入');
   assert.match(report, /提交失败/, '应报告提交失败');
   assert.ok(existsSync(file) && readFileSync(file, 'utf8').includes('提交必败'), '文件应保留该条');
+});
+
+test('commitLogChanges：危险提交标题只进 stdin，不进 shell 命令行', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, '日志', '.git'), { recursive: true });
+  const title = '恶意 $(touch HACKED) `whoami` "双引号" & echo x %PATH%';
+  const requests = [];
+  const ctx = {
+    fs: {
+      resolve: async (rel, { cwd }) => ({ path: join(cwd, rel) }),
+      processPath: (target) => target.path,
+      readText: async (target) => readFileSync(target.path, 'utf8'),
+    },
+    shell: {
+      resolve(request) {
+        requests.push(request);
+        return request;
+      },
+      async execute(spec) {
+        let stdout = '';
+        if (spec.command === 'git status --porcelain -- .') stdout = ' M 2026-12-26.md\n';
+        if (spec.command === 'git commit -F -') stdout = '[main abc1234] docs: 注入测试\n';
+        return { result: async () => ({ exitCode: 0, stdout: { text: stdout, truncated: false }, stderr: { text: '', truncated: false } }) };
+      },
+    },
+  };
+
+  const result = await commitLogChanges(ctx, root, '2026-12-26', title, 'policy');
+  assert.equal(result.ok, true);
+  const commit = requests.find((r) => r.command === 'git commit -F -');
+  assert.ok(commit, '应使用 git commit -F -');
+  assert.equal(commit.stdin, `docs: 2026-12-26 ${title}`, '标题原样走 stdin');
+  assert.equal(requests.some((r) => r.command.includes('HACKED') || r.command.includes('whoami')), false, '标题不得出现在命令里');
+
+  // 非独立日志仓的退化路径同样只把标题放进 stdin。
+  requests.length = 0;
+  rmSync(join(root, '日志', '.git'), { recursive: true, force: true });
+  ctx.shell.execute = async (spec) => {
+    const stdout = spec.command.startsWith('git commit -F -') ? '[main abc1234] docs: 注入测试\n' : '';
+    return { result: async () => ({ exitCode: 0, stdout: { text: stdout, truncated: false }, stderr: { text: '', truncated: false } }) };
+  };
+  const fallback = await commitLogChanges(ctx, root, '2026-12-26', title, 'policy');
+  assert.equal(fallback.ok, true);
+  const fallbackCommit = requests.find((r) => r.command.startsWith('git commit -F -'));
+  assert.ok(fallbackCommit.command.includes('-- "日志/2026-12-26.md"'));
+  assert.equal(fallbackCommit.stdin, `docs: 2026-12-26 ${title}`);
 });
 
 test('annals_write：tier 与实测不符时拒绝且不落盘', async (t) => {
@@ -2916,7 +2977,67 @@ test('官方服务缺失：告警只一次，present 仍提醒，不退回自建
   assert.match(warnings[0], /workspaceChanges/);
 });
 
+test('官方摘要读取异常：告警一次、不当成没改，present 仍提醒', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root, {
+    workspaceChanges: {
+      summary() { throw new Error('summary 炸了'); },
+    },
+  });
+  const warnings = [];
+  ctx.logger.warn = (...args) => warnings.push(args.join(' '));
+  await initWorkspace(ctx, root);
+  apply(ctx, {});
 
+  const session = {
+    id: 'session-official-error',
+    header: { origin: 'primary' },
+    snapshotEvents: () => [{ type: 'workspace/changes', seq: 9, data: { turn: 1 } }],
+  };
+  const agent = makeAgent(session);
+  emit(ctx, 'agent/created', { agent, source: 'startup' });
+  await tick();
+
+  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
+  emit(ctx, 'session/event', session, {
+    type: 'deliverables/presented',
+    data: { turn: 1, files: [{ path: 'C:\\Users\\someone\\Desktop\\report.md' }] },
+  });
+  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
+  assert.equal(agent.steers.length, 1, 'present 仍应提醒');
+  assert.match(agent.steers[0].content[0].text, /通过 present 交付了文件/);
+  assert.equal(warnings.length, 1, '摘要异常只告警一次');
+  assert.match(warnings[0], /摘要读取异常/);
+  assert.match(warnings[0], /summary 炸了/);
+
+  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
+  assert.equal(warnings.length, 1);
+  assert.equal(agent.steers.length, 1, '同轮仍只提醒一次');
+});
+
+test('snapshotEvents 抛错：同样按读取异常告警', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  const warnings = [];
+  ctx.logger.warn = (...args) => warnings.push(args.join(' '));
+  await initWorkspace(ctx, root);
+  apply(ctx, {});
+  const session = {
+    id: 'session-snapshot-error',
+    header: { origin: 'primary' },
+    snapshotEvents() { throw new Error('snapshot 炸了'); },
+  };
+  const agent = makeAgent(session);
+  emit(ctx, 'agent/created', { agent, source: 'startup' });
+  await tick();
+  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
+  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
+  assert.equal(agent.steers.length, 0);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /snapshotEvents 读取失败/);
+});
 
 test('官方摘要晚到：turn-stopping 先跑 → workspace/changes 后到 → microtask 重判', async (t) => {
   const root = makeRoot();

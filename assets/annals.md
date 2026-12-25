@@ -4,7 +4,7 @@
 
 ## 0. 一句话流程
 
-默认用 **`annals_write`**（一次调用写一条；编号、缩进、跑生成器、失败回滚、默认提交当日文件全包）：`annals_write({ title, body, items? })` → 返回「第 N 条（X 档，N 字）」和 commit hash。
+默认用 **`annals_write`**（一次调用写一条；编号、缩进、跑生成器、失败回滚、提交日志仓全包）：`annals_write({ title, body, items? })` → 返回「第 N 条（X 档，N 字）」和 commit hash。
 查历史用 `annals_query({ query })`，查引用关系用 `annals_links`——用法见两者工具描述。
 
 ## 1. 该不该写
@@ -135,7 +135,7 @@ WARN [W10 编号跳号] 2026-11-30.md:9 编号从 7 跳到 9 —— 改正：补
 
 ## 3. 写完与提交
 
-用 `annals_write` 时：生成器已经跑过、当日文件也默认 commit 了；只有传 `commit:false`，或返回里出现「已自动修复」时，才需要自己 `git diff -w --ignore-blank-lines -- 日志\` 核一遍空白再手动提交。
+用 `annals_write` 时：生成器已经跑过，提交也默认做了（独立日志仓会提交本轮仓内全部脏改动，含生成器自修的历史文件与索引；日志目录在主仓里时只提交当天文件）。只有传 `commit:false`，或返回里出现「已自动修复」时，才需要自己 `git diff -w --ignore-blank-lines -- 日志\` 核一遍空白再手动提交。
 
 **手写兜底**（没有 `annals_write` 时）：
 ```powershell

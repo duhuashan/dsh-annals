@@ -73,3 +73,33 @@ test('ensureAssetsFresh：未初始化工作区（无 stamp）不动', async () 
     rmSync(cwd, { recursive: true, force: true });
   }
 });
+
+test('ensureAssetsFresh：用户改过的系统资产先备份再刷新，不丢原稿', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'annals-assets4-'));
+  try {
+    mkdirSync(join(cwd, '日志', '_生成器'), { recursive: true });
+    writeFileSync(join(cwd, '日志', '.annals-version.json'), JSON.stringify({ schema: SCHEMA_VERSION, generator: 'old' }, null, 2));
+    writeFileSync(join(cwd, '日志', '_生成器', 'build-index.mjs'), 'PLACEHOLDER');
+    await ensureAssetsFresh(stubCtx(), cwd, undefined);
+
+    // 用户手改了系统生成器；随后插件资产更新（用陈旧 assetsHash 触发一次刷新）。
+    const buildPath = join(cwd, '日志', '_生成器', 'build-index.mjs');
+    writeFileSync(buildPath, 'MY CUSTOM BUILD');
+    const stampPath = join(cwd, '日志', '.annals-version.json');
+    const stamp = JSON.parse(readFileSync(stampPath, 'utf8'));
+    stamp.assetsHash = 'stale-assets-hash';
+    writeFileSync(stampPath, JSON.stringify(stamp, null, 2));
+
+    const r = await ensureAssetsFresh(stubCtx(), cwd, undefined);
+    assert.equal(r.refreshed, true);
+    assert.equal(readFileSync(buildPath, 'utf8'), BUILD_INDEX_SOURCE, '系统资产仍会升级');
+    const backup = (r.backups ?? []).find((p) => p.endsWith('_生成器/build-index.mjs'));
+    assert.ok(backup, '被改过的 build-index 应先备份');
+    assert.ok(backup.includes('.dsh/annals-asset-backups/'), '备份放在 .dsh 状态目录');
+    assert.equal(readFileSync(join(cwd, backup), 'utf8'), 'MY CUSTOM BUILD', '备份保留用户原稿');
+    const next = JSON.parse(readFileSync(stampPath, 'utf8'));
+    assert.equal(typeof next.assetFiles['日志/_生成器/build-index.mjs'], 'string', '逐文件哈希应写回 stamp');
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});

@@ -82,6 +82,26 @@ test('高级补漏的当前文档只写路径戳与环境文件快照，不把�
   assert.match(L, /当前实例的白名单，不是全 home 监控/, 'LIMITATIONS 应说明环境观察的范围边界');
 });
 
+test('提交范围承诺与实现一致：不再说默认只提交当日文件，且说明独立日志仓全交', () => {
+  for (const [name, txt] of DOCS) {
+    assert.ok(!/默认(?:会)?(?:只)?提交当日(?:这)?一个文件/.test(txt),
+      `${name} 仍说默认只提交当日这一个文件；独立日志仓实际会提交仓内全部待提交改动`);
+  }
+  assert.match(M, /独立仓时提交仓内全部待提交改动/, 'README 应说明独立日志仓提交仓内全部待提交改动');
+  assert.match(A, /提交该仓当前全部待提交改动/, 'ARCHITECTURE 应说明独立日志仓提交范围');
+  const P = read('lib/core/prompts.js');
+  assert.ok(!/默认提交当日文件|只提交这一个日志文件/.test(P), '工具描述仍写旧的提交范围');
+});
+
+test('文档与实现一致：资产刷新有备份、兼容范围与依赖安装说明不漂移', () => {
+  assert.match(M, /annals-asset-backups/, 'README 应说明被改过的系统资产备份位置');
+  assert.match(A, /annals-asset-backups/, 'ARCHITECTURE 应说明系统资产备份位置');
+  assert.ok(!/不会自动更新/.test(A + M), '文档仍说系统资产不会自动更新');
+  assert.ok(!/没有 commit lock 文件/.test(M), 'README 仍说没有 lockfile（仓库有 pnpm-lock.yaml）');
+  assert.ok(!/六套测试|显式列出六个文件/.test(A), 'ARCHITECTURE 仍写旧的六套测试/六个文件');
+  assert.match(M, /engines\.dsh/, 'README 应说明 package.json 的 engines.dsh 兼容范围');
+});
+
 test('忽略清单只写现行语义：没有已删除的 dismiss，也不承诺永久不提醒', () => {
   const P = read('lib/core/prompts.js');
   const I = read('lib/tools/ignore.js');

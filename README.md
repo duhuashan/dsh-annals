@@ -47,7 +47,7 @@ AI 开一个新会话，之前的事一件不剩。上一轮定下的方案、�
 dsh plugin --profile web add C:\path\to\dsh-annals-0.10.0.tgz
 ```
 
-装完重启 DSH 生效。
+装完重启 DSH 生效。兼容范围是 DSH `^0.3.0-rc.4`（见 `package.json` 的 `engines.dsh`）；当前只在 Windows 上验证。
 
 开发时可以从源码目录链进去（依赖不会自动装，需自备 `@deepseek-ai/schemastery`）：
 
@@ -75,14 +75,17 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 
 ### 启用后：初始化建了什么
 
-`annals_init(enabled=true)` 一次完成。已存在的文件全部跳过，不覆盖你的数据：
+`annals_init(enabled=true)` 一次完成。已有日志、词表、状态文件和 `.git` 不会被动；系统资产（生成器、解析器、`.gitattributes`）会按插件版本刷新：
 
 1. `日志\.gitattributes`：`*.md` 用 CRLF、`*.mjs` 用 LF
-2. `日志\build-index.mjs`：索引生成器，零依赖
-3. `日志\log-parse.mjs`：生成器用的解析模块
-4. `日志\YYYY-MM-DD.md`：今天的日志骨架（v0.9 起正文按月放 `日志\YYYY-MM\YYYY-MM-DD.md`）
-5. 在 `日志\` 里 `git init`
-6. `.dsh\log-system.json`：状态文件
+2. `日志\_生成器\build-index.mjs`：索引生成器，零依赖
+3. `日志\_生成器\log-parse.mjs`：生成器用的解析模块
+4. `日志\.annals-version.json`：版本戳＋系统资产内容哈希
+5. `日志\YYYY-MM\YYYY-MM-DD.md`：今天的日志骨架（不存在才建）
+6. `日志\_项目词表.md` 与 `日志\` 下的 `git init`
+7. `.dsh\log-system.json`：状态文件
+
+系统资产被用户改过、即将被新版覆盖时，旧文件先备份到 `.dsh\annals-asset-backups\<时间>\`；没改过的旧资产直接平滑刷新，不产生备份。
 
 只碰 `日志\` 和 `.dsh\`，不在工作区根创建任何文件。
 
@@ -118,7 +121,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 
 官方 `workspaceChanges` 服务不可用时，基础文件提醒停用并只在日志里告警一次，不再拿 annals 自己拍的工作区快照顶替；`present` 和高级补漏仍照常工作。官方摘要是异步写入时，插件会等 `workspace/changes` 事件到达后补判当前轮。
 
-默认只提醒，不代劳。该不该记、记什么，模型判断，插件不替它决定。想让插件把「写文件」也包了，可以开 `annals_write`（见「能力一览」）：它负责排版、算档位、跑生成器校验、失败回滚，并**默认只提交当日这一个文件**（`commit:false` 可关）。仍然不判断该不该记。
+默认只提醒，不代劳。该不该记、记什么，模型判断，插件不替它决定。想让插件把「写文件」也包了，可以开 `annals_write`（见「能力一览」）：它负责排版、算档位、跑生成器校验、失败回滚并提交（日志目录是独立仓时提交仓内全部待提交改动，含生成器自动修复的历史文件与索引；日志目录在主仓里时只提交当天文件）。`commit:false` 可关。仍然不判断该不该记。
 
 ### 工作区的三种状态
 
@@ -127,10 +130,10 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 | 状态 | 怎么进入 | 之后的行为 |
 |---|---|---|
 | 未决定（无状态文件） | 默认 | 新会话时注入提示，让模型问你一次；不催写日志 |
-| 已启用（`state: "enabled"`） | 你同意，或已有 `日志\build-index.mjs` | 正常提醒 |
+| 已启用（`state: "enabled"`） | 你同意，或已有按月/旧扁平生成器（或版本戳） | 正常提醒 |
 | 已拒绝（`state: "declined"`） | 你拒绝 | 完全静默 |
 
-兼容老工作区：没有状态文件、但已经有 `日志\build-index.mjs` 的，直接当作已启用，不重复询问。
+兼容老工作区：没有状态文件、但已经有 `日志\_生成器\build-index.mjs`（或旧扁平生成器/版本戳）的，直接当作已启用，不重复询问。
 
 ## 你可以说什么
 
@@ -223,7 +226,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 | `disabledPresets` | `[]` | 在这些 preset 的会话里不启用本插件（不提醒/不注入/不探针）；按 preset id 前缀匹配，含 `*` 时按 glob，具体预设名在 `cordis.patch.yml` 里配 | ❌ 只能改 YAML |
 | `queryTool` | `true` | 注册 `annals_query` 工具 | ❌ 只能改 YAML |
 | `linksTool` | `true` | 注册 `annals_links` 工具 | ❌ 只能改 YAML |
-| `writeTool` | `true` | 注册 `annals_write` 工具（写一条、算档位、跑生成器校验、失败回滚、默认只提交当日文件；`commit:false` 可关） | ❌ 只能改 YAML |
+| `writeTool` | `true` | 注册 `annals_write` 工具（写一条、算档位、跑生成器校验、失败回滚并提交；独立日志仓提交仓内全部改动，主仓只提交当天文件；`commit:false` 可关） | ❌ 只能改 YAML |
 
 ### 人设页
 
@@ -285,9 +288,9 @@ pnpm test    # 一条命令跑完全部用例
 
 全部离线运行，不需要 DSH 宿主。各套分别测什么、覆盖到哪、跳过了什么，见 [ARCHITECTURE.md](ARCHITECTURE.md#测试策略)。
 
-仓库里没有 commit lock 文件，刚 clone 下来也没有 `node_modules`。`pnpm test` 会先自动装依赖再跑（pnpm 11 默认行为），一行命令即可；`npm test` 不会自动装，得先 `npm install`。
+仓库用 pnpm（`pnpm-lock.yaml` 在库），刚 clone 下来没有 `node_modules`。`pnpm test` 会先自动装依赖再跑（pnpm 11 默认行为），一行命令即可；`npm test` 不会自动装，得先 `npm install`。CI 也用 `pnpm install --frozen-lockfile`。
 
-单独跑某一套：
+完整清单在 `package.json` 的 `scripts.test`（显式列出各测试文件；不要用无参数的 `node --test`，它会把 `e2e-sandbox.mjs` 等非测试脚本也执行）。常用入口：
 
 ```powershell
 node --test test/offline.mjs            # 插件本体
@@ -295,14 +298,14 @@ node --test test/build-index.test.mjs   # 索引生成器
 node --test test/links.test.mjs         # 双向链接
 node --test test/version.test.mjs       # 版本号与打包清单一致性
 node --test test/e2e-sandbox.test.mjs   # 真实磁盘端到端
-node --test test/docs.test.mjs           # 文档一致性（行数/计数/锚点）
+node --test test/docs.test.mjs          # 文档一致性（计数/锚点/口径）
 ```
 
 ## 已知边界
 
 下面这些是你真会撞上的。纯内部实现（为什么这么判、踩过什么坑）在 [LIMITATIONS.md](LIMITATIONS.md)。
 
-- **默认不自动写日志，也不自动跑生成器**。只提醒；该不该记、记什么、什么时候跑生成器，由模型判断。开了 `annals_write` 并由模型调用，它负责写一条、跑生成器校验，并默认提交当日这一个文件（`commit:false` 可关），但仍然不判断该不该记。
+- **默认不自动写日志，也不自动跑生成器**。只提醒；该不该记、记什么、什么时候跑生成器，由模型判断。开了 `annals_write` 并由模型调用，它负责写一条、跑生成器校验并提交（独立日志仓库提交仓内全部待提交改动，主仓只提交当天文件；`commit:false` 可关），但仍然不判断该不该记。
 - **默认只认 DSH 官方变更清单和 `present` 交付，不再自己拍工作区快照**。官方清单在 git 仓库内覆盖较全（含 shell 写的）；仓库外只覆盖文件工具，纯 shell/脚本写文件默认不提醒。要补这一类，设置里开「高级补漏」（`supplement`，默认关）：命令里点名的绝对路径靠轮尾 stat 才作数，不再用命令关键词猜；另比较当前实例环境文件快照。两者都是补漏而非完整监控，受 LIMITATIONS 的盲点限制。宿主没有官方 `workspaceChanges` 服务时基础文件提醒停用（告警一次），不会悄悄退回旧机制。
 - **环境观察只看当前运行实例**。只认 `DSH_HOME` 与当前 profile 的官方配置/清单，以及 profile `package.json` 里 `link:` / `file:` 指向目录的本地插件源码；不扫会话、日志、缓存、`storages`、凭据、其他 profile/home，也不保证手改 profile `node_modules` 内部文件或放在别处的任意插件仓库。目录布局随 DSH 版本；没有 profile 的启动方式只观察 home 配置。`envReminder` 默认 true，但仍需同时开启 `supplement`。
 - **不扫历史**。不读已完成会话，不生成摘要。
