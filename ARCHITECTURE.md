@@ -62,6 +62,8 @@ dsh-annals/
 export const inject = ['skills', 'systemPrompt', 'tools', 'fs', 'shell', 'workingDirectory'];
 ```
 
+`agentPresets` 是可选服务，不写进 `inject`：`apply()` 用 `ctx.get?.('agentPresets') ?? ctx.agentPresets` 探测；服务缺席时插件照常加载，只是 `disabledPresets` 不生效。
+
 | 服务 / 钩子 | 用途 | 关键约束 |
 |---|---|---|
 | `ctx.skills.register()` | 注册 `annals` 技能 | **必须带 `source`**，否则加载时抛 `loaded skill "annals" source must be a string` |
@@ -100,17 +102,17 @@ export const inject = ['skills', 'systemPrompt', 'tools', 'fs', 'shell', 'workin
 ```js
 const state = await readStateFile(ctx, cwd);
 if (state?.state === 'declined') return 'declined';
-if (state?.state === 'enabled') {
-  return (await pathExists(ctx, cwd, `${LOG_DIR}/${INDEX_SCRIPT}`)) ? 'enabled' : 'undecided';
-}
-return (await pathExists(ctx, cwd, `${LOG_DIR}/${INDEX_SCRIPT}`)) ? 'enabled' : 'undecided';
+const hasGen = (await pathExists(ctx, cwd, `${LOG_DIR}/${GENERATOR_DIR}/${INDEX_SCRIPT}`))
+  || (await pathExists(ctx, cwd, `${LOG_DIR}/${INDEX_SCRIPT}`))
+  || (await pathExists(ctx, cwd, `${LOG_DIR}/${VERSION_FILE}`));
+return hasGen ? 'enabled' : 'undecided';
 ```
 
 | 返回值 | 条件 | 行为 |
 |---|---|---|
 | `'declined'` | 状态文件说拒绝 | 完全静默：不询问、不提醒、不探测 |
-| `'enabled'` | 状态文件说启用 **且** `日志\build-index.mjs` 在 | 正常提醒 |
-| `'enabled'` | **没有**状态文件，但生成器在（兼容老工作区） | 正常提醒，不重复询问 |
+| `'enabled'` | 状态文件允许，且按月生成器、旧扁平生成器或版本戳至少有一个在 | 正常提醒 |
+| `'enabled'` | **没有**状态文件，但按月生成器、旧扁平生成器或版本戳至少有一个在（兼容老工作区） | 正常提醒，不重复询问 |
 | `'undecided'` | 其它 | `agent/created` 时注入询问引导 |
 
 **注意 `'enabled'` 的那道 `&&`**：状态文件说启用但生成器被删了，会退回 `'undecided'` 重新询问 —— 否则插件会一直催一个永远跑不起来的生成器。
@@ -333,7 +335,7 @@ if (titleHits.length >= TITLE_HIT_ENOUGH) {   // 3
 
 `SNIPPET_AHEAD = 90` / `SNIPPET_BEHIND = 150`，合计约 240 字符。
 
-围绕**出现位置最靠后（最稀有）**的命中词开窗，不是第一个 —— 常见词（「日志」「文件」）开出来的窗口多半是全篇通用的话，低频词附近才有辨识度。
+围绕**最短的命中查询 token** 在正文、子项、代码围栏里的首次出现位置开窗；同长时取 `tokens` 里靠前的那个，找不到任何 token 时返回空串。最短词（尤其是 bigram 查询里的二、三字词）通常比「日志」「文件」这类通用词更有辨识度。
 
 ### `normalizeUserText`
 
@@ -411,30 +413,30 @@ export function normalizePath(p) {
 
 ## 初始化
 
-`initWorkspace` 在 `lib/core/impl.js`，**幂等、不覆盖**：
+`initWorkspace` 在 `lib/core/impl.js`：日志骨架、词表、状态和 `.git` 幂等跳过，系统资产按版本戳的哈希刷新：
 
 ```js
-await ensureFile(ctx, cwd, `${LOG_DIR}/.gitattributes`, GITATTRIBUTES_SOURCE, created, kept, policy);
-await ensureFile(ctx, cwd, `${LOG_DIR}/${INDEX_SCRIPT}`, BUILD_INDEX_SOURCE, created, kept, policy);
-await ensureFile(ctx, cwd, `${LOG_DIR}/log-parse.mjs`, LOG_PARSE_SOURCE, created, kept, policy);
-await ensureFile(ctx, cwd, `${LOG_DIR}/${today}.md`, `# ${today}\n`, created, kept, policy);
+await ensureFile(ctx, cwd, `${LOG_DIR}/${VERSION_FILE}`, annalsVersionStampJson(), created, kept, policy);
+for (const a of SYSTEM_ASSETS) await ensureFile(ctx, cwd, a.dest(cwd), a.source, created, kept, policy);
+await ensureAssetsFresh(ctx, cwd, policy);
+await ensureFile(ctx, cwd, `${logFileRel(cwd, today)}`, `# ${today}\n`, created, kept, policy);
 // git init（已存在 .git 就跳过）
 await writeStateFile(ctx, cwd, 'enabled', policy);
 ```
 
-`ensureFile` 先 `ctx.fs.stat`，存在就塞进 `kept` 跳过，**绝不覆盖用户数据**。
+`ensureFile` 先 `ctx.fs.stat`，存在就塞进 `kept` 跳过。`ensureAssetsFresh` 读取 `.annals-version.json`：`generator` / `schema` / 整包 `assetsHash` 对上就不动；对不上就把三个系统资产写到新版本。每个旧资产若内容与新资产不同，且旧内容哈希不等于上一版 `assetFiles[路径]`（用户改过，或旧戳无逐文件哈希），先备份到 `.dsh/annals-asset-backups/<时间>/` 再覆盖；写戳时记录 `assetFiles`。
 
-### 三份资产是**复制**不是引用
+### 系统资产是**复制**不是引用
 
-`assets/build-index.mjs`、`log-parse.mjs`、`gitattributes` 在初始化时被**原样复制**进用户工作区。这是刻意的：生成器必须在用户工作区里独立运行（`node 日志\build-index.mjs`），不依赖插件是否还装着。
+`assets/build-index.mjs`、`log-parse.mjs`、`gitattributes` 会被复制进用户工作区（v0.9 起生成器在 `日志\_生成器\`）。这是刻意的：生成器必须在用户工作区里独立运行（`node 日志\_生成器\build-index.mjs`），不依赖插件是否还装着。
 
-代价：插件升级后，已初始化的工作区里那份生成器**不会自动更新**。要拿新版得手动覆盖 `日志\build-index.mjs`。
+插件升级后不用手动覆盖：`annals_init` 和 `annals_write` 都会调用 `ensureAssetsFresh` 自动刷新；用户改过的旧稿有备份，不会无声丢失。
 
 ### 生成器怎么认工作区
 
 `build-index.mjs` 用**脚本自身位置**当锚点，不依赖 `_文档架构.md` 之类的锚点文件：
 
-- 认 `<工作区>\日志\build-index.mjs`（也兼容放在工作区根）
+- 主路径认 `<工作区>\日志\_生成器\build-index.mjs`；也兼容旧扁平 `<工作区>\日志\build-index.mjs` 和放在工作区根的旧副本
 - 被挪到别处会明确报错退出，不会把索引写到某个碰巧有 `日志\` 的目录
 
 实际判据是「自己所在目录」或「自己的 `日志\` 子目录」里有 `.md` 文件。若把脚本复制到一个同时也有 `日志\` 子目录的无关路径下，它会把那里当成独立工作区正常生成 —— 语义上合法（子目录确实可以是另一个工作区），所以只加了一条「祖先目录下也有 `日志\`」的 WARN，不阻断。
@@ -471,9 +473,9 @@ await writeStateFile(ctx, cwd, 'enabled', policy);
 
 ### `annals_write`
 
-工具负责「机械那半」：读 `日志\<日期>.md` 现有条目算出下一个编号 → 用 `composeEntryBlock` 拼六行骨架（`W` = 编号位数 + 2）→ 用 `assets/log-parse.mjs` 的 `parseLog` / `tierOf` 算实测档位（与 `build-index.mjs` 同一套算法，两边不会打架）→ 转 CRLF 写入 → `runShell` 跑 `node 日志\build-index.mjs`，**exit 非 0 就把这条回滚**（存在则写回原文、不存在则删文件）。
+工具负责「机械那半」：读当天日志现有条目算出下一个编号 → 用 `composeEntryBlock` 拼六行骨架（`W` = 编号位数 + 2）→ 用 `assets/log-parse.mjs` 的 `parseLog` / `tierOf` 算实测档位（与 `build-index.mjs` 同一套算法，两边不会打架）→ 转 CRLF 写入 → `runShell` 跑生成器，**exit 非 0 就把这条回滚**（存在则写回原文、不存在则删文件）。
 
-它**不判断该不该记**；写完默认只提交当日这一个文件（`commit:false` 可关）。`tier` 由调用方给时必须与实测一致，不一致直接抛错、不落盘，避免「事后随手填个档位」。
+它**不判断该不该记**；`commit` 默认 true：日志目录是独立 git 仓时，提交该仓当前全部待提交改动（`commitLogChanges`，含生成器自动修复的历史文件与索引）；日志目录在主仓里时退回只提交当天日志文件（`commitLogFile`）。`commit:false` 可关。`tier` 由调用方给时必须与实测一致，不一致直接抛错、不落盘，避免「事后随手填个档位」。
 
 ---
 
@@ -531,7 +533,9 @@ export function readFlag(config, field, fallback = true) {
 
 ## 测试策略
 
-六套测试，全部离线，不需要 DSH 宿主。`pnpm test` 一条命令跑完（具体 pass / skip 数以输出为准）。
+测试文件以 `package.json` 的 `scripts.test` 为准（脚本逐项列出，不用 glob；当前 24 个），全部离线，不需要 DSH 宿主。`pnpm test` 一条命令跑完（具体 pass / skip 数以输出为准）。CI 只在 Windows 上跑（测试夹具含盘符/反斜杠路径与 PowerShell 形态）。
+
+下面是主要入口（不是完整清单）：
 
 | 文件 | 覆盖 |
 |---|---|
@@ -540,9 +544,9 @@ export function readFlag(config, field, fallback = true) {
 | `test/links.test.mjs` | 双向链接（纯函数 + 临时工作区夹具） |
 | `test/version.test.mjs` | 版本号一致性与打包清单（见下） |
 | `test/e2e-sandbox.test.mjs` | 包装 `e2e-sandbox.mjs`：真实磁盘初始化全流程 |
-| `test/docs.test.mjs` | 文档一致性：行数标注、工具数、字段数、交叉引用锚点、证据口径 |
+| `test/docs.test.mjs` | 文档一致性：工具数、字段数、交叉引用锚点、证据口径、提交范围与资产备份承诺 |
 
-`pnpm test` 的 `scripts.test` 是**显式列出六个文件**，不是 glob。原因有两个：`offline.mjs` 不带 `.test` 后缀，`test/*.test.mjs` 匹配不到它，那些用例会**静默地一条都不跑**；而 `node --test` 无参数时的默认发现规则又会把 `test/` 下所有 `.mjs` 都当测试文件执行，包括 `e2e-sandbox.mjs` —— 它是个独立脚本，被直接执行时目标目录是 `%TEMP%\annals-e2e-<pid>` 且不自删，每跑一次留一个垃圾目录。两个坑都只在「换个跑法」时才暴露，所以这里写死文件名。
+`pnpm test` 的 `scripts.test` 是**显式列出各测试文件**（当前 24 个），不是 glob。原因有两个：`offline.mjs` 不带 `.test` 后缀，`test/*.test.mjs` 匹配不到它，那些用例会**静默地一条都不跑**；而 `node --test` 无参数时的默认发现规则又会把 `test/` 下所有 `.mjs` 都当测试文件执行，包括 `e2e-sandbox.mjs` —— 它是个独立脚本，被直接执行时目标目录是 `%TEMP%\annals-e2e-<pid>` 且不自删，每跑一次留一个垃圾目录。两个坑都只在「换个跑法」时才暴露，所以这里写死文件名。
 
 ### version.test.mjs：为什么需要它
 
@@ -579,7 +583,7 @@ export function readFlag(config, field, fallback = true) {
 
 ## 日志格式的机械定义在哪
 
-**在 `日志\build-index.mjs`，不在这份文档里**。
+**在 `日志\_生成器\build-index.mjs`（旧扁平 `日志\build-index.mjs` 也认），不在这份文档里**。
 
 它是执行者：跑一遍就知道对不对，不用在文档里抄一遍正则。`log-parse.mjs` 里那些正则是唯一真源：
 

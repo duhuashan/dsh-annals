@@ -72,18 +72,23 @@ function makeFs(sink) {
 /** 真实执行 git init 的 shell 服务。 */
 const shell = {
   calls: [],
-  resolve({ command, workdir, sandboxPolicy }) {
+  resolve({ command, workdir, sandboxPolicy, stdin }) {
     const spec = { command, workdir, sandboxPolicy };
+    if (stdin !== undefined) spec.stdin = stdin;
     this.calls.push(spec);
     return spec;
   },
   async execute(spec) {
     try {
-      const stdout = execFileSync(spec.command, {
+      const options = {
         cwd: spec.workdir,
         shell: true,
         encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: spec.stdin !== undefined ? ['pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe'],
+      };
+      if (spec.stdin !== undefined) options.input = spec.stdin;
+      const stdout = execFileSync(spec.command, {
+        ...options,
       });
       return {
         result: async () => ({ exitCode: 0, stdout: { text: stdout, truncated: false }, stderr: { text: '', truncated: false } }),

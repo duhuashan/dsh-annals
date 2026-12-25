@@ -46,9 +46,9 @@
 
 > 没有 `workspace/changes` 事件的轮次（正常零改动）不补偿；不会凭空猜摘要。
 
-### 4. 官方服务缺失只告警一次，不静默退回自建快照
+### 4. 官方服务缺失或读取异常都只告警一次，不静默退回自建快照
 
-`ctx.get('workspaceChanges')` 拿不到或没有 `summary` 时，基础文件提醒停用；每个插件实例第一次遇到时写一条 `logger.warn`，之后静默。`present` 不依赖它；`supplement` 的 shell 补漏也不依赖它。
+`ctx.get('workspaceChanges')` 拿不到、接口不完整，或 `snapshotEvents` / `summary` 抛错、返回非数组、摘要缺失时，基础文件提醒停用；每个插件实例第一次遇到时写一条 `logger.warn`，之后静默。读取异常不会伪装成「本轮没改」，也不会卡在 pending；本轮仍靠 `present` 与 `supplement`。`present` 不依赖官方服务；`supplement` 的 shell 补漏也不依赖它。
 
 **为什么不退回旧快照**：旧快照已被证明覆盖不全且易误报；同时维护两套「改没改」判据会让行为随宿主版本分叉。宁可明确告警、功能降级，也不假装照常工作。
 
@@ -171,7 +171,7 @@ loaded skill "annals" source must be a string
 
 ### 18. `annals_write` 只做机械那半
 
-工具算编号、拼骨架、写 CRLF、跑 `node 日志\_生成器\build-index.mjs`，非 0 就回滚这条。它**不判断该不该记**；写完默认只提交当日这一个文件（`commit:false` 可关）；`tier` 传了就必须与实测档位一致，不一致直接抛错、不落盘。前提是日志系统已初始化（`日志\_生成器\build-index.mjs` 存在，旧扁平 `日志\build-index.mjs` 也认），否则报错；宿主没有 `node` 时生成器跑不起来，同样回滚。
+工具算编号、拼骨架、写 CRLF、按需刷新系统资产（用户改过的旧稿先备份），跑 `node 日志\_生成器\build-index.mjs`，非 0 就回滚这条。它**不判断该不该记**；`commit` 默认 true：日志目录是独立 git 仓时提交仓内全部待提交改动（包括生成器自动修复和索引），在主仓里时只提交当天日志文件；`commit:false` 可关。`tier` 传了就必须与实测档位一致，不一致直接抛错、不落盘。前提是日志系统已初始化（`日志\_生成器\build-index.mjs` 存在，旧扁平 `日志\build-index.mjs` 也认），否则报错；宿主没有 `node` 时生成器跑不起来，同样回滚。
 
 ---
 

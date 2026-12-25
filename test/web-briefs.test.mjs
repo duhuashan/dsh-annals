@@ -20,7 +20,7 @@ const entry = (num, title) =>
 
 const day = (titles) => '# 2026-12-06\n\n' + titles.map((t, i) => entry(i + 1, t)).join('\n');
 
-function mountApi(cwd) {
+function mountApiWith(deps) {
   let handler;
   const web = {
     register(route) {
@@ -28,8 +28,12 @@ function mountApi(cwd) {
       return () => {};
     },
   };
-  installWebApi(web, { cwds: () => [cwd], workspaceForSession: () => cwd });
+  installWebApi(web, deps);
   return handler;
+}
+
+function mountApi(cwd) {
+  return mountApiWith({ cwds: () => [cwd], workspaceForSession: () => cwd });
 }
 
 function get(handler, url) {
@@ -93,5 +97,35 @@ test('/annals/api/briefs 一次返回日期表与条目，since 命中时早返�
     assert.equal(fresh.days[0].count, 3);
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('/annals/api：?cwd= 只接受白名单工作区，任意目录被忽略', async () => {
+  const allowed = mkdtempSync(join(tmpdir(), 'annals-cwd-allow-'));
+  const other = mkdtempSync(join(tmpdir(), 'annals-cwd-other-'));
+  try {
+    for (const [root, title] of [[allowed, '允许工作区的标题'], [other, '不该被读到的机密标题']]) {
+      mkdirSync(join(root, '日志', '2026-12'), { recursive: true });
+      writeFileSync(join(root, '日志', '2026-12', '2026-12-06.md'), day([title]));
+    }
+    const handler = mountApiWith({ cwds: () => [allowed], workspaceForSession: () => allowed });
+
+    const denied = await get(handler, '/annals/api/briefs?cwd=' + encodeURIComponent(other));
+    assert.equal(denied.code, 200);
+    assert.equal(denied.body.includes('机密标题'), false, '任意目录不能经 ?cwd= 读取');
+    const fallback = JSON.parse(denied.body);
+    assert.equal(fallback.entries['2026-12-06'][0].title, '允许工作区的标题', '被拒后回退候选工作区');
+
+    const slashVariant = process.platform === 'win32' ? allowed.replace(/\\/g, '/') : allowed;
+    const ok = await get(handler, '/annals/api/briefs?cwd=' + encodeURIComponent(slashVariant));
+    assert.equal(ok.code, 200);
+    assert.equal(JSON.parse(ok.body).entries['2026-12-06'][0].title, '允许工作区的标题', '白名单内的等价路径写法应接受');
+
+    const traversal = join(allowed, '..', '..');
+    const deniedTraversal = await get(handler, '/annals/api/briefs?cwd=' + encodeURIComponent(traversal));
+    assert.equal(deniedTraversal.body.includes('机密标题'), false);
+  } finally {
+    rmSync(allowed, { recursive: true, force: true });
+    rmSync(other, { recursive: true, force: true });
   }
 });
