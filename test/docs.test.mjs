@@ -138,14 +138,31 @@ test('会话级暂停开关：文档写清按 session 持久化与界面入口�
     assert.ok(!/SKIP_RE/.test(txt), `${name} 仍残留已删除的 SKIP_RE`);
   }
   assert.match(M, /会话标题栏/, 'README 应说明开关放在会话标题栏');
-  assert.match(M, /annals-sessions\.json/, 'README 应说明暂停状态的持久化文件');
+  assert.match(M, /日志\\annals\.json/, 'README 应说明暂停状态在日志目录的合并配置里');
+  assert.match(M, /muted/, 'README 应说明会话暂停表字段');
   assert.match(A, /\/annals\/api\/mute/, 'ARCHITECTURE 应说明会话开关 HTTP 路由');
   assert.match(A, /conversation\.session\.header\.utilities/, 'ARCHITECTURE 应说明按钮注册的 slot');
-  assert.match(A, /annals-sessions\.json/, 'ARCHITECTURE 应说明暂停状态的持久化文件');
+  assert.match(A, /日志\\annals\.json/, 'ARCHITECTURE 应说明暂停状态在日志目录的合并配置里');
+  assert.match(A, /muted/, 'ARCHITECTURE 应说明会话暂停表字段');
   const D = read('lib/core/detection.js');
   assert.ok(!/SKIP_RE/.test(D), 'detection.js 仍残留 SKIP_RE');
   assert.match(read('lib/events/reminder.js'), /isSessionMuted/, '提醒入口应检查 session 开关');
   assert.match(read('lib/tools/write.js'), /isSessionMuted/, 'annals_write 入口应检查 session 开关');
+});
+
+test('日志目录收纳状态：常量、合并配置与迁移路径在三份文档里一致', () => {
+  const P = read('lib/core/paths.js');
+  assert.match(P, /export const INDEX_FILE = `\$\{LOG_DIR\}\/_日志索引\.md`/);
+  assert.match(P, /export const STATE_FILE = `\$\{LOG_DIR\}\/log-system\.json`/);
+  assert.match(P, /export const WORKSPACE_CONFIG_FILE = `\$\{LOG_DIR\}\/annals\.json`/);
+  assert.match(P, /export const WORKSPACE_CONFIG_VERSION = 2/);
+  for (const [name, txt] of [['README.md', M], ['ARCHITECTURE.md', A], ['LIMITATIONS.md', L]]) {
+    assert.match(txt, /日志\\_日志索引\.md/, `${name} 应写索引的新位置`);
+    assert.match(txt, /日志\\annals\.json/, `${name} 应写合并配置的新位置`);
+    assert.match(txt, /日志\\log-system\.json/, `${name} 应写状态文件的新位置`);
+    assert.match(txt, /ensureWorkspaceLayout|旧布局|\.dsh\\annals\.json/, `${name} 应说明旧布局迁移`);
+  }
+  assert.match(read('lib/core/workspace-config.js'), /LOG_GITIGNORE_LINES[\s\S]*annals-asset-backups\//);
 });
 
 test('交叉引用锚点在目标文档都存在（防悬空链接）', () => {

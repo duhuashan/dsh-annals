@@ -126,7 +126,7 @@ test('build-index：悬空 id WARN + 索引标记 ↪', () => {
     }
     assert.equal(exit, 0, output);
     assert.match(output, /悬空引用/);
-    const idx = readFileSync(join(ws.root, '_日志索引.md'), 'utf8');
+    const idx = readFileSync(join(ws.root, '日志', '_日志索引.md'), 'utf8');
     assert.match(idx, /↪1/, '第 2 条应有 ref 标记 ↪1');
   } finally {
     ws.cleanup();

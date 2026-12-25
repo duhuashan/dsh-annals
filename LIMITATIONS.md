@@ -58,7 +58,7 @@
 
 ### 6. 忽略清单只对完整的官方文件列表生效
 
-用户通过 `annals_ignore` 把目录加入 `.dsh\annals.json` 的 `ignoreDirs` 后，收尾判定仍会看官方 `files`：只有 `files.length >= total`（列表未截断）且其中**每个**路径都落在忽略目录内，才把 `total > 0` 抵消。`files` 被截断时无法证明所有变化都被忽略，宁可提醒。`files` 为空而 `total > 0` 同样不会抵消。
+用户通过 `annals_ignore` 把目录加入 `日志\annals.json` 的 `ignoreDirs` 后，收尾判定仍会看官方 `files`：只有 `files.length >= total`（列表未截断）且其中**每个**路径都落在忽略目录内，才把 `total > 0` 抵消。`files` 被截断时无法证明所有变化都被忽略，宁可提醒。`files` 为空而 `total > 0` 同样不会抵消。
 
 **代价**：忽略目录里一次改超过 `maxFiles` 个文件，会被按「可能有别处改动」保守提醒；这个场景下用户得再忽略一次或关掉提醒。旧版用自建快照可以精确跳过整棵目录，但新基础层不再扫描工作区，无法补这个精度。
 
@@ -86,11 +86,11 @@
 
 ### 10. 会话级暂停：不改工具表，只挡写入与提醒
 
-用户点会话标题栏的小本子图标即暂停当前 session。状态存在 `.dsh\annals-sessions.json`：`{ "version": 1, "muted": { "<sessionId>": "<ISO 时间>" } }`，和忽略清单 `.dsh\annals.json`、启用状态 `.dsh\log-system.json` 分开。`evaluateReminder` 开头读 `isSessionMuted`，命中就 return；`annals_write.execute` 在 `writeLogEntry` 前拒绝且不落盘；`annals_query` / `annals_links` / `annals_init` / probe 不受影响。按 session id 隔离：另一个会话、重开 DSH 后同一 session 都按自己的键判断；子代理有自己的 session，不继承父会话静音。
+用户点会话标题栏的小本子图标即暂停当前 session。忽略清单和会话暂停表合并在 `日志\annals.json`（version 2）：`{ "version": 2, "ignoreDirs": [...], "muted": { "<sessionId>": "<ISO 时间>" } }`；启用状态仍在 `日志\log-system.json`。两边的写入都保留另一半字段。`evaluateReminder` 开头读 `isSessionMuted`，命中就 return；`annals_write.execute` 在 `writeLogEntry` 前拒绝且不落盘；`annals_query` / `annals_links` / `annals_init` / probe 不受影响。按 session id 隔离：另一个会话、重开 DSH 后同一 session 都按自己的键判断；子代理有自己的 session，不继承父会话静音。
 
 **为什么不从工具表里删掉 `annals_write`**：工具 schema 是请求前缀的一部分，某个会话突然少一个工具会让前缀缓存从该位置失效。所以按钮只改持久状态和界面，工具数、描述、系统提示都不动。代价是模型仍可能看到 `annals_write` 并调用它；此时它拿到明确错误而不是成功。
 
-**状态文件**：文件缺失/损坏按「未暂停」fail-open，避免坏文件把写日志锁死；但写回拒绝覆盖损坏文件，保留现场供修。无 TTL；关闭开关只删这个 session 的键。插件卸载不会监听或挂 UI 残留，文件留在工作区，重新装回后沿用；想全部清掉就人工删 `.dsh\annals-sessions.json`。Web 按钮在 `enabled` / `writeTool` 关闭或 session 解析不到工作区时隐藏；直接 POST 仍由服务端 `writeAvailable` 与会话归属校验兜底。
+**状态文件**：文件缺失/损坏按「未暂停」fail-open，避免坏文件把写日志锁死；但写回拒绝覆盖损坏文件，保留现场供修。无 TTL；关闭开关只删这个 session 的键，不碰忽略清单。插件卸载不会监听或挂 UI 残留，文件留在工作区，重新装回后沿用；想全部清掉可删 `日志\annals.json` 的 `muted` 字段（删整个文件会连忽略清单一并删掉）。Web 按钮在 `enabled` / `writeTool` 关闭或 session 解析不到工作区时隐藏；直接 POST 仍由服务端 `writeAvailable` 与会话归属校验兜底。
 
 ### 11. 命令关键词猜法已删除（2026-12-25）
 
@@ -131,9 +131,9 @@
 
 ### 14. 初始化不在工作区根创建文件
 
-只写 `日志\` 与 `.dsh\log-system.json`。
+只写 `日志\` 目录：`log-system.json`、`annals.json`、`.gitignore`、生成器、日志与系统资产备份都在里面。旧 `.dsh\annals.json` / `.dsh\annals-sessions.json` / `.dsh\log-system.json` / `.dsh\annals-asset-backups\` 与工作区根 `_日志索引.md` 由 `ensureWorkspaceLayout` 在读取路径时迁入 `日志\`：先写并校验新文件，再删旧文件；新配置已存在时以新文件为准，不合并也不覆盖。
 
-生成器 `build-index.mjs` 用**脚本自身位置**当锚点：只认 `<工作区>\日志\_生成器\build-index.mjs`（v0.9 按月布局）、旧扁平 `<工作区>\日志\build-index.mjs`、或放在工作区根，三选一，被挪到别处会明确报错退出，不会把索引写到某个碰巧有 `日志\` 的目录。生成物是 `_日志索引.md`。
+生成器 `build-index.mjs` 用**脚本自身位置**当锚点：只认 `<工作区>\日志\_生成器\build-index.mjs`（v0.9 按月布局）、旧扁平 `<工作区>\日志\build-index.mjs`、或放在工作区根，三选一，被挪到别处会明确报错退出，不会把索引写到某个碰巧有 `日志\` 的目录。生成物是 `日志\_日志索引.md`。
 
 **注意**：位置校验的实际判据是「自己所在目录」或「自己的 `日志\` 子目录」里有 `.md` 文件 —— 若把脚本复制到一个同时也有 `日志\` 子目录的无关路径下，它会把那里当成独立工作区正常生成。后者在语义上是合法的（子目录确实可以是另一个工作区），所以只加了一条「祖先目录下也有 `日志\`」的 WARN 提示，不阻断。
 
@@ -173,11 +173,11 @@ loaded skill "annals" source must be a string
 
 默认基础层不再由 annals 扫描整个工作区：`workspaceChanges` 的摘要来自宿主的 git / 文件工具记录，`probe` 和 `annals_ignore` 自己用 Node 写状态文件不产生工具调用，也就不会把「调一次工具」算成「改了工作区」。
 
-（旧版曾整区拍快照，所以必须把 `STATE_FILE`、`日志/annals-probe.jsonl`、`.dsh/annals.json` 从快照里剔掉；0.11 起自建快照、旧自动发现和这些排除表一并删除。离线测试只在 mock 里保留一个最小的树快照夹具来模拟官方摘要。）
+（旧版曾整区拍快照，所以必须把 `STATE_FILE`、`日志/annals-probe.jsonl`、`日志/annals.json` 从快照里剔掉；0.11 起自建快照、旧自动发现和这些排除表一并删除。离线测试只在 mock 里保留一个最小的树快照夹具来模拟官方摘要。）
 
 **忽略目录不是沙箱**：`ignoreDirs` 在基础层只作用于官方摘要 —— 仅当 `files` 完整且每个路径都在忽略目录内，才抵消本轮官方 `total > 0`。它不阻止任何进程写入；文件清单被截断、混入其他路径、或者 `supplement` 下 shell 命令点名了忽略目录时，仍可能提醒。它的语义是「不要只因为它在变就催」，不是从所有判断里抹掉。
 
-配置读不懂（JSON 损坏）时按空清单处理并在 `annals_ignore list` 里提示；不阻断提醒。
+配置读不懂（JSON 损坏）时按空清单处理并在 `annals_ignore list` 里提示；不阻断提醒，但写回拒绝覆盖损坏文件。
 
 ---
 

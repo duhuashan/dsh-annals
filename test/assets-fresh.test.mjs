@@ -95,7 +95,7 @@ test('ensureAssetsFresh：用户改过的系统资产先备份再刷新，不丢
     assert.equal(readFileSync(buildPath, 'utf8'), BUILD_INDEX_SOURCE, '系统资产仍会升级');
     const backup = (r.backups ?? []).find((p) => p.endsWith('_生成器/build-index.mjs'));
     assert.ok(backup, '被改过的 build-index 应先备份');
-    assert.ok(backup.includes('.dsh/annals-asset-backups/'), '备份放在 .dsh 状态目录');
+    assert.ok(backup.includes('日志/annals-asset-backups/'), '备份放在日志目录内');
     assert.equal(readFileSync(join(cwd, backup), 'utf8'), 'MY CUSTOM BUILD', '备份保留用户原稿');
     const next = JSON.parse(readFileSync(stampPath, 'utf8'));
     assert.equal(typeof next.assetFiles['日志/_生成器/build-index.mjs'], 'string', '逐文件哈希应写回 stamp');

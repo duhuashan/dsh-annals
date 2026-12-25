@@ -160,7 +160,7 @@ check('build-index.mjs 已建', existsSync(join(root, '日志', '_生成器', 'b
 check('当天日志骨架已建', existsSync(join(root, '日志', today.slice(0, 7), `${today}.md`)));
 check('不创建 _文档架构.md', !existsSync(join(root, '_文档架构.md')));
 check('状态文件 state=enabled', (() => {
-  const state = JSON.parse(readFileSync(join(root, '.dsh', 'log-system.json'), 'utf8'));
+  const state = JSON.parse(readFileSync(join(root, '日志', 'log-system.json'), 'utf8'));
   return state.state === 'enabled' && state.version === 1;
 })());
 check('日志 .git 已初始化', existsSync(join(root, '日志', '.git')));
@@ -191,8 +191,8 @@ check('created 清单不含 _文档架构.md', !created.includes('_文档架构.
     output = String(error.stdout ?? '') + String(error.stderr ?? error.message);
   }
   check('build-index.mjs exit 0', exitCode === 0, output.trim().split('\n').slice(-1)[0]);
-  check('_日志索引.md 已生成', existsSync(join(root, '_日志索引.md')));
-  const index = existsSync(join(root, '_日志索引.md')) ? readFileSync(join(root, '_日志索引.md'), 'utf8') : '';
+  check('日志/_日志索引.md 已生成', existsSync(join(root, '日志', '_日志索引.md')));
+  const index = existsSync(join(root, '日志', '_日志索引.md')) ? readFileSync(join(root, '日志', '_日志索引.md'), 'utf8') : '';
   check('_日志索引.md 含日期标题', index.includes(today.slice(5)));
 }
 
@@ -215,7 +215,7 @@ check('created 清单不含 _文档架构.md', !created.includes('_文档架构.
     '',
   );
   check('annals_write 正文段缩进正确', text.includes('   端到端写入验证。'));
-  const index2 = existsSync(join(root, '_日志索引.md')) ? readFileSync(join(root, '_日志索引.md'), 'utf8') : '';
+  const index2 = existsSync(join(root, '日志', '_日志索引.md')) ? readFileSync(join(root, '日志', '_日志索引.md'), 'utf8') : '';
   check('annals_write 后索引含新标题', index2.includes('写入工具条目'));
 }
 

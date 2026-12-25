@@ -71,7 +71,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 - 你说要 → 它调用 `annals_init(enabled=true)`，一次建好全部文件
 - 你说不要 → 写一条拒绝记录，之后完全静默：不询问、不提醒、零副作用
 
-反悔了随时能开：让模型调用 `annals_init(enabled=true)`，或者删掉 `.dsh\log-system.json` 让它重新问。
+反悔了随时能开：让模型调用 `annals_init(enabled=true)`，或者删掉 `日志\log-system.json` 让它重新问。
 
 ### 启用后：初始化建了什么
 
@@ -83,17 +83,20 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 4. `日志\.annals-version.json`：版本戳＋系统资产内容哈希
 5. `日志\YYYY-MM\YYYY-MM-DD.md`：今天的日志骨架（不存在才建）
 6. `日志\_项目词表.md` 与 `日志\` 下的 `git init`
-7. `.dsh\log-system.json`：状态文件
+7. `日志\log-system.json`：状态文件
+8. `日志\.gitignore`：忽略下面这些运行时数据与生成物，不随日志仓提交：`_日志索引.md`、`annals.json`、`log-system.json`、`annals-probe.jsonl`、`annals-asset-backups/`
 
-系统资产被用户改过、即将被新版覆盖时，旧文件先备份到 `.dsh\annals-asset-backups\<时间>\`；没改过的旧资产直接平滑刷新，不产生备份。
+系统资产被用户改过、即将被新版覆盖时，旧文件先备份到 `日志\annals-asset-backups\<时间>\`；没改过的旧资产直接平滑刷新，不产生备份。
 
-只碰 `日志\` 和 `.dsh\`，不在工作区根创建任何文件。
+只碰 `日志\`，不在工作区根创建任何文件。
+
+旧布局会自动迁进来：如果发现旧 `.dsh\annals.json`、`.dsh\annals-sessions.json`、`.dsh\log-system.json`、`.dsh\annals-asset-backups\` 或工作区根的 `_日志索引.md`，读路径会一次性把它们搬进 `日志\`。先写并校验新文件再删旧文件；新路径已有配置时以新文件为准，不合并也不覆盖旧文件。
 
 > 顺带一个坑：插件跑的是裸 `git init`。全局没设 `init.defaultBranch` 时，新仓叫 `master`，想要 `main` 就自己 `git branch -m main`。
 
 ### v0.9 按月布局与迁移
 
-日志正文按月放进 `日志\YYYY-MM\YYYY-MM-DD.md`；生成器 `build-index.mjs` 与解析器 `log-parse.mjs` 归到 `日志\_生成器\`；`_日志索引.md`、`_项目词表.md` 留 `日志\` 根；`日志\.annals-version.json` 是仓级版本戳。解析器双读，扁平旧布局与按月新布局都能读。
+日志正文按月放进 `日志\YYYY-MM\YYYY-MM-DD.md`；生成器 `build-index.mjs` 与解析器 `log-parse.mjs` 归到 `日志\_生成器\`；`日志\_日志索引.md`、`日志\_项目词表.md` 放 `日志\` 根；`日志\.annals-version.json` 是仓级版本戳。解析器双读，扁平旧布局与按月新布局都能读。
 
 老工作区一次性迁移：`node scripts/annals-migrate.mjs --cwd <工作区>` 先看 dry-run diff，确认后加 `--apply` 落盘——事务式，任一步失败整体回滚，并顺带把日志正文里的旧锚点改成新路径。新增 `[id=]` 稳定 id 与方括号字段注册表：未知字段名会在索引生成时报 WARN，不再静默。
 
@@ -125,7 +128,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 
 ### 工作区的三种状态
 
-状态记在 `<工作区>\.dsh\log-system.json`：
+状态记在 `<工作区>\日志\log-system.json`：
 
 | 状态 | 怎么进入 | 之后的行为 |
 |---|---|---|
@@ -174,7 +177,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 
 给历史日志补 `[project=键]` 是一次性、低频的活，不值得每会话常驻一个工具。流程：
 
-1. 让 AI 读工作区 `_日志索引.md`（已含 日期#N + 标题 + 项目标记 `[@键]`），把归属定成 `mapping.json`：`[{ "key": "dsh/annals", "targets": ["2026-12-09#11", ...] }]`
+1. 让 AI 读工作区 `日志\_日志索引.md`（已含 日期#N + 标题 + 项目标记 `[@键]`），把归属定成 `mapping.json`：`[{ "key": "dsh/annals", "targets": ["2026-12-09#11", ...] }]`
 2. 预览（不落盘）：`node <插件目录>/scripts/apply-project-keys.mjs mapping.json --dry-run`
 3. 落库：`... mapping.json --commit`（跑 `日志/_生成器/build-index.mjs` 校验，失败自动回滚；日志目录是 git 仓库才提交，返回 commit 与回滚命令）
 4. 回滚：`git -C 日志 revert <hash>`
@@ -191,19 +194,19 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 - 开启 `supplement` 后，shell 命令点名的绝对路径变化、当前实例环境文件变化仍可能提醒；
 - 不阻止任何插件继续写该目录；`日志\` 目录本身不能忽略。
 
-直接跟 AI 说「忽略 .dsh-meow」就行，它会调用 `annals_ignore` 写进 `.dsh\annals.json`。也可以手动调：
+直接跟 AI 说「忽略 .dsh-meow」就行，它会调用 `annals_ignore` 写进 `日志\annals.json`。也可以手动调：
 
 - `annals_ignore({ action: "scan" })`：列一级目录，看哪个像插件自动写的
 - `annals_ignore({ action: "add", dirs: [".dsh-meow"] })`：加入清单（目录里有源码/文档会先警告并说明作用范围，但允许保存）
 - `annals_ignore({ action: "list" })` / `{ action: "remove", dirs: [...] }`
 
-清单每个工作区一份，存在 `.dsh\annals.json`，不随插件升级丢失。忽略只作用于官方文件变化清单，无论哪种情况都不阻止任何插件继续写那个目录。
+清单每个工作区一份，存在 `日志\annals.json`，不随插件升级丢失。忽略只作用于官方文件变化清单，无论哪种情况都不阻止任何插件继续写那个目录。
 
 ### 暂停某个会话的日志
 
-会话标题栏右侧有一个小本子图标，点一下暂停当前会话写日志，再点恢复。开关是按 session 记的，存在工作区 `.dsh\annals-sessions.json`，重开 DSH 或换会话都保持；别的会话不受影响，`annals_query` / `annals_links` / `annals_init` 和检索记录也不关门。
+会话标题栏右侧有一个小本子图标，点一下暂停当前会话写日志，再点恢复。开关是按 session 记的，和忽略清单合并在工作区 `日志\annals.json` 的 `muted` 字段里，重开 DSH 或换会话都保持；别的会话不受影响，`annals_query` / `annals_links` / `annals_init` 和检索记录也不关门。
 
-暂停后，这个会话的普通/环境提醒都不发；模型如果仍调用 `annals_write`，会收到明确拒绝且不落盘。为了让 prompt 缓存不抖动，工具表和系统提示不随开关改动；按钮在插件总开关/`writeTool` 关闭或拿不到工作区时隐藏。卸载插件会清掉监听和按钮，但这条持久化记录留着，重新装回后沿用；要一次清空，删掉 `.dsh\annals-sessions.json`。
+暂停后，这个会话的普通/环境提醒都不发；模型如果仍调用 `annals_write`，会收到明确拒绝且不落盘。为了让 prompt 缓存不抖动，工具表和系统提示不随开关改动；按钮在插件总开关/`writeTool` 关闭或拿不到工作区时隐藏。卸载插件会清掉监听和按钮，但这条持久化记录留着，重新装回后沿用；要清空暂停记录，删掉 `日志\annals.json` 里的 `muted` 字段（忽略清单会保留，但请避免同时删掉整个文件）。
 
 以上都不会自动跑。插件不会每轮替你检索再塞进上下文，那会把 prompt 缓存命中率打到 0，意图分类判错还等于静默不检索。被动入口只有两处：常驻系统提示里的一句规矩，和 `annals` 技能的触发词。调不调用，模型自己决定。
 
@@ -271,7 +274,7 @@ node scripts/upgrade-0.9.mjs --cwd <工作区> --apply    # 执行：布局 + �
 dsh plugin --profile web remove dsh-annals
 ```
 
-卸载不删数据。`日志\`、`.dsh\log-system.json` 都留着，重装后原样接上。
+卸载不删数据。`日志\` 里的所有 annals 文件都留着，重装后原样接上。
 
 ## 迁移旧日志到 v3（可选）
 
@@ -317,7 +320,7 @@ node --test test/docs.test.mjs          # 文档一致性（计数/锚点/口径
 - **默认只认 DSH 官方变更清单和 `present` 交付，不再自己拍工作区快照**。官方清单在 git 仓库内覆盖较全（含 shell 写的）；仓库外只覆盖文件工具，纯 shell/脚本写文件默认不提醒。要补这一类，设置里开「高级补漏」（`supplement`，默认关）：命令里点名的绝对路径靠轮尾 stat 才作数，不再用命令关键词猜；另比较当前实例环境文件快照。两者都是补漏而非完整监控，受 LIMITATIONS 的盲点限制。宿主没有官方 `workspaceChanges` 服务时基础文件提醒停用（告警一次），不会悄悄退回旧机制。
 - **环境观察只看当前运行实例**。只认 `DSH_HOME` 与当前 profile 的官方配置/清单，以及 profile `package.json` 里 `link:` / `file:` 指向目录的本地插件源码；不扫会话、日志、缓存、`storages`、凭据、其他 profile/home，也不保证手改 profile `node_modules` 内部文件或放在别处的任意插件仓库。目录布局随 DSH 版本；没有 profile 的启动方式只观察 home 配置。`envReminder` 默认 true，但仍需同时开启 `supplement`。
 - **不扫历史**。不读已完成会话，不生成摘要。
-- **启用状态是工作区级的，暂停开关是按会话的**。启用状态在 `.dsh\log-system.json` 由同一工作区多个会话共享；暂停记录在 `.dsh\annals-sessions.json`，只作用于对应 session。损坏时按未暂停 fail-open，但拒绝覆盖损坏文件。
+- **启用状态是工作区级的，暂停开关是按会话的**。启用状态在 `日志\log-system.json` 由同一工作区多个会话共享；忽略清单和会话暂停记录合并在 `日志\annals.json`（`ignoreDirs` + `muted`），暂停只作用于对应 session。损坏时按未暂停 fail-open，但拒绝覆盖损坏文件。
 - **工作区自带同名技能会盖过插件版**。DSH 的技能优先级是「工作区 `.dsh\skills`（rank 100）高于插件运行时注册（rank 250）」。想让插件版成为唯一来源，就别在工作区放 `.dsh\skills\annals\SKILL.md`。
 - **提醒不进 GUI 对话流**。它走 `agent.steer()`，不会变成对话气泡。想确认提醒发生过，看会话记录里 `source.kind === "annals"` 的消息，或从下一轮行为反推。
 - **日志目录名固定为 `日志`（v0.9 起正文按月放 `日志\YYYY-MM\YYYY-MM-DD.md`，系统件在 `日志\_生成器\`）**。插件按 `日志\_生成器\build-index.mjs`、`日志\YYYY-MM\YYYY-MM-DD.md`（及版本戳 `日志\.annals-version.json`）定位，改成 `logs` 会被判「未启用」，得重新初始化。

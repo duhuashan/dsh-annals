@@ -1,4 +1,4 @@
-// 从工作区根的 `日志\` 生成 `_日志索引.md`。
+// 从工作区的 `日志\` 生成 `日志\_日志索引.md`。
 // 用法：node 日志\_生成器\build-index.mjs                  # 先尝试修复，再校验，再写最近 100 条
 //       node 日志\_生成器\build-index.mjs --no-fix         # 只校验 + 写索引，不碰日志文件
 //       node 日志\_生成器\build-index.mjs --explain        # 只报每行归属的行类型，不写索引
@@ -236,7 +236,7 @@ if (!WORK_ROOT) {
   process.exit(1);
 }
 
-const OUT = join(WORK_ROOT, '_日志索引.md');
+const OUT = join(LOG_DIR, '_日志索引.md');
 
 if (!EXPLAIN) {
   console.log(`✓ 工作区：${WORK_ROOT}`);
@@ -1429,7 +1429,7 @@ try {
 
 // 报告
 const chars = out.join('\n').length;
-console.log(`✓ ${files.length} 个文件 / 全库 ${allDates.length} 天 / ${entries.length} 条 → _日志索引.md（${chars} 字符）`);
+console.log(`✓ ${files.length} 个文件 / 全库 ${allDates.length} 天 / ${entries.length} 条 → 日志/_日志索引.md（${chars} 字符）`);
 if (cutoffDate) {
   console.log(`  索引窗口：最近 ${MAX_ENTRIES} 条（截断日 ${cutoffDate.slice(5)} 整天保留）→ 实际 ${visibleEntries} 条 / ${dates.length} 天`);
 }
