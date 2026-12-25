@@ -106,8 +106,7 @@ test('/annals/api/mute：损坏状态仍可 GET，但 POST 如实返回 500 且�
   const root = mkdtempSync(join(tmpdir(), 'annals-mute-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, '日志'), { recursive: true });
-  mkdirSync(join(root, '.dsh'), { recursive: true });
-  const file = join(root, '.dsh', 'annals-sessions.json');
+  const file = join(root, '日志', 'annals.json');
   writeFileSync(file, '{broken', 'utf8');
   const handler = mount(root);
 

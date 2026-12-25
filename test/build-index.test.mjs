@@ -59,9 +59,10 @@ function run(ws, opts = {}) {
     code = err.status ?? 1;
     out = `${err.stdout || ''}${err.stderr || ''}`;
   }
-  const indexPath = join(ws.root, '_日志索引.md');
+  const indexPath = join(ws.root, '日志', '_日志索引.md');
   const index = existsSync(indexPath) ? readFileSync(indexPath, 'utf8') : null;
-  return { code, out, index };
+  const rootIndex = existsSync(join(ws.root, '_日志索引.md'));
+  return { code, out, index, rootIndex };
 }
 
 // 索引里的条目行数
@@ -170,6 +171,7 @@ test('正常两条：索引 2 条、exit 0', () => {
   const r = run(ws);
   assert.equal(r.code, 0, r.out);
   assert.equal(entryCount(r.index), 2);
+  assert.equal(r.rootIndex, false, '索引生成在 日志/ 内，不再放到工作区根');
   assert.match(r.index, /甲 · 日志\\2026-10-22\.md 第 1 条/);
 });
 
@@ -889,7 +891,7 @@ test('脚本放工作区根（B 情形）也能工作', () => {
     out = `${err.stdout || ''}${err.stderr || ''}`;
   }
   assert.equal(code, 0, out);
-  assert.equal(entryCount(readFileSync(join(root, '_日志索引.md'), 'utf8')), 1);
+  assert.equal(entryCount(readFileSync(join(root, '日志', '_日志索引.md'), 'utf8')), 1);
 });
 
 // ── 尝试性修复（默认入口）────────────────────────────────────

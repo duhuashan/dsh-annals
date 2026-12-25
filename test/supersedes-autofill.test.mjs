@@ -57,7 +57,7 @@ test('更正第 N 条 / 前一条 → 自动补 supersedes；只加字段、不�
     run(gen);
     assert.equal(readFileSync(file, 'utf8'), before, '第二次运行应幂等');
 
-    const idx = readFileSync(join(root, '_日志索引.md'), 'utf8');
+    const idx = readFileSync(join(root, '日志', '_日志索引.md'), 'utf8');
     assert.match(idx, /已被 12-12 第 2 条取代/, '索引应标注第 1 条已被第 2 条取代');
     assert.match(idx, /已被 12-12 第 4 条取代/, '索引应标注第 3 条已被第 4 条取代');
     assert.ok(idx.includes('条目甲：正文'), '只标注不隐藏：旧条目仍应在索引里');

@@ -97,7 +97,7 @@ export const inject = ['skills', 'systemPrompt', 'tools', 'fs', 'shell', 'workin
 
 ## 状态机：三态
 
-状态存在 `<工作区>\.dsh\log-system.json`，判定逻辑在 `lib/core/impl.js` 的 `classifyWorkspace`：
+状态存在 `<工作区>\日志\log-system.json`，判定逻辑在 `lib/core/impl.js` 的 `classifyWorkspace`：
 
 ```js
 const state = await readStateFile(ctx, cwd);
@@ -137,7 +137,7 @@ return hasGen ? 'enabled' : 'undecided';
 
 ### 会话级暂停写日志
 
-`.dsh\annals-sessions.json` 按 session id 记暂停状态：`{ "version": 1, "muted": { "<sessionId>": "<ISO 时间>" } }`。它和 `.dsh\annals.json` 忽略清单、`.dsh\log-system.json` 工作区启用状态三者分开，互不覆盖。`setSessionMuted` 写临时文件再 rename，只增删当前 session 的键；文件缺失或损坏时 `readSessionMutes` 返回空状态（提醒与写入 fail-open），但 `setSessionMuted` 拒绝覆盖损坏文件。
+忽略清单和会话暂停表合并在 `<工作区>\日志\annals.json`（version 2）：`{ "version": 2, "ignoreDirs": [...], "muted": { "<sessionId>": "<ISO 时间>" } }`；启用状态仍在 `<工作区>\日志\log-system.json`，互不覆盖。`setSessionMuted` 写临时文件再 rename，只增删当前 session 的键，保留 `ignoreDirs`；读取 `annals_ignore` 写回时保留 `muted`。文件缺失或损坏时 `readSessionMutes` 返回空状态（提醒与写入 fail-open），但 `setSessionMuted` / `writeWorkspaceConfig` 拒绝覆盖损坏文件。
 
 两个入口在读取真实状态：
 
@@ -164,7 +164,7 @@ return hasGen ? 'enabled' : 'undecided';
   官方的覆盖范围：git 工作区用临时 index 做轮首/轮尾快照，**仓库内**的改动无论来自文件工具、shell 还是第三方工具都看得到；**仓库外**只统计文件工具（`write` / `edit` / `apply_patch` / `str_replace_editor` 等）经过 `fs/*-intent` 的写入。纯 shell / 脚本在仓库外或 gitignored 文件上的写入通常看不到，这些属于高级补漏的动机。官方摘要的字段与限制以 DSH 自身源码/文档为准。
 
 - **`present` 交付**：`session/event` 收到 `deliverables/presented` 且 `files.length > 0`、轮次匹配就记 `presented`；`present` 是 PTC 嵌套也会产生的持久事件。轮尾若实时状态没收到（插件在轮中途加载），再从 `session.snapshotEvents()` 查一次当前轮兜底。
-- **忽略清单**：收尾时读 `<工作区>\.dsh\annals.json` 的 `ignoreDirs`。只有官方 `files` 完整（`files.length >= total`）且其中每个路径都在忽略目录里，才抵消 `total > 0`；`files` 被截断时证明不了全被忽略，仍提醒。这是 `annals_ignore` 在官方清单时代的实现方式。
+- **忽略清单**：收尾时读 `<工作区>\日志\annals.json` 的 `ignoreDirs`。只有官方 `files` 完整（`files.length >= total`）且其中每个路径都在忽略目录里，才抵消 `total > 0`；`files` 被截断时证明不了全被忽略，仍提醒。这是 `annals_ignore` 在官方清单时代的实现方式。
 - **改了但没写日志 → 6a**：`changedByFiles || presented` 且今天日志没写时 `steer` 提醒一次。`changedByFiles` 为假时用 present 文案，否则用通用文件提醒文案。
 
 ### 官方摘要晚到：不用自己重造时序
@@ -422,7 +422,7 @@ await ensureFile(ctx, cwd, `${logFileRel(cwd, today)}`, `# ${today}\n`, created,
 await writeStateFile(ctx, cwd, 'enabled', policy);
 ```
 
-`ensureFile` 先 `ctx.fs.stat`，存在就塞进 `kept` 跳过。`ensureAssetsFresh` 读取 `.annals-version.json`：`generator` / `schema` / 整包 `assetsHash` 对上就不动；对不上就把三个系统资产写到新版本。每个旧资产若内容与新资产不同，且旧内容哈希不等于上一版 `assetFiles[路径]`（用户改过，或旧戳无逐文件哈希），先备份到 `.dsh/annals-asset-backups/<时间>/` 再覆盖；写戳时记录 `assetFiles`。
+`ensureFile` 先 `ctx.fs.stat`，存在就塞进 `kept` 跳过。`ensureAssetsFresh` 读取 `.annals-version.json`：`generator` / `schema` / 整包 `assetsHash` 对上就不动；对不上就把三个系统资产写到新版本。每个旧资产若内容与新资产不同，且旧内容哈希不等于上一版 `assetFiles[路径]`（用户改过，或旧戳无逐文件哈希），先备份到 `日志/annals-asset-backups/<时间>/` 再覆盖；写戳时记录 `assetFiles`。
 
 ### 系统资产是**复制**不是引用
 
@@ -453,17 +453,17 @@ await writeStateFile(ctx, cwd, 'enabled', policy);
 
 ### 存储
 
-`<工作区>\.dsh\annals.json`，每个工作区一份：
+`<工作区>\日志\annals.json`，每个工作区一份，忽略清单与会话暂停表合并：
 
 ```json
-{ "version": 1, "ignoreDirs": [".dsh-meow"] }
+{ "version": 2, "ignoreDirs": [".dsh-meow"], "muted": { "<sessionId>": "<ISO 时间>" } }
 ```
 
-配置损坏时按空清单处理，不阻断。旧字段会被忽略，下次写入时丢弃。
+配置损坏时按空清单处理，不阻断；但写回（`writeWorkspaceConfig` / `setSessionMuted`）拒绝覆盖损坏文件。旧字段会被忽略，下次写入时丢弃。读取时若发现旧 `.dsh\annals.json`、`.dsh\annals-sessions.json`、`.dsh\log-system.json`、`.dsh\annals-asset-backups\` 或工作区根 `_日志索引.md`，`ensureWorkspaceLayout` 会一次性迁到 `日志\`：先写并校验新文件再删旧文件，新配置已存在时以新文件为准。`日志\.gitignore` 自动忽略 `_日志索引.md`、`annals.json`、`log-system.json`、`annals-probe.jsonl`、`annals-asset-backups/`。
 
 ### 官方摘要与忽略清单
 
-提醒主链不再由 annals 自己扫工作区。轮尾读 `.dsh/annals.json` 的 `ignoreDirs`：只有官方 `workspaceChanges.files` 完整（`files.length >= total`）且每个路径都落在忽略目录里，才不计本轮文件变化；`files` 被截断或列表为空时仍按 `total > 0` 提醒。`ignoreDirs` 不作用于高级补漏的路径戳或环境文件观察。
+提醒主链不再由 annals 自己扫工作区。轮尾读 `日志/annals.json` 的 `ignoreDirs`：只有官方 `workspaceChanges.files` 完整（`files.length >= total`）且每个路径都落在忽略目录里，才不计本轮文件变化；`files` 被截断或列表为空时仍按 `total > 0` 提醒。`ignoreDirs` 不作用于高级补漏的路径戳或环境文件观察。
 
 ### `annals_ignore`
 
@@ -636,7 +636,7 @@ export const BLANK_OK = new Set(['date→entry', 'entry→body', 'body→item', 
 
 - 正文：`日志\YYYY-MM\YYYY-MM-DD.md`（按月子目录）；解析与索引双读扁平 `日志\YYYY-MM-DD.md` 与按月两种。
 - 写入侧（`annals_write`/`annals_init`）一律写按月布局（**严写**）；仅当同一日期的旧扁平文件已存在时沿用该文件，避免同一天拆成两份。读取/检索侧继续双读扁平与按月（**宽查**）。
-- 系统件：`日志\_生成器\build-index.mjs`、`日志\_生成器\log-parse.mjs`；导航件 `_日志索引.md`、`_项目词表.md` 留根。生成器自识别：SELF_DIR 名为 `_生成器` 且父目录为 `日志` 时 LOG_DIR 取其父。
+- 系统件：`日志\_生成器\build-index.mjs`、`日志\_生成器\log-parse.mjs`；导航件 `日志\_日志索引.md`、`日志\_项目词表.md` 留在日志目录根。生成器自识别：SELF_DIR 名为 `_生成器` 且父目录为 `日志` 时 LOG_DIR 取其父。
 - 版本戳 `日志\.annals-version.json`（存在即 v2）。`isV2Workspace/logFileRel/logFileAbs/generatorRelF/generatorRelB`（`lib/core/paths.js`）据此切换读写；`loadLogs`（lib/query.js）递归双读；`asLogPath`（lib/links.js）接受扁平与按月两种日志路径。
 - 迁移：`scripts/migrate-layout.js`（planMigration 只读 / applyMigration 事务回滚）+ `scripts/annals-migrate.mjs`（默认 dry-run，`--apply` 落盘；路径变长致档位超限时最小档位调和，其余 FAIL 整体回滚）。
 - v2→v3 条目迁移（2026-12 结构层收尾）：`scripts/migrate-v2-to-v3.mjs`，零依赖、正则内冻、默认 dry-run、默认不备份（`--backup` 才备份；git 仓靠 git 撤销）、幂等。把 v2 条目改成 `[fmt=v3]`+标题独立行+去「正文：」前缀，按 v3 口径重算档位（只降不升）。runtime 仍双读，本脚本是「想彻底收敛到 v3」的可选工具，不跑也照常读 v2。

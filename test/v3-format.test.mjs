@@ -37,7 +37,7 @@ function run(ws) {
     code = err.status ?? 1;
     out = `${err.stdout || ''}${err.stderr || ''}`;
   }
-  const idx = join(ws.root, '_日志索引.md');
+    const idx = join(ws.root, '日志', '_日志索引.md');
   const index = existsSync(idx) ? readFileSync(idx, 'utf8') : null;
   return { code, out, index };
 }

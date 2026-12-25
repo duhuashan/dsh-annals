@@ -36,6 +36,8 @@ import {
   isIgnoredPath,
   readWorkspaceConfig,
   writeWorkspaceConfig,
+  ensureWorkspaceLayout,
+  ensureLogGitignore,
   collectShellPaths,
   snapshotPathStamps,
   pathStampsChangedSince,
@@ -103,7 +105,7 @@ function makeRoot() {
  */
 function snapshotTestTree(root) {
   const out = new Map();
-  const own = new Set(['.dsh/log-system.json', '.dsh/annals.json', '日志/annals-probe.jsonl']);
+  const own = new Set(['日志/log-system.json', '日志/annals.json', '日志/annals-probe.jsonl']);
   const walk = (dir) => {
     let entries;
     try {
@@ -530,8 +532,8 @@ test('classifyWorkspace：未决定 → 启用 → 拒绝', async (t) => {
   assert.equal(await classifyWorkspace(ctx, root), 'enabled');
 
   // 状态文件说拒绝 → 即使生成器还在也静默
-  mkdirSync(join(root, '.dsh'), { recursive: true });
-  writeFileSync(join(root, '.dsh', 'log-system.json'), JSON.stringify({ version: 1, state: 'declined' }), 'utf8');
+  mkdirSync(join(root, '日志'), { recursive: true });
+  writeFileSync(join(root, '日志', 'log-system.json'), JSON.stringify({ version: 1, state: 'declined' }), 'utf8');
   assert.equal(await classifyWorkspace(ctx, root), 'declined');
 });
 
@@ -539,8 +541,8 @@ test('classifyWorkspace：状态说启用但生成器被删 → 重新询问', a
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root);
-  mkdirSync(join(root, '.dsh'), { recursive: true });
-  writeFileSync(join(root, '.dsh', 'log-system.json'), JSON.stringify({ version: 1, state: 'enabled' }), 'utf8');
+  mkdirSync(join(root, '日志'), { recursive: true });
+  writeFileSync(join(root, '日志', 'log-system.json'), JSON.stringify({ version: 1, state: 'enabled' }), 'utf8');
   assert.equal(await classifyWorkspace(ctx, root), 'undecided');
 });
 
@@ -554,14 +556,14 @@ test('initWorkspace 建齐文件、幂等、不覆盖用户改动', async (t) =>
   assert.ok(existsSync(join(root, '日志', '.gitattributes')));
   assert.ok(existsSync(join(root, '日志', '_生成器', 'build-index.mjs')));
   assert.ok(existsSync(join(root, '日志', today.slice(0, 7), `${today}.md`)));
-  assert.ok(existsSync(join(root, '.dsh', 'log-system.json')));
-  // 初始化只碰 日志\ 和 .dsh\：不往工作区根创建任何文档架构文件
+  assert.ok(existsSync(join(root, '日志', 'log-system.json')));
+  // 初始化只碰 日志\：不往工作区根创建任何文档架构文件
   assert.ok(!existsSync(join(root, '_文档架构.md')), '初始化不应创建 _文档架构.md');
   assert.ok(!first.created.includes('_文档架构.md'));
   // 每次写文件都必须带会话的沙箱策略，否则默认策略会拒绝外部工作区
   assert.ok(ctx.fs.writes.length > 0 && ctx.fs.writes.every((w) => w.hasPolicy), '所有写入都应带 sandboxPolicy');
 
-  const state = JSON.parse(readFileSync(join(root, '.dsh', 'log-system.json'), 'utf8'));
+  const state = JSON.parse(readFileSync(join(root, '日志', 'log-system.json'), 'utf8'));
   assert.equal(state.state, 'enabled');
   assert.equal(state.version, 1);
   assert.equal(state.workspace, root);
@@ -828,8 +830,8 @@ test('已拒绝的工作区不注入', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root);
-  mkdirSync(join(root, '.dsh'), { recursive: true });
-  writeFileSync(join(root, '.dsh', 'log-system.json'), JSON.stringify({ version: 1, state: 'declined' }), 'utf8');
+  mkdirSync(join(root, '日志'), { recursive: true });
+  writeFileSync(join(root, '日志', 'log-system.json'), JSON.stringify({ version: 1, state: 'declined' }), 'utf8');
   apply(ctx, {});
 
   const injects = [];
@@ -1129,7 +1131,7 @@ test('提醒：含「别更新记录」的短语也提醒，插件不再猜否�
 test('会话开关：按 session 持久化，取消只删本键；损坏文件只读不覆盖', (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const file = join(root, '.dsh', 'annals-sessions.json');
+  const file = join(root, '日志', 'annals.json');
 
   setSessionMuted(root, 's1', true);
   let doc = readSessionMutes(root);
@@ -1138,7 +1140,8 @@ test('会话开关：按 session 持久化，取消只删本键；损坏文件�
   assert.equal(typeof doc.muted.s1, 'string');
   assert.ok(!Number.isNaN(Date.parse(doc.muted.s1)));
   let disk = JSON.parse(readFileSync(file, 'utf8'));
-  assert.equal(disk.version, 1);
+  assert.equal(disk.version, 2);
+  assert.equal('ignoreDirs' in disk, true, '会话暂停表与忽略清单合并在同一文件');
 
   setSessionMuted(root, 's2', true);
   setSessionMuted(root, 's1', false);
@@ -1335,8 +1338,10 @@ test('annals_init(enabled=false)：写拒绝记录，之后静默', async (t) =>
   const report = await tool.execute({ enabled: false }, { agent });
   assert.match(report, /不启用/);
 
-  const state = JSON.parse(readFileSync(join(root, '.dsh', 'log-system.json'), 'utf8'));
+  const state = JSON.parse(readFileSync(join(root, '日志', 'log-system.json'), 'utf8'));
   assert.equal(state.state, 'declined');
+  assert.equal(existsSync(join(root, '日志', '.gitignore')), true, '拒绝也要提前建日志目录并放好 .gitignore');
+  assert.equal(existsSync(join(root, '.dsh', 'log-system.json')), false, '拒绝记录不再写到 .dsh');
 
   // 新会话不注入
   const injects = [];
@@ -2936,9 +2941,9 @@ test('工作区配置：旧 dismissed 字段读取时丢弃，只保留 ignoreDi
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root);
-  mkdirSync(join(root, '.dsh'), { recursive: true });
+  mkdirSync(join(root, '日志'), { recursive: true });
   writeFileSync(
-    join(root, '.dsh', 'annals.json'),
+    join(root, '日志', 'annals.json'),
     JSON.stringify({
       version: 1,
       ignoreDirs: ['.dsh-meow'],
@@ -2952,10 +2957,163 @@ test('工作区配置：旧 dismissed 字段读取时丢弃，只保留 ignoreDi
   const written = await writeWorkspaceConfig(ctx, root, config);
   assert.equal('dismissed' in written, false);
   assert.equal(
-    'dismissed' in JSON.parse(readFileSync(join(root, '.dsh', 'annals.json'), 'utf8')),
+    'dismissed' in JSON.parse(readFileSync(join(root, '日志', 'annals.json'), 'utf8')),
     false,
     '再写回时旧 dismissed 字段应被清掉',
   );
+});
+
+test('日志合并配置：忽略清单和会话暂停写在同一文件，互不覆盖', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  await initWorkspace(ctx, root);
+  apply(ctx, {});
+  const tool = ctx.registered.tools.find((item) => item.name === 'annals_ignore');
+  assert.ok(tool);
+  mkdirSync(join(root, '.dsh-meow'), { recursive: true });
+  writeFileSync(join(root, '.dsh-meow', 'mem.md'), 'x', 'utf8');
+  const exec = { agent: { session: { header: { origin: 'primary' } } } };
+
+  await tool.execute({ action: 'add', dirs: ['.dsh-meow'] }, exec);
+  setSessionMuted(root, 's-mix', true);
+  let doc = await readWorkspaceConfig(ctx, root);
+  assert.deepEqual(doc.ignoreDirs, ['.dsh-meow']);
+  assert.equal(typeof doc.muted['s-mix'], 'string');
+  let disk = JSON.parse(readFileSync(join(root, '日志', 'annals.json'), 'utf8'));
+  assert.equal(disk.version, 2);
+  assert.equal('dismissed' in disk, false);
+
+  await tool.execute({ action: 'remove', dirs: ['.dsh-meow'] }, exec);
+  doc = await readWorkspaceConfig(ctx, root);
+  assert.deepEqual(doc.ignoreDirs, []);
+  assert.equal(typeof doc.muted['s-mix'], 'string', '忽略清单写入不能丢掉会话暂停表');
+
+  setSessionMuted(root, 's-mix', false);
+  disk = JSON.parse(readFileSync(join(root, '日志', 'annals.json'), 'utf8'));
+  assert.deepEqual(disk.ignoreDirs, []);
+  assert.deepEqual(disk.muted, {});
+});
+
+test('合并配置损坏：读按空处理，写拒绝且不覆盖', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  await initWorkspace(ctx, root);
+  const file = join(root, '日志', 'annals.json');
+  writeFileSync(file, '{broken', 'utf8');
+
+  const doc = await readWorkspaceConfig(ctx, root);
+  assert.equal(doc.corrupt, true);
+  assert.deepEqual(doc.ignoreDirs, []);
+  assert.deepEqual(doc.muted, {});
+  await assert.rejects(
+    () => writeWorkspaceConfig(ctx, root, { ignoreDirs: ['x'] }),
+    /配置文件损坏/,
+  );
+  assert.throws(() => setSessionMuted(root, 's-broken', true), /状态文件损坏/);
+  assert.equal(readFileSync(file, 'utf8'), '{broken', '损坏文件不得被覆盖');
+});
+
+test('旧布局迁移：.dsh 配置/状态/备份与根索引一次性进 日志，幂等', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const oldState = JSON.stringify({ version: 1, state: 'enabled', at: '2026-12-26T00:00:00.000Z', workspace: root }, null, 2) + '\n';
+  mkdirSync(join(root, '.dsh', 'annals-asset-backups', '2026-01-01'), { recursive: true });
+  mkdirSync(join(root, '日志'), { recursive: true });
+  writeFileSync(
+    join(root, '.dsh', 'annals.json'),
+    JSON.stringify({ version: 1, ignoreDirs: ['.dsh-meow'], dismissed: { x: 'old' } }),
+    'utf8',
+  );
+  writeFileSync(
+    join(root, '.dsh', 'annals-sessions.json'),
+    JSON.stringify({ version: 1, muted: { s1: '2026-12-26T01:02:03.000Z' } }),
+    'utf8',
+  );
+  writeFileSync(join(root, '.dsh', 'log-system.json'), oldState, 'utf8');
+  writeFileSync(join(root, '.dsh', 'annals-asset-backups', '2026-01-01', 'old.txt'), 'old backup', 'utf8');
+  writeFileSync(join(root, '_日志索引.md'), 'legacy index\n', 'utf8');
+  writeFileSync(join(root, '日志', '.gitignore'), '# 用户自己的规则\nkeep.log\n', 'utf8');
+
+  assert.deepEqual(ensureWorkspaceLayout(root), { migrated: true });
+  const cfg = JSON.parse(readFileSync(join(root, '日志', 'annals.json'), 'utf8'));
+  assert.deepEqual(cfg, {
+    version: 2,
+    ignoreDirs: ['.dsh-meow'],
+    muted: { s1: '2026-12-26T01:02:03.000Z' },
+  });
+  for (const old of ['.dsh/annals.json', '.dsh/annals-sessions.json', '.dsh/log-system.json', '_日志索引.md']) {
+    assert.equal(existsSync(join(root, old)), false, `${old} 应已迁走`);
+  }
+  assert.equal(readFileSync(join(root, '日志', 'log-system.json'), 'utf8'), oldState);
+  assert.equal(readFileSync(join(root, '日志', '_日志索引.md'), 'utf8'), 'legacy index\n');
+  assert.equal(readFileSync(join(root, '日志', 'annals-asset-backups', '2026-01-01', 'old.txt'), 'utf8'), 'old backup');
+  assert.equal(existsSync(join(root, '.dsh', 'annals-asset-backups')), false);
+  const ignore = readFileSync(join(root, '日志', '.gitignore'), 'utf8');
+  assert.match(ignore, /# 用户自己的规则\nkeep\.log\n/);
+  for (const line of ['_日志索引.md', 'annals.json', 'log-system.json', 'annals-probe.jsonl', 'annals-asset-backups/']) {
+    assert.match(ignore, new RegExp(`(^|\\n)${line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|\\n)`));
+  }
+
+  assert.deepEqual(ensureWorkspaceLayout(root), { migrated: false });
+  assert.deepEqual(
+    JSON.parse(readFileSync(join(root, '日志', 'annals.json'), 'utf8')),
+    cfg,
+    '再次迁移不得改内容',
+  );
+});
+
+test('旧布局迁移：新路径已有配置时以新文件为准，不合并也不覆盖旧文件', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, '.dsh'), { recursive: true });
+  mkdirSync(join(root, '日志'), { recursive: true });
+  const oldConfig = JSON.stringify({ version: 1, ignoreDirs: ['old-dir'] });
+  const oldSessions = JSON.stringify({ version: 1, muted: { old: '2026-01-01T00:00:00.000Z' } });
+  const newConfig = {
+    version: 2,
+    ignoreDirs: ['new-dir'],
+    muted: { fresh: '2026-02-02T00:00:00.000Z' },
+  };
+  writeFileSync(join(root, '.dsh', 'annals.json'), oldConfig, 'utf8');
+  writeFileSync(join(root, '.dsh', 'annals-sessions.json'), oldSessions, 'utf8');
+  writeFileSync(join(root, '日志', 'annals.json'), JSON.stringify(newConfig), 'utf8');
+
+  ensureWorkspaceLayout(root);
+  assert.deepEqual(JSON.parse(readFileSync(join(root, '日志', 'annals.json'), 'utf8')), newConfig);
+  assert.equal(readFileSync(join(root, '.dsh', 'annals.json'), 'utf8'), oldConfig);
+  assert.equal(readFileSync(join(root, '.dsh', 'annals-sessions.json'), 'utf8'), oldSessions);
+});
+
+test('旧布局迁移：旧配置损坏时不覆盖也不删旧文件', (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, '.dsh'), { recursive: true });
+  writeFileSync(join(root, '.dsh', 'annals.json'), '{broken', 'utf8');
+  writeFileSync(join(root, '.dsh', 'annals-sessions.json'), JSON.stringify({ version: 1, muted: { s1: 'x' } }), 'utf8');
+
+  const result = ensureWorkspaceLayout(root);
+  assert.equal(result.migrated, false);
+  assert.equal(result.blocked, 'legacy-config-corrupt');
+  assert.equal(existsSync(join(root, '日志', 'annals.json')), false);
+  assert.equal(readFileSync(join(root, '.dsh', 'annals.json'), 'utf8'), '{broken');
+  assert.equal(JSON.parse(readFileSync(join(root, '.dsh', 'annals-sessions.json'), 'utf8')).muted.s1, 'x');
+});
+
+test('日志 .gitignore：补缺失条目、保留用户行、重复调用幂等', (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, '日志'), { recursive: true });
+  const file = join(root, '日志', '.gitignore');
+  writeFileSync(file, '# custom\nkeep.log\n', 'utf8');
+  ensureLogGitignore(root);
+  const once = readFileSync(file, 'utf8');
+  assert.match(once, /# custom\nkeep\.log\n/);
+  assert.match(once, /annals-asset-backups\//);
+  ensureLogGitignore(root);
+  assert.equal(readFileSync(file, 'utf8'), once);
+  assert.equal((once.match(/^annals\.json$/gm) || []).length, 1);
 });
 
 test('annals_ignore：add 写清单并给出限定说明，list/remove/scan 可用，dismiss 已移除', async (t) => {
@@ -2982,7 +3140,7 @@ test('annals_ignore：add 写清单并给出限定说明，list/remove/scan 可�
   assert.match(added, /已加入忽略清单/);
   assert.match(added, /源码\/文档文件/);
   assert.match(added, /不保证以后绝不提醒/);
-  const parsed = JSON.parse(readFileSync(join(root, '.dsh', 'annals.json'), 'utf8'));
+  const parsed = JSON.parse(readFileSync(join(root, '日志', 'annals.json'), 'utf8'));
   assert.deepEqual(parsed.ignoreDirs, ['.dsh-meow']);
   assert.equal('dismissed' in parsed, false);
 
@@ -3206,9 +3364,9 @@ test('官方清单仍尊重忽略清单：全忽略不催，混入普通文件�
     workspaceChanges: { summary: (_sessionId, seq) => summaries.get(seq) },
   });
   await initWorkspace(ctx, root);
-  mkdirSync(join(root, '.dsh'), { recursive: true });
+  mkdirSync(join(root, '日志'), { recursive: true });
   writeFileSync(
-    join(root, '.dsh', 'annals.json'),
+    join(root, '日志', 'annals.json'),
     JSON.stringify({ version: 1, ignoreDirs: ['.dsh-meow'], dismissed: {} }),
     'utf8',
   );
