@@ -70,9 +70,11 @@
 
 **盲点**：命令参数里没有目标路径的脚本写（`python gen.py`、只传 `script_path`）看不到；路径放在 shell/脚本变量里不展开；远端 host 不采样。它是补官方盲区的启发式，不是第二套精确监控。
 
+同一个 `tools/pre-execute` 事件上还挂着 `tool-observer`：只要 `enabled && reminder`，就对任意本机工具按 `exec.name` 记本轮调用次数（`host` 非空的不记，按 callId 去重），顶层与 PTC 嵌套调用都过这个入口。它只给提醒文案提供「本轮调用过什么工具」的线索，**不参与要不要提醒的判定，也不把工具和文件改动做归因**；因此这里没有工具名白名单，也不要求 `supplement` 打开。
+
 ### 8. 点名路径比对只投赞成票，且只在首次出现时拍基准
 
-`byPaths` 盯的是一组具体路径；`false` 只意味着「盯的那几处没动」，别处一概没看。拿它否决官方摘要，等于把「我没查」当成「没发生」。因此 `byPaths === false` 直接丢掉，只有 `true` 参与补漏。
+`pathStampsChangedPaths` 返回的是一组真正变化的具体路径；空数组只意味着「盯的那几处没动」，别处一概没看。拿它否决官方摘要，等于把「我没查」当成「没发生」。因此空数组直接丢掉，只有非空的变化路径参与补漏，同时作为提醒里的候选路径线索。
 
 同一路径被同一轮多条命令先后点到时，后一条不重拍 —— 否则「第一枪改了、第二枪只是读」会把基准改写成「改过之后」，轮尾比对成了自己跟自己比，改动凭空消失。基准存在 `state.pathStamps`，跨 `tools/pre-execute` 累积到轮尾，轮切清空。只读命令也会拍基准，但没变就没有赞成票，不会催。
 
@@ -102,7 +104,7 @@
 
 ### 12. 环境文件观察：当前实例的白名单，不是全 home 监控
 
-环境变更提醒在 `supplement && envReminder` 时工作：`turn/start` 调 `resolveEnvScope(process.env)` 得到范围并拍 `snapshotEnvSurface`，轮尾提醒判定时重拍，由 `envSurfaceChangedSince` 给出 `envChanged`。只有 `!wroteLog`、本轮未提醒且 `envReminder` 开时发一条 **6a-env** 专用文案；同一轮文件提醒优先，发送时同时写入 `reminded` / `envReminded`，官方摘要晚到重判不会发第二条。
+环境变更提醒在 `supplement && envReminder` 时工作：`turn/start` 调 `resolveEnvScope(process.env)` 得到范围并拍 `snapshotEnvSurface`，轮尾提醒判定时重拍，由 `envSurfaceChangedPaths` 给出实际变化路径（`envSurfaceChangedSince` 仍作布尔封装），缓存为 `envChanged` 与 `envChangedPaths`。只有 `!wroteLog`、本轮未提醒且 `envReminder` 开时发一条 **6a-env** 专用文案，变化路径也列在提醒的线索里；同一轮文件提醒优先，发送时同时写入 `reminded` / `envReminded`，官方摘要晚到重判不会发第二条。
 
 **范围怎么定**（`lib/core/env-surface.js`）：
 

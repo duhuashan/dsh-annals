@@ -41,10 +41,12 @@ import {
   collectShellPaths,
   snapshotPathStamps,
   pathStampsChangedSince,
+  pathStampsChangedPaths,
   resolveEnvScope,
   discoverLocalPluginDirs,
   snapshotEnvSurface,
   envSurfaceChangedSince,
+  envSurfaceChangedPaths,
   readSessionMutes,
   setSessionMuted,
   isSessionMuted,
@@ -52,6 +54,8 @@ import {
   writeLogEntry,
   commitLogChanges,
   composeEntryBlock,
+  buildReminderMessage,
+  REMINDER_MAX_ITEMS,
   isRealDate,
   localTime,
 } from '../lib/index.js';
@@ -324,10 +328,10 @@ function autoOfficialBeforeEmit(auto, event, args) {
   session.__autoEvents.push({ type: 'workspace/changes', seq, data: { turn } });
 }
 
-/** 模拟工具执行前 waterfall：annals 在其中记候选，然后放行（next）。 */
-function emitPreExecute(ctx, agent, name, args) {
+/** 模拟工具执行前 waterfall：annals 在其中记候选/工具次数，然后放行（next）。 */
+function emitPreExecute(ctx, agent, name, args, extra = {}) {
   let released = false;
-  emit(ctx, 'tools/pre-execute', { name, arguments: args, agent }, () => {
+  emit(ctx, 'tools/pre-execute', { name, arguments: args, agent, ...extra }, () => {
     released = true;
     return Promise.resolve();
   });
@@ -1989,6 +1993,7 @@ test('默认工作区模式：present 交付文件 → 提醒补写日志', asyn
 
   assert.equal(agent.steers.length, 1);
   assert.match(agent.steers[0].content[0].text, /通过 present 交付了文件/);
+  assert.match(agent.steers[0].content[0].text, /本轮 present 的文件（共 1 个）：\n  - `C:\\Users\\someone\\Desktop\\report\.pdf`/);
 });
 
 test('present 事件不在实时监听里：靠会话快照仍能提醒', async (t) => {
@@ -2020,6 +2025,7 @@ test('present 事件不在实时监听里：靠会话快照仍能提醒', async 
 
   assert.equal(agent.steers.length, 1);
   assert.match(agent.steers[0].content[0].text, /通过 present 交付了文件/);
+  assert.match(agent.steers[0].content[0].text, /本轮 present 的文件（共 1 个）：\n  - `C:\\Users\\someone\\Desktop\\report\.pdf`/);
 });
 
 test('present 事件没有文件或不是本轮 → 不提醒', async (t) => {
@@ -3624,6 +3630,7 @@ test('supplement=true：profile 配置真的变了但没写日志 → 环境专�
 
   assert.equal(h.agent.steers.length, 1);
   assert.match(h.agent.steers[0].content[0].text, /运行环境/);
+  assert.match(h.agent.steers[0].content[0].text, /有变化的环境路径（共 1 个）：\n  - `[^`]*cordis\.patch\.yml`/);
 });
 
 test('supplement=true：清单里的本地插件源码变了 → 环境提醒', async (t) => {
@@ -3633,6 +3640,8 @@ test('supplement=true：清单里的本地插件源码变了 → 环境提醒', 
 
   assert.equal(h.agent.steers.length, 1);
   assert.match(h.agent.steers[0].content[0].text, /运行环境/);
+  assert.match(h.agent.steers[0].content[0].text, /有变化的环境路径（共 \d+ 个）：/);
+  assert.match(h.agent.steers[0].content[0].text, /index\.js`/);
 });
 
 test('环境观察排除会话/缓存：只动 sessions、storages、node_modules、.git 不提醒', async (t) => {
@@ -3664,7 +3673,7 @@ test('普通文件变更与环境变更同轮：一次提醒，普通文件文�
   emit(h.ctx, 'agent/turn-stopping', { agent: h.agent, turn: 1 });
 
   assert.equal(h.agent.steers.length, 1);
-  assert.match(h.agent.steers[0].content[0].text, /改动过文件/);
+  assert.match(h.agent.steers[0].content[0].text, /检测到工作区有文件变化/);
   assert.doesNotMatch(h.agent.steers[0].content[0].text, /运行环境/);
 });
 
@@ -3744,4 +3753,151 @@ test('路径补漏不依赖工具名：任意工具命令点名的外部文件�
   writeFileSync(remote, 'x\n', 'utf8');
   emit(ctx, 'agent/turn-stopping', { agent, turn: 2 });
   assert.equal(agent.steers.length, 1, '远端 host 的 pre-execute 不参与本地路径戳');
+});
+
+// ---------------------------------------------------------------------------
+// 提醒文案：列线索，而不是让模型自己调查
+// ---------------------------------------------------------------------------
+
+const REMINDER_TAIL = [
+  '不要再调用其他工具查证，直接根据你已有的本轮上下文判断该不该写日志：',
+  '- 该写：如果没有加载过 `annals` 技能，请加载，然后只调用一次 `annals_write` 写日志。',
+  '- 不该写：不要写日志，用一句话说明「不记：原因是…」。纯只读/查询、讨论、重复交付、中间产物、用户说不用记，都不该记。',
+  '',
+  '这条提醒由 `dsh-annals` 插件发出，每个轮次最多一次。',
+].join('\n');
+
+test('提醒文案：三类模板带线索和用户定稿的公共尾部', () => {
+  const files = buildReminderMessage('files', {
+    official: { paths: ['src/a.js', 'docs/b.md'], total: 2, truncated: false },
+    pathCandidates: ['C:\\Users\\x\\Desktop\\report.pdf'],
+    tools: new Map([['read', 3], ['write', 2]]),
+  });
+  assert.equal(files.summary, '检测到 2 个文件变化，尚未写今日日志');
+  assert.ok(files.text.startsWith('本轮检测到工作区有文件变化，但还没有写今天的日志。\n\n线索（只是变化记录，不证明是哪个会话、哪个工具改的）：'));
+  assert.ok(files.text.includes('- 官方文件清单（共 2 个）：\n  - `src/a.js`\n  - `docs/b.md`'));
+  assert.ok(files.text.includes('- 补漏候选路径（命令里点名、轮尾确认有变化，共 1 个）：\n  - `C:\\Users\\x\\Desktop\\report.pdf`'));
+  assert.ok(files.text.includes('- 本轮调用过的工具（调用次数；不代表哪个工具改了什么）：`read`×3、`write`×2'));
+  assert.ok(files.text.endsWith(REMINDER_TAIL));
+  assert.doesNotMatch(files.text, /不要跳过|请现在处理/);
+
+  const present = buildReminderMessage('present', {
+    presentFiles: ['C:\\out\\a.pdf'],
+    tools: new Map([['present', 1]]),
+  });
+  assert.equal(present.summary, '本轮 present 交付了 1 个文件，尚未写今日日志');
+  assert.ok(present.text.startsWith('本轮你通过 present 交付了文件，但还没有写今天的日志。\n\n线索：\n\n- 本轮 present 的文件（共 1 个）：'));
+  assert.ok(present.text.includes('  - `C:\\out\\a.pdf`'));
+  assert.ok(present.text.endsWith(REMINDER_TAIL));
+
+  const env = buildReminderMessage('env', {
+    envPaths: ['C:\\Users\\b\\.dsh\\profiles\\web\\cordis.patch.yml'],
+  });
+  assert.equal(env.summary, '环境有 1 个路径变化，尚未写今日日志');
+  assert.ok(env.text.startsWith('本轮当前 DSH 实例的运行环境文件有变化，但还没有写今天的日志。\n\n线索（这些环境文件由当前实例的多个会话共享，不一定是本会话改的）：'));
+  assert.ok(env.text.includes('- 有变化的环境路径（共 1 个）：\n  - `C:\\Users\\b\\.dsh\\profiles\\web\\cordis.patch.yml`'));
+  assert.ok(env.text.includes('- 本轮调用过的工具：未记录到'));
+  assert.ok(env.text.endsWith(REMINDER_TAIL));
+
+  const dirty = buildReminderMessage('files', { official: { paths: ['a\nb`c'], total: 1 } });
+  assert.ok(dirty.text.includes("  - `a b'c`"), '路径里的换行和反引号不能破坏提示词');
+});
+
+test('提醒文案：路径和工具名单超过 12 条只列前 12 个并写总数', () => {
+  const max = REMINDER_MAX_ITEMS;
+  const paths = Array.from({ length: max + 2 }, (_, i) => `file-${i}.js`);
+  const tools = new Map(Array.from(
+    { length: max + 1 },
+    (_, i) => [`tool-${String(i).padStart(2, '0')}`, i + 1],
+  ));
+  const long = buildReminderMessage('files', {
+    official: { paths, total: paths.length, truncated: false },
+    tools,
+  });
+  assert.equal(long.summary, `检测到 ${paths.length} 个文件变化，尚未写今日日志`);
+  assert.ok(long.text.includes(`- 官方文件清单（共 ${paths.length} 个，仅列前 ${max} 个）：`));
+  assert.ok(long.text.includes(`\`file-${max - 1}.js\``));
+  assert.ok(!long.text.includes(`\`file-${max}.js\``));
+  assert.ok(long.text.includes('`tool-12`×13'));
+  assert.ok(!long.text.includes('`tool-00`'));
+  assert.ok(long.text.includes(`（另有 1 种未列）`));
+
+  const cut = buildReminderMessage('files', {
+    official: { paths: ['a.js'], total: 5, truncated: true },
+  });
+  assert.ok(cut.text.includes('官方文件清单（共 5 个，清单被截断（只返回 1 个路径））：'));
+});
+
+test('变化路径 diff：路径戳与环境快照都能列出具体路径，旧的布尔接口保留', (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const a = join(root, 'a.txt');
+  const b = join(root, 'b.txt');
+  const c = join(root, 'c.txt');
+  writeFileSync(a, '1', 'utf8');
+  writeFileSync(b, '2', 'utf8');
+  const before = snapshotPathStamps([a, b]);
+  writeFileSync(a, 'longer', 'utf8');
+  unlinkSync(b);
+  writeFileSync(c, '3', 'utf8');
+  const after = snapshotPathStamps([a, c]);
+  const changed = pathStampsChangedPaths(before, after);
+  assert.ok(Array.isArray(changed));
+  assert.deepEqual([...changed].sort(), [a, b, c].sort());
+  assert.equal(pathStampsChangedSince(before, after), true);
+  assert.equal(pathStampsChangedPaths(undefined, after), undefined);
+
+  const fixture = makeEnvFixture(t);
+  const scope = resolveEnvScope(
+    { DSH_HOME: fixture.home, DSH_PROFILE_DIR: fixture.profile },
+    fixture.base,
+  );
+  const envBefore = snapshotEnvSurface(scope);
+  writeFileSync(join(fixture.home, 'cordis.patch.yml'), '[]\n# list me\n', 'utf8');
+  const envAfter = snapshotEnvSurface(scope);
+  const envPaths = envSurfaceChangedPaths(envBefore, envAfter);
+  assert.ok(Array.isArray(envPaths));
+  assert.ok(envPaths.includes(join(fixture.home, 'cordis.patch.yml')));
+  assert.equal(envSurfaceChangedSince(envBefore, envAfter), true);
+  assert.equal(envSurfaceChangedPaths(undefined, envAfter), undefined);
+});
+
+test('提醒注入：官方路径 + 工具次数，PTC 嵌套计数且按轮清零', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  await initWorkspace(ctx, root);
+  apply(ctx, {});
+
+  const session = { id: 'session-tool-counts', header: { origin: 'primary' } };
+  const agent = makeAgent(session);
+  emit(ctx, 'agent/created', { agent, source: 'startup' });
+  await tick();
+
+  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
+  writeFileSync(join(root, 'alpha.txt'), 'a\n', 'utf8');
+  writeFileSync(join(root, 'beta.txt'), 'b\n', 'utf8');
+  emitPreExecute(ctx, agent, 'run_code', {}, { callId: 'root-call' });
+  emitPreExecute(ctx, agent, 'write', { file_path: 'alpha.txt' }, { callId: 'nested-call' });
+  emitPreExecute(ctx, agent, 'write', { file_path: 'alpha.txt' }, { callId: 'nested-call' });
+  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
+
+  assert.equal(agent.steers.length, 1);
+  const text = agent.steers[0].content[0].text;
+  assert.match(text, /官方文件清单（共 2 个）：/);
+  assert.match(text, /alpha\.txt/);
+  assert.match(text, /beta\.txt/);
+  assert.match(text, /本轮调用过的工具（调用次数；不代表哪个工具改了什么）：/);
+  assert.match(text, /`run_code`×1/);
+  assert.match(text, /`write`×1/);
+  assert.doesNotMatch(text, /`write`×2/);
+  assert.match(text, /该写：如果没有加载过 `annals` 技能，请加载，然后只调用一次 `annals_write` 写日志。/);
+
+  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 2 } });
+  writeFileSync(join(root, 'gamma.txt'), 'g\n', 'utf8');
+  emit(ctx, 'agent/turn-stopping', { agent, turn: 2 });
+  assert.equal(agent.steers.length, 2);
+  const text2 = agent.steers[1].content[0].text;
+  assert.match(text2, /gamma\.txt/);
+  assert.match(text2, /本轮调用过的工具：未记录到/);
 });

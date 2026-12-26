@@ -73,6 +73,30 @@ test('提醒基础层口径统一：官方变更清单 + present，不再出现�
   assert.ok(!/三条证据/.test(A + L + M), '文档里仍残留旧的「三条证据」口径');
 });
 
+test('提醒文案约定：线索 + 基于本轮已有上下文的行动规则', () => {
+  const P = read('lib/core/prompts.js');
+  const R = read('lib/core/reminder-prompt.js');
+  const B = read('lib/events/reminder.js');
+  for (const phrase of [
+    '不要再调用其他工具查证',
+    '该写：如果没有加载过 `annals` 技能，请加载，然后只调用一次 `annals_write` 写日志',
+    '不该写：不要写日志，用一句话说明「不记：原因是…」',
+    '每个轮次最多一次',
+  ]) {
+    assert.ok(P.includes(phrase), `prompts.js 缺少约定文案：${phrase}`);
+  }
+  assert.match(R, /REMINDER_MAX_ITEMS = 12/, '提醒线索每类应有 12 条上限');
+  assert.match(R, /buildReminderMessage/, '提醒文案应由 buildReminderMessage 统一组装');
+  assert.match(B, /buildReminderMessage\('env'/, '环境提醒应带已有环境路径线索');
+  assert.match(A, /tool-observer/, 'ARCHITECTURE 应说明工具调用次数线索');
+  assert.match(A, /presentedFiles[\s\S]*toolCounts/, 'ARCHITECTURE 状态表应写清提醒线索字段');
+  for (const [name, txt] of DOCS) {
+    assert.ok(!/请现在处理，不要跳过/.test(txt), `${name} 仍写旧的「请现在处理，不要跳过」`);
+  }
+  assert.match(M, /不要再调用其他工具查证/, 'README 应写明不要求模型为提醒再调查');
+  assert.match(A, /不要再调用其他工具查证/, 'ARCHITECTURE 应写明提醒的行动规则');
+});
+
 test('高级补漏的当前文档只写路径戳与环境文件快照，不把命令关键词当现行判定', () => {
   assert.match(A, /env-surface/, 'ARCHITECTURE 应说明环境文件观察模块');
   assert.match(M, /当前(?: DSH)? 实例的环境文件/, 'README 应说明环境观察的当前实例范围');
