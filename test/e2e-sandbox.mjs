@@ -18,6 +18,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve as resolvePath } from 'node:path';
 
 import { initWorkspace, writeLogEntry, localDate } from '../lib/index.js';
+import { parseLog } from '../assets/log-parse.mjs';
+import { updateLogEntry, deleteLogEntry } from '../lib/core/authoring.js';
 
 const root = process.argv[2] ?? join(tmpdir(), `annals-e2e-${process.pid}`);
 rmSync(root, { recursive: true, force: true });
@@ -211,7 +213,7 @@ check('created 清单不含 _文档架构.md', !created.includes('_文档架构.
   check('annals_write 报告成功', /已写入/.test(report), report.split('\n')[0]);
   check(
     'annals_write 追加为第 2 条且档位自动算对',
-    /2\. \[id=[0-9a-f]{8}\] \[time=01:02:03\]\[tier=A\]\[fmt=v3\]\r?\n\r?\n\s+\*\*写入工具条目\*\*/.test(text),
+    /2\. \[id=[0-9a-f]{8}\] \[time=01:02:03\]\[tier=A\]\[fmt=v3\]\[session=e2e-session\]\r?\n\r?\n\s+\*\*写入工具条目\*\*/.test(text),
     '',
   );
   check('annals_write 正文段缩进正确', text.includes('   端到端写入验证。'));
@@ -221,6 +223,42 @@ check('created 清单不含 _文档架构.md', !created.includes('_文档架构.
 
 // ---------------------------------------------------------------------------
 // 4. 幂等：再跑一次不覆盖
+// ---------------------------------------------------------------------------
+{
+  const logPath = join(root, '日志', today.slice(0, 7), `${today}.md`);
+  await updateLogEntry(ctx, root, { id: 'e2e-session' }, {
+    date: today,
+    num: 2,
+    title: '写入工具条目（界面改过）',
+    body: '修改后的第一行\n修改后的第二行',
+    items: ['改过的子项'],
+    project: '测试项目',
+  });
+  const text = readFileSync(logPath, 'utf8');
+  const parsed = parseLog(text).entries;
+  check('updateLogEntry：标题/正文/子项/项目键一起改，v3 校验通过', parsed.length === 2 && parsed[1].title === '写入工具条目（界面改过）' && parsed[1].project === '测试项目' && parsed[1].items.length === 1 && parsed[1].body.length === 2, JSON.stringify(parsed.map((x) => x.title)));
+  check('updateLogEntry：保留 session 与 v3 格式', text.includes('[session=e2e-session]') && text.includes('[fmt=v3]'));
+
+  await writeLogEntry(ctx, root, { id: 'e2e-session' }, { title: '第三条待补号', body: '待补号正文' });
+  await deleteLogEntry(ctx, root, { id: 'e2e-session' }, { date: today, num: 2 });
+  const afterDelete = parseLog(readFileSync(logPath, 'utf8')).entries;
+  check('deleteLogEntry：删掉第 2 条后当天后面的条目补号为 2', afterDelete.length === 2 && afterDelete[0].num === 1 && afterDelete[1].num === 2 && afterDelete[1].title === '第三条待补号');
+
+  const report = await writeLogEntry(ctx, root, { id: 'e2e-session' }, {
+    date: '2026-11-01',
+    time: '12:00:00',
+    title: '新建历史日期的一条',
+    body: '历史新建第一行\n历史新建第二行',
+    allowCreateHistorical: true,
+    allowMultilineBody: true,
+  });
+  const createdPath = join(root, '日志', '2026-11', '2026-11-01.md');
+  const createdEntries = parseLog(readFileSync(createdPath, 'utf8')).entries;
+  check('writeLogEntry：allowCreateHistorical + allowMultilineBody 能新建历史文件', /已写入/.test(report) && createdEntries.length === 1 && createdEntries[0].body.length === 2);
+}
+
+// ---------------------------------------------------------------------------
+// 5. 幂等：再跑一次不覆盖
 // ---------------------------------------------------------------------------
 {
   const ctx2 = makeCtx();

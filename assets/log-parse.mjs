@@ -80,8 +80,8 @@ export const V3_ENTRY = /^(\d+)\.\s+(?:\[[a-z][a-z0-9-]*=[^\]]*\]\s*)+$/;
 // （tag/attach/related 已于 2026-12-09 移除：无消费端、易沦为自由文本噪声。）
 // 未知键过去被当「预留」静默吞掉，现在由 build-index 报 WARN（拼错的 `[tierr=]` 不再无声消失）。
 export const KNOWN_FIELD_KEYS = new Set([
-  'time', 'tier', 'project', 'id', 'fmt',
-  'ref', 'supersedes',
+'time', 'tier', 'project', 'session', 'id', 'fmt',
+'ref', 'supersedes',
 ]);
 const FIELD_TOKEN = /\[([a-z][a-z0-9-]*)=([^\]]*)\]/g;
 
@@ -218,7 +218,7 @@ export function lightKinds(lines) {
  *
  * @param {string} text 日志文件全文。
  * @returns {{lines: string[], kinds: string[], entries: object[]}}
- *   entries 每项：`{ num, line, title, time, tier, project, chars, body, items, fence,
+ *   entries 每项：`{ num, line, title, time, tier, project, session, chars, body, items, fence,
  *   bodySrc, itemsSrc, fenceSrc }`
  *   —— `body` / `items` / `fence` 都是原始行（不含行尾换行）。
  *   —— `bodySrc` / `itemsSrc` / `fenceSrc` 是同上三个数组逐项对应的**源文件行号**
@@ -258,6 +258,7 @@ export function parseLog(text) {
         time: tm3 ? tm3[1] : '',
         tier: tr3 ? tr3[1] : '',
         project: pm3 ? pm3[1] : '',
+        session: cf3.session ? cf3.session[0] : '',
         id: idm3 ? idm3[1] : '',
         fmt: 'v3',
         ref: cf3.ref || [],
@@ -289,6 +290,7 @@ export function parseLog(text) {
         time: tm ? tm[1] : '',
         tier: tr ? tr[1] : '',
         project: pm ? pm[1] : '',
+        session: cfv.session ? cfv.session[0] : '',
         id: idm ? idm[1] : '',
         fmt: fm ? fm[1] : '',
         ref: cfv.ref || [],

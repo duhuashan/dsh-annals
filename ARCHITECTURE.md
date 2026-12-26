@@ -8,11 +8,12 @@
 dsh-annals/
 ├── lib/
 │   ├── index.js        · 薄入口 + barrel：inject/name/Config，re-export core/*
-│   ├── core/           · 叶子：paths/resources/prompts/messages/ids；机制与编排：impl（状态/写日志/工作区配置/忽略清单）、detection（路径提取/日志路径识别）、env-surface（当前实例环境文件快照）、apply（薄编排）
+│   ├── core/           · 叶子：paths/resources/prompts/messages/ids；机制与编排：impl（状态/写日志/工作区配置/忽略清单）、authoring（界面改删日志）、detection（路径提取/日志路径识别）、env-surface（当前实例环境文件快照）、apply（薄编排）
 │   ├── tools/          · 五个工具各一文件：init/query/links/write/ignore
 │   ├── events/         · 每个事件监听一文件：agent-created/session-events/path-observer/probe-miss/reminder/dispose
 │   ├── query.js        · 检索算法，纯函数、不碰 ctx、可单测
-│   └── links.js        · 双向链接：解析反引号引用、建索引、出链入链
+│   ├── links.js        · 双向链接：解析反引号引用、建索引、出链入链
+│   └── web/            · api.js（/annals/api 路由）、stats.js（概览统计）
 ├── scripts/            · 一次性/维护 CLI（不参与 runtime）
 │   ├── upgrade-0.9.mjs        · 0.8.1→0.9.0 一键：先布局迁移再条目迁移，默认 dry-run
 │   ├── migrate-layout.js      · 布局 v1→v2 迁移引擎（原在 lib/ 下，2026-12 移出）
@@ -20,7 +21,7 @@ dsh-annals/
 │   ├── annals-migrate.mjs     · 布局迁移的 CLI 包装
 │   └── apply-project-keys.mjs · 项目键一次性回填
 ├── client/
-│   └── client.js       · 设置面板的「annals设置」页（web 端 client 半，含日志/人设两个 tab）
+│   └── client.js       · 设置面板的「annals设置」页（日志设置/人设两个 tab）+ 会话里的 annals 日志视图（日志/检索/概览）
 ├── assets/
 │   ├── annals.md       · annals 技能的正文，运行时注册进技能系统
 │   ├── persona.md      小鲸鱼人设（标准版），`persona: true` 时作为独立 section 注入
@@ -47,7 +48,7 @@ dsh-annals/
 - `paths.js` 路径 / 常量 / 版本戳（`isV2Workspace`、`logFileRel`、`generatorRelF` 等）
 - `resources.js` 包内资源读取；`messages.js` 消息构造；`prompts.js` 注入文本与工具描述
 - `impl.js` 工作区状态、写日志、目录扫描、工作区配置与忽略清单（`classifyWorkspace` / `initWorkspace` / `bootstrapWorkspace` / `writeLogEntry` 等）
-- `detection.js` 路径提取与日志路径识别；`session-mutes.js` 会话级暂停状态；`env-surface.js` 当前实例环境文件观察范围、快照与比较；`apply.js` 薄编排（skill / section / persona / Web API + 共享 deps）
+- `detection.js` 路径提取与日志路径识别；`session-mutes.js` 会话级暂停状态；`env-surface.js` 当前实例环境文件观察范围、快照与比较；`authoring.js` 界面改删的当天文本重建与生成器校验；`apply.js` 薄编排（skill / section / persona / Web API + 共享 deps）
 - `ids.js` 稳定条目 id 与 schema 版本（`idFor` / `SCHEMA_VERSION`）
 
 `tools/` 每个工具一个文件（init / query / links / write / ignore，各导出一个 `register*`）；`events/` 每个监听一个文件（agent-created / session-events / path-observer / probe-miss / reminder / dispose）。
@@ -539,6 +540,21 @@ export function readFlag(config, field, fallback = true) {
 
 ---
 
+## 日志视图的 Web 边界
+
+会话里的 annals View 有三个页签：**日志 / 检索 / 概览**。日志和检索共用顶部的「本会话 / 全部」范围切换，默认「全部」；概览始终统计全库。数据走 `/annals/api/*`，其中日志、树、摘要、搜索、概览、单条正文都是 GET；会改状态的只有 `/annals/api/mute`（暂停开关）和 `POST /annals/api/entry`（界面新建 / 编辑 / 删除日志）。
+
+- `GET /annals/api/tree`、`day`、`stream`、`briefs`：日期表、单日条目、逐行正文流与日程摘要；条目带 `session` 和 `fmt`。`briefs` 另带 `sessionRoot`、`editAvailable`、`writeAvailable`，客户端据此显示「本会话」、编辑按钮和「＋ 写日志」。
+- `GET /annals/api/search?q=&sort=&limit=&scope=`：调用 `query.js` 的 `searchView`（给界面用的解析式全文检索，不走给模型用的 `annals_query` IDF 阈值）；`scope=self` 只保留根会话及其子代理的条目。
+- `GET /annals/api/overview`：调用 `stats.js` 的 `buildOverview`，统计条数 / 字数、最近 7 天、趋势、长度分布与标记统计。
+- `POST /annals/api/entry`（JSON `{ action, session, ... }`）：`create` 走 `writeLogEntry`（允许历史缺文件日期与多行正文），`update` / `delete` 走 `authoring.js`。路由不接受客户端传 cwd，仍按 session 解析工作区；`editAvailable` 为假时返回 409。
+
+界面新建只在所选日期末尾追加，不中插。更新/删除只支持 v3 条目，只能改**标题、正文、子项、项目键**；写入时刻、档位、id、ref/supersedes 归系统。`updateDayText` / `deleteDayText` 重建当天文本后，`updateLogEntry` / `deleteLogEntry` 调 `runShell` 跑生成器，由它统一重算被删条目的 id、修复 `ref` / `supersedes` 并给后续条目补号；正文中手写的「第 N 条」不动，也不弹确认框。生成器非 0 时回滚当天文本；成功后走 `commitLogChanges`，可撤销历史在日志仓 git 里。
+
+会话归属：新条目的 `[session=]` 由 `impl.js` 的 `rootSessionIdOf` 生成；它沿 `header.origin === 'subagent'` 的 `parentSession` 追到根会话。子代理写日志时记在根会话名下；升级前的旧条目没有该字段，界面显示为未归属，只在「全部」里出现。
+
+---
+
 ## 会话开关的 Web 边界
 
 `installWebApi(web, deps)` 在 `/annals/api/mute` 上提供两个方法：
@@ -552,7 +568,7 @@ export function readFlag(config, field, fallback = true) {
 
 ## 测试策略
 
-测试文件以 `package.json` 的 `scripts.test` 为准（脚本逐项列出，不用 glob；当前 25 个），全部离线，不需要 DSH 宿主。`pnpm test` 一条命令跑完（具体 pass / skip 数以输出为准）。CI 只在 Windows 上跑（测试夹具含盘符/反斜杠路径与 PowerShell 形态）。
+测试文件以 `package.json` 的 `scripts.test` 为准（脚本逐项列出，不用 glob；当前 26 个），全部离线，不需要 DSH 宿主。`pnpm test` 一条命令跑完（具体 pass / skip 数以输出为准）。CI 只在 Windows 上跑（测试夹具含盘符/反斜杠路径与 PowerShell 形态）。
 
 下面是主要入口（不是完整清单）：
 
@@ -565,8 +581,9 @@ export function readFlag(config, field, fallback = true) {
 | `test/e2e-sandbox.test.mjs` | 包装 `e2e-sandbox.mjs`：真实磁盘初始化全流程 |
 | `test/docs.test.mjs` | 文档一致性：工具数、字段数、交叉引用锚点、证据口径、提醒文案约定、提交范围与资产备份承诺 |
 | `test/web-mute.test.mjs` | `/annals/api/mute` 的 GET/POST、校验、损坏文件、409 与持久化 |
+| `test/web-search.test.mjs` | 界面检索语法与排序、全库概览统计、搜索/摘要的会话范围与编辑可用性 |
 
-`pnpm test` 的 `scripts.test` 是**显式列出各测试文件**（当前 25 个），不是 glob。原因有两个：`offline.mjs` 不带 `.test` 后缀，`test/*.test.mjs` 匹配不到它，那些用例会**静默地一条都不跑**；而 `node --test` 无参数时的默认发现规则又会把 `test/` 下所有 `.mjs` 都当测试文件执行，包括 `e2e-sandbox.mjs` —— 它是个独立脚本，被直接执行时目标目录是 `%TEMP%\annals-e2e-<pid>` 且不自删，每跑一次留一个垃圾目录。两个坑都只在「换个跑法」时才暴露，所以这里写死文件名。
+`pnpm test` 的 `scripts.test` 是**显式列出各测试文件**（当前 26 个），不是 glob。原因有两个：`offline.mjs` 不带 `.test` 后缀，`test/*.test.mjs` 匹配不到它，那些用例会**静默地一条都不跑**；而 `node --test` 无参数时的默认发现规则又会把 `test/` 下所有 `.mjs` 都当测试文件执行，包括 `e2e-sandbox.mjs` —— 它是个独立脚本，被直接执行时目标目录是 `%TEMP%\annals-e2e-<pid>` 且不自删，每跑一次留一个垃圾目录。两个坑都只在「换个跑法」时才暴露，所以这里写死文件名。
 
 ### version.test.mjs：为什么需要它
 
@@ -597,7 +614,7 @@ export function readFlag(config, field, fallback = true) {
 - **自指误报**：插件自己写的状态文件不能算「工作区改过」
 - **工作区忽略清单**：目录名规范化、官方清单完整且全部落入忽略目录才抵消、清单截断或混入普通文件时保守提醒、`annals_ignore` 四个 action（`scan` / `list` / `add` / `remove`）、已移除动作报错、旧字段清理、初始化报告提示
 
-`build-index.test.mjs` 覆盖：代码围栏屏蔽（含未闭合）、编号写法不规范（全角数字/顿号/缺空格）的 FAIL、编号重复/倒序/跳号的文案、BOM 剥离、日期不存在、非 UTF-8 WARN、同名目录与只读文件的友好报错、概览加粗变体、行尾 `\r\r\n` 收敛、幂等、默认 100 条窗口与 `--max-entries`/`--all` 的边界，以及 A/B 两种脚本位置。
+`build-index.test.mjs` 覆盖：代码围栏屏蔽（含未闭合）、编号写法不规范（全角数字/顿号/缺空格）的 FAIL、编号重复/倒序/跳号的文案、BOM 剥离、日期不存在、非 UTF-8 WARN、同名目录与只读文件的友好报错、概览加粗变体、行尾 `\r\r\n` 收敛、幂等、默认 100 条窗口与 `--max-entries`/`--all` 的边界，以及 A/B 两种脚本位置。`e2e-sandbox.test.mjs` 另覆盖界面编辑路径：`updateLogEntry` / `deleteLogEntry` 重建当天文本、删除后补号与生成器修引用、历史缺文件日期新建和失败回滚。
 
 ---
 
@@ -651,6 +668,6 @@ export const BLANK_OK = new Set(['date→entry', 'entry→body', 'body→item', 
 - 迁移：`scripts/migrate-layout.js`（planMigration 只读 / applyMigration 事务回滚）+ `scripts/annals-migrate.mjs`（默认 dry-run，`--apply` 落盘；路径变长致档位超限时最小档位调和，其余 FAIL 整体回滚）。
 - v2→v3 条目迁移（2026-12 结构层收尾）：`scripts/migrate-v2-to-v3.mjs`，零依赖、正则内冻、默认 dry-run、默认不备份（`--backup` 才备份；git 仓靠 git 撤销）、幂等。把 v2 条目改成 `[fmt=v3]`+标题独立行+去「正文：」前缀，按 v3 口径重算档位（只降不升）。runtime 仍双读，本脚本是「想彻底收敛到 v3」的可选工具，不跑也照常读 v2。
 - 0.8.1→0.9.0 一键：`scripts/upgrade-0.9.mjs` 顺序调 `scripts/migrate-layout.js`（布局）再 spawn `scripts/migrate-v2-to-v3.mjs`（条目），默认 dry-run、`--apply` 落盘，两段各自幂等。`package.json` 的 `files` 已含 `scripts`，迁移脚本随包发布，`pnpm migrate:0.9` 即可。
-- 字段：`[id=]`（sha1 前 8）稳定标识，位置固定在编号之后、`[time=]` 之前（`N. [id=…] [time=…][tier=…][project=…][fmt=v3]`；v3 的 `**标题**` 另起下一行，v2 存量标题与字段同行）；方括号字段注册表 `{time,tier,project,id,fmt}` + 多值键 `{ref,supersedes}`（同名聚合为列表），未知字段 WARN 不再静默。
+- 字段：`[id=]`（sha1 前 8）稳定标识，位置固定在编号之后、`[time=]` 之前（`N. [id=…] [time=…][tier=…][project=…][fmt=v3][session=…]`；v3 的 `**标题**` 另起下一行，v2 存量标题与字段同行）；方括号字段注册表 `{time,tier,project,id,fmt,session}` + 多值键 `{ref,supersedes}`（同名聚合为列表），未知字段 WARN 不再静默。`session` 只写根会话 id，旧条目缺省为空；界面「本会话」按它筛选。
 - v3 条目（2026-12 结构层改造，新建默认）：条目行带 `[fmt=v3]`，标题独立成行（条目行与 `**标题**` 之间空一行），其后到下一个条目之间是自由 Markdown 正文 —— 不要求 `正文：` 前缀、不校验子项缩进/空行位置/行种类。存量 v2（有 `正文：`）仍严格校验；两套按条目是否带 `[fmt=v3]` 自动识别、双读，`chars` 同口径。实现点：build-index 的 v3 分支、log-parse `parseLog` 的 v3 兜底、`query.loadLogs` 的 v3 body。
 - ref/supersedes 关系消费（2026-12-09）：`log-parse.parseLog`/`query.loadLogs`/build-index 均用 `collectFields` 收进 entry 的 `ref[]`/`supersedes[]`；`lib/links.js` 的 `indexLinks` 生成 `relations`（id 型解析到本库条目、路径型保留原样），`findInLinks` 按目标条目 id 汇入入链，`renderOut`/`renderIn` 展示【关系】；build-index 索引条目行尾加 `↪n`/`⟲n`，并对指向本库不存在 id 的 ref/supersedes 发 WARN（悬空引用）。

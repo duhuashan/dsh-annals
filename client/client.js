@@ -1000,7 +1000,127 @@ window.__ModuleLoader__.load({
       return m;
     }
 
-    /** 「annals」View：只读浏览 日志 目录（日期分组 → 条目 → 正文）。数据走 Host /annals/api。 */
+    /** 概览页：搬原 日志看板 的摘要、趋势、长度分布；统计范围为全库。 */
+    function AnnalsOverview(props) {
+      const c = props.c;
+      const version = props.version || '';
+      const sessionId = props.sessionId || '';
+      const [state, setState] = React.useState({ loading: true, data: null, error: '' });
+      const [metric, setMetric] = React.useState('body');
+      React.useEffect(() => {
+        let alive = true;
+        setState((s) => ({ ...s, loading: true, error: '' }));
+        const qs = sessionId ? '?session=' + encodeURIComponent(sessionId) : '';
+        fetch('/annals/api/overview' + qs)
+          .then((r) => r.json())
+          .then((payload) => {
+            if (!alive) return;
+            if (!payload || payload.error) throw new Error((payload && payload.error) || '概览加载失败');
+            setState({ loading: false, data: payload, error: '' });
+          })
+          .catch((e) => {
+            if (alive) setState({ loading: false, data: null, error: String((e && e.message) || e) });
+          });
+        return () => { alive = false; };
+      }, [version, sessionId]);
+
+      const page = {
+        flex: 1, minHeight: 0, overflow: 'auto', boxSizing: 'border-box',
+        padding: '22px 30px 52px', background: c.canvas, color: c.label,
+        fontFamily: ANNALS_FONT_SANS,
+      };
+      if (state.loading && !state.data) return h('div', { 'data-annals-overview': '', style: page }, h('div', { style: { color: c.dim, fontSize: 14 } }, '加载概览中…'));
+      if (state.error) return h('div', { 'data-annals-overview': '', style: page }, h('div', { style: { color: c.danger, fontSize: 14 } }, '概览加载失败：' + state.error));
+      const d = state.data;
+      if (!d || d.empty) return h('div', { 'data-annals-overview': '', style: page }, h('div', { style: { color: c.dim, fontSize: 14 } }, '还没有日志条目'));
+
+      const cardStyle = {
+        background: c.surfaceSoft, border: '1px solid ' + c.line, borderRadius: 10,
+        padding: '14px 16px', minWidth: 120, flex: '1 1 130px', boxSizing: 'border-box',
+      };
+      const card = (label, value, sub) => h(
+        'div',
+        { style: cardStyle },
+        h('div', { style: { fontSize: 12, color: c.dim } }, label),
+        h('div', { style: { marginTop: 6, fontSize: 24, lineHeight: 1.2, color: c.label, fontFamily: ANNALS_FONT_SERIF } }, value),
+        sub ? h('div', { style: { marginTop: 5, fontSize: 12, color: c.dimSoft } }, sub) : null,
+      );
+      const sectionTitle = (text) => h('div', { style: { fontSize: 18, fontFamily: ANNALS_FONT_SERIF, color: c.label, marginBottom: 10 } }, text);
+      const dist = d.distributions[metric] || d.distributions.body;
+      const maxDist = Math.max(1, ...(dist.bars || []).map((b) => b.count));
+      const maxDaily = Math.max(1, ...(d.daily || []).map((x) => x.count));
+      const spark = d.sparkline || [];
+      const maxSpark = Math.max(1, ...spark.map((x) => x.count));
+      return h(
+        'div',
+        { 'data-annals-overview': '', style: page },
+        h('div', { style: { display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' } },
+          h('div', { style: { fontSize: 26, fontFamily: ANNALS_FONT_SERIF, color: c.label } }, '概览'),
+          h('span', { style: { fontSize: 12, color: c.dim } }, d.firstDate + ' 至 ' + d.lastDate + ' · 统计范围为全库，不受会话筛选影响'),
+        ),
+        h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 16 } },
+          card('日志条目', String(d.totalEntries), d.days + ' 天 · ' + d.fileCount + ' 个文件'),
+          card('正文总字数', d.totalChars.toLocaleString(), '平均 ' + d.avgLen + ' · 中位 ' + d.medianLen),
+          card('最短 / 最长', d.minLen + ' / ' + d.maxLen, '最长：' + d.longest.date + ' 第 ' + d.longest.num + ' 条'),
+          card('今天（最新一天）', String(d.today.count), d.today.date + ' · ' + d.today.chars + ' 字'),
+        ),
+        h('div', { style: { marginTop: 22, display: 'flex', gap: 24, flexWrap: 'wrap' } },
+          h('div', { style: { flex: '1 1 260px', minWidth: 240 } },
+            sectionTitle('最近 7 天'),
+            h('div', { style: { display: 'flex', alignItems: 'flex-end', gap: 7, height: 90, padding: '0 2px' } },
+              spark.map((x) => h('div', { key: x.date, title: x.date + ' · ' + x.count + ' 条', style: { flex: 1, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', alignItems: 'center', gap: 5, minWidth: 0 } },
+                h('span', { style: { fontSize: 10, color: c.dim } }, String(x.count)),
+                h('div', { style: { width: '100%', maxWidth: 28, height: Math.max(4, Math.round((x.count / maxSpark) * 56)), background: c.accent, borderRadius: '4px 4px 0 0' } }),
+                h('span', { style: { fontSize: 10, color: c.dimSoft, whiteSpace: 'nowrap' } }, String(x.date).slice(5)),
+              )),
+            ),
+          ),
+          h('div', { style: { flex: '1 1 260px', minWidth: 240 } },
+            sectionTitle('括号里的标记'),
+            h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+              (d.markers || []).map((x) => h('div', { key: x.marker, style: { display: 'flex', alignItems: 'center', gap: 10 } },
+                h('span', { style: { fontSize: 12, color: c.dim, width: 48 } }, x.marker),
+                h('div', { style: { flex: 1, height: 8, borderRadius: 999, background: c.surfaceStrong, overflow: 'hidden' } },
+                  h('div', { style: { width: x.pct + '%', height: '100%', background: c.accent, borderRadius: 999 } }),
+                ),
+                h('span', { style: { fontSize: 12, color: c.dim, width: 70, textAlign: 'right' } }, x.hit + ' / ' + x.pct + '%'),
+              )),
+            ),
+          ),
+        ),
+        h('div', { style: { marginTop: 24 } },
+          sectionTitle('每日趋势'),
+          h('div', { style: { display: 'flex', alignItems: 'flex-end', gap: 3, height: 110, overflowX: 'auto', paddingBottom: 2 } },
+            (d.daily || []).map((x) => h('div', { key: x.date, title: x.date + ' · ' + x.count + ' 条 · ' + x.chars + ' 字', style: { flex: '1 0 5px', minWidth: 5, height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end' } },
+              h('div', { style: { width: '100%', height: Math.max(2, Math.round((x.count / maxDaily) * 100)), background: c.accent, opacity: 0.7, borderRadius: '2px 2px 0 0' } }),
+            )),
+          ),
+          h('div', { style: { display: 'flex', justifyContent: 'space-between', color: c.dimSoft, fontSize: 11, marginTop: 5 } },
+            h('span', null, String((d.daily[0] || {}).date || '')), h('span', null, String((d.daily[d.daily.length - 1] || {}).date || '')),
+          ),
+        ),
+        h('div', { style: { marginTop: 24 } },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 } },
+            sectionTitle('长度分布'),
+            h('button', { type: 'button', onClick: () => setMetric('body'), style: { padding: '5px 11px', borderRadius: 7, border: '1px solid ' + c.line, background: metric === 'body' ? c.surfaceCard : 'transparent', color: metric === 'body' ? c.label : c.dim, cursor: 'pointer', fontSize: 12 } }, '正文'),
+            h('button', { type: 'button', onClick: () => setMetric('plain'), style: { padding: '5px 11px', borderRadius: 7, border: '1px solid ' + c.line, background: metric === 'plain' ? c.surfaceCard : 'transparent', color: metric === 'plain' ? c.label : c.dim, cursor: 'pointer', fontSize: 12 } }, '纯文字'),
+            h('span', { style: { fontSize: 12, color: c.dimSoft } }, '档宽 ' + dist.width),
+          ),
+          h('div', { style: { display: 'flex', alignItems: 'flex-end', gap: 3, height: 130, overflowX: 'auto' } },
+            (dist.bars || []).map((b) => h('div', { key: b.from, title: b.from + '–' + b.to + ' 字 · ' + b.count + ' 条', style: { flex: '1 0 10px', minWidth: 10, height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', alignItems: 'center' } },
+              h('div', { style: { width: '100%', height: Math.max(1, Math.round((b.count / maxDist) * 104)), background: c.accent, opacity: 0.85, borderRadius: '2px 2px 0 0' } }),
+              h('span', { style: { fontSize: 9, color: c.dimSoft, whiteSpace: 'nowrap', marginTop: 3 } }, b.from),
+            )),
+          ),
+          h('div', { style: { marginTop: 10, display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 12, color: c.dim } },
+            ['p10', 'p25', 'p50', 'p75', 'p90', 'p95', 'p99'].map((k) => h('span', { key: k }, k.toUpperCase() + ' ' + dist.percentiles[k])),
+            h('span', null, '最长 ' + dist.percentiles.max),
+          ),
+        ),
+      );
+    }
+
+    /** 「annals」View：日志 / 检索 / 概览 三页签（数据走 Host /annals/api）。 */
     function AnnalsLogView(props) {
       // 跟随宿主明暗：只看 active.colorScheme，不判断 preference / 主题 id。
       const colorScheme = typeof props.useTheme === 'function'
@@ -1030,6 +1150,19 @@ window.__ModuleLoader__.load({
       const [q, setQ] = React.useState(savedUi.q || '');
       const [searchText, setSearchText] = React.useState(savedUi.searchText || '');
       const [results, setResults] = React.useState(savedUi.results || null);
+      const [tab, setTab] = React.useState(savedUi.tab || 'log');
+      const [scope, setScope] = React.useState(savedUi.scope || 'all');
+      const [searchSort, setSearchSort] = React.useState(savedUi.searchSort || 'relevance');
+      const [searchTotal, setSearchTotal] = React.useState(savedUi.searchTotal || 0);
+      const [searchTruncated, setSearchTruncated] = React.useState(savedUi.searchTruncated || false);
+      const [searchBusy, setSearchBusy] = React.useState(false);
+      const [searchErr, setSearchErr] = React.useState('');
+      const [selectedHit, setSelectedHit] = React.useState(null);
+      const [detail, setDetail] = React.useState(null);
+      const [detailErr, setDetailErr] = React.useState('');
+      const [detailLoading, setDetailLoading] = React.useState(false);
+      const [editor, setEditor] = React.useState(null);
+      const [dataEpoch, setDataEpoch] = React.useState(0);
       const [tierF, setTierF] = React.useState(savedUi.tierF || '');
       const [projF, setProjF] = React.useState(savedUi.projF || '');
       const [viewH, setViewH] = React.useState(0);
@@ -1048,6 +1181,7 @@ window.__ModuleLoader__.load({
       const [bodyKeys, setBodyKeys] = React.useState(() => new Set());
       const bodyKeysRef = React.useRef(bodyKeys);
       const rowRefs = React.useRef({});
+      const detailSeqRef = React.useRef(0);
 
       // 一次请求拿全日期表 + 每天条目标题；带 since= 让服务端在数据没变时早返回。
       // 有缓存时先用缓存渲染，后台校验，只有版本变了才替换 —— 不闪、不丢状态。
@@ -1069,11 +1203,15 @@ window.__ModuleLoader__.load({
             const next = {
               version: payload.version || '',
               tree: {
+                version: payload.version || '',
                 days: Array.isArray(payload.days) ? payload.days : [],
                 projects: payload.projects || [],
                 tiers: payload.tiers || {},
                 totalEntries: payload.totalEntries || 0,
                 fileCount: payload.fileCount || 0,
+                sessionRoot: payload.sessionRoot || '',
+                editAvailable: payload.editAvailable === true,
+                writeAvailable: payload.writeAvailable === true,
               },
               entriesByDay: payload.entries || {},
             };
@@ -1093,7 +1231,7 @@ window.__ModuleLoader__.load({
         return () => {
           alive = false;
         };
-      }, []);
+      }, [dataEpoch]);
 
       // 把筛选 / 搜索 / 当前位置写回缓存，下一次挂载原样恢复。
       React.useEffect(() => {
@@ -1101,12 +1239,17 @@ window.__ModuleLoader__.load({
         ui.q = q;
         ui.searchText = searchText;
         ui.results = results;
+        ui.tab = tab;
+        ui.scope = scope;
+        ui.searchSort = searchSort;
+        ui.searchTotal = searchTotal;
+        ui.searchTruncated = searchTruncated;
         ui.tierF = tierF;
         ui.projF = projF;
         ui.active = active;
         ui.windowDays = windowDays;
         ui.startDay = startDay;
-      }, [q, searchText, results, tierF, projF, active, windowDays, startDay]);
+      }, [q, searchText, results, tab, scope, searchSort, searchTotal, searchTruncated, tierF, projF, active, windowDays, startDay]);
 
       // 滚动位置只恢复一次：等 DOM 有了再放，不然设了也会被布局冲掉。
       React.useEffect(() => {
@@ -1191,17 +1334,56 @@ window.__ModuleLoader__.load({
         }
         ensureDays([date]);
       };
-      const doSearch = (text) => {
+      const doSearch = (text, sortOverride, scopeOverride) => {
         const term = String(text || '').trim();
+        const nextSort = sortOverride || searchSort;
+        const nextScope = scopeOverride || scope;
+        setSearchText(term);
         setQ(term);
+        setSearchErr('');
         if (!term) {
           setResults(null);
+          setSearchTotal(0);
+          setSearchTruncated(false);
           return;
         }
-        fetch(withSid('/annals/api/search?q=' + encodeURIComponent(term) + '&limit=50'))
+        setSearchBusy(true);
+        fetch(withSid('/annals/api/search?q=' + encodeURIComponent(term) + '&limit=100&sort=' + encodeURIComponent(nextSort) + '&scope=' + encodeURIComponent(nextScope)))
           .then((r) => r.json())
-          .then((data) => setResults(data.hits || []))
-          .catch((e) => setErr(String((e && e.message) || e)));
+          .then((data) => {
+            if (!data || data.error) throw new Error((data && data.error) || '检索失败');
+            setResults(data.hits || []);
+            setSearchTotal(data.total || 0);
+            setSearchTruncated(data.truncated === true);
+          })
+          .catch((e) => {
+            setResults([]);
+            setSearchTotal(0);
+            setSearchTruncated(false);
+            setSearchErr(String((e && e.message) || e));
+          })
+          .finally(() => setSearchBusy(false));
+      };
+      const openDetail = (hit) => {
+        if (!hit) return;
+        setSelectedHit(hit);
+        setDetail(null);
+        setDetailErr('');
+        setDetailLoading(true);
+        const seq = ++detailSeqRef.current;
+        fetch(withSid('/annals/api/entry?date=' + encodeURIComponent(hit.date) + '&num=' + encodeURIComponent(hit.num)))
+          .then((r) => r.json())
+          .then((data) => {
+            if (detailSeqRef.current !== seq) return;
+            if (!data || data.error || !data.entry) throw new Error((data && data.error) || '条目读取失败');
+            setDetail(data.entry);
+          })
+          .catch((e) => {
+            if (detailSeqRef.current === seq) setDetailErr(String((e && e.message) || e));
+          })
+          .finally(() => {
+            if (detailSeqRef.current === seq) setDetailLoading(false);
+          });
       };
       const onStreamScroll = () => {
         const el = streamRef.current;
@@ -1317,6 +1499,80 @@ window.__ModuleLoader__.load({
       const flash = (msg) => {
         setNotice(msg);
         window.setTimeout(() => setNotice(''), 2200);
+      };
+      const openEditEntry = (entry, date, mode) => {
+        if (!entry || !tree.editAvailable) {
+          flash('界面编辑当前不可用');
+          return;
+        }
+        setEditor({
+          mode: mode || 'edit',
+          date: date || entry.date,
+          num: entry.num,
+          expectedId: entry.id || '',
+          title: entry.title || '',
+          body: (entry.body || []).map((line) => String(line).trim()).filter(Boolean).join('\n'),
+          items: (entry.items || []).map((line) => String(line).replace(/^\s*-\s?/, '').trim()).filter(Boolean).join('\n'),
+          project: entry.project || '',
+          error: '',
+          busy: false,
+        });
+      };
+      const openCreateEntry = (dateOpt) => {
+        if (!tree.editAvailable) {
+          flash('界面编辑当前不可用');
+          return;
+        }
+        const d = new Date();
+        const today = String(d.getFullYear()) + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+        const date = dateOpt || (active && active.date) || (tree.days && tree.days[0] && tree.days[0].date) || today;
+        setEditor({ mode: 'create', date, num: 0, expectedId: '', title: '', body: '', items: '', project: '', error: '', busy: false });
+      };
+      const saveEditor = () => {
+        if (!editor || editor.busy) return;
+        if (!sid) {
+          setEditor((prev) => ({ ...prev, error: '当前没有会话，不能保存' }));
+          return;
+        }
+        const cur = editor;
+        setEditor({ ...cur, busy: true, error: '' });
+        const items = String(cur.items || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+        const payload = { session: sid, date: cur.date };
+        if (cur.mode === 'create') {
+          payload.action = 'create';
+          payload.title = cur.title;
+          payload.body = cur.body;
+          payload.items = items;
+          payload.project = cur.project;
+        } else {
+          payload.action = cur.mode === 'delete' ? 'delete' : 'update';
+          payload.num = cur.num;
+          payload.expectedId = cur.expectedId;
+          if (cur.mode === 'edit') {
+            payload.title = cur.title;
+            payload.body = cur.body;
+            payload.items = items;
+            payload.project = cur.project;
+          }
+        }
+        fetch('/annals/api/entry', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload),
+        })
+          .then((r) => r.json().then((data) => ({ ok: r.ok, data })))
+          .then(({ ok, data }) => {
+            if (!ok || !data || data.ok !== true) throw new Error((data && data.error) || '保存失败');
+            setEditor(null);
+            setDetail(null);
+            setSelectedHit(null);
+            setDataEpoch((x) => x + 1);
+            if (q) doSearch(q, searchSort, scope);
+            flash(cur.mode === 'delete' ? '已删除，引用已自动修复' : cur.mode === 'create' ? '已新建日志' : '已保存修改');
+          })
+          .catch((e) => {
+            setEditor((prev) => (prev ? { ...prev, busy: false, error: String((e && e.message) || e) } : prev));
+          });
       };
       const applyQuote = (q) => {
         if (inputActions && typeof inputActions.insertQuote === 'function' && inputActions.insertQuote(q.text, q.summary)) {
@@ -1553,20 +1809,21 @@ window.__ModuleLoader__.load({
       if (!tree) return h('div', { style: { ...box, color: COLORS.dim } }, '加载日志中…');
 
       const projectMatches = (value) => !projF || (projF === '__none__' ? !value : (value || '') === projF);
+      const sessionMatches = (e) => scope !== 'self' || (!!tree.sessionRoot && e.session === tree.sessionRoot);
       const filteredDays = (tree.days || [])
         .map((d) => {
           const entries = entriesByDay && entriesByDay[d.date] ? entriesByDay[d.date] : [];
           return {
             ...d,
             entries: entries
-              .filter((e) => (!tierF || e.tier === tierF) && projectMatches(e.project))
+              .filter((e) => (!tierF || e.tier === tierF) && projectMatches(e.project) && sessionMatches(e))
               .sort((a, b) => b.num - a.num),
           };
         })
         .filter((d) => (entriesByDay === null ? true : d.entries.length > 0));
       daysRef.current = filteredDays;
       const visibleDays = filteredDays.slice(startDay, startDay + windowDays);
-      const visibleHits = (results || []).filter((hit) => (!tierF || hit.tier === tierF) && projectMatches(hit.project));
+      const visibleHits = (results || []).filter((hit) => (!tierF || hit.tier === tierF) && projectMatches(hit.project) && sessionMatches(hit));
 
       /** 右栏一个条目块：标题 + 逐行正文 + 链；全量数据没到时先占位。 */
       const entryBlock = (date, briefEntry) => {
@@ -1575,6 +1832,7 @@ window.__ModuleLoader__.load({
         const key = keyOf(date, e.num);
         const isActive = !!(active && active.date === date && active.num === e.num);
         const showBody = !!(full && bodyKeys.has(key));
+        const editableEntry = !!(tree.editAvailable && e.fmt === 'v3');
         // 没展开正文时先撑出估算高度，等 IntersectionObserver 把块换进视口再渲染。
         const estHeight = full
           ? (full.bodyLines || []).length * 25 + (full.itemLines || []).length * 25 + 16
@@ -1599,15 +1857,33 @@ window.__ModuleLoader__.load({
             e.time ? h('span', null, String(e.time)) : null,
             e.project ? h('span', null, e.project) : null,
             h(
-              'button',
-              {
-                type: 'button',
-                onClick: () => quoteWholeEntry(full),
-                disabled: !full,
-                title: full ? '把整条日志引用进输入框' : '正文还在加载',
-                style: { marginLeft: 'auto', flex: 'none', padding: '7px 14px', borderRadius: 8, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.label, fontSize: 14, fontWeight: 500, lineHeight: 1.4, fontFamily: 'inherit', cursor: full ? 'pointer' : 'default', opacity: full ? 1 : 0.45 },
-              },
-              '引用整条',
+              'div',
+              { style: { marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6, flex: 'none' } },
+              editableEntry
+                ? h('button', {
+                    type: 'button', disabled: !full, title: full ? '编辑标题、正文、子项、项目键' : '正文还在加载',
+                    onClick: () => openEditEntry(full, date, 'edit'),
+                    style: { padding: '5px 10px', borderRadius: 7, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.label, fontSize: 12, lineHeight: 1.4, fontFamily: 'inherit', cursor: full ? 'pointer' : 'default', opacity: full ? 1 : 0.4 },
+                  }, '编辑')
+                : null,
+              editableEntry
+                ? h('button', {
+                    type: 'button', disabled: !full, title: full ? '删除并自动补号、修复机器引用' : '正文还在加载',
+                    onClick: () => openEditEntry(full, date, 'delete'),
+                    style: { padding: '5px 10px', borderRadius: 7, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.danger, fontSize: 12, lineHeight: 1.4, fontFamily: 'inherit', cursor: full ? 'pointer' : 'default', opacity: full ? 1 : 0.4 },
+                  }, '删除')
+                : null,
+              h(
+                'button',
+                {
+                  type: 'button',
+                  onClick: () => quoteWholeEntry(full),
+                  disabled: !full,
+                  title: full ? '把整条日志引用进输入框' : '正文还在加载',
+                  style: { flex: 'none', padding: '5px 12px', borderRadius: 7, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.label, fontSize: 12, fontWeight: 500, lineHeight: 1.4, fontFamily: 'inherit', cursor: full ? 'pointer' : 'default', opacity: full ? 1 : 0.45 },
+                },
+                '引用整条',
+              ),
             ),
           ),
           h('div', { style: { fontFamily: ANNALS_FONT_SERIF, fontWeight: 400, marginBottom: 12, color: COLORS.label, fontSize: 30, lineHeight: 1.2, letterSpacing: '-0.4px' } }, e.title || ''),
@@ -1621,9 +1897,178 @@ window.__ModuleLoader__.load({
         );
       };
 
+      const changeScope = (next) => {
+        setScope(next);
+        if (q) doSearch(q, searchSort, next);
+      };
+      const tabDefs = [['log', '日志'], ['search', '检索'], ['overview', '概览']];
+      const scopeBtnStyle = (on) => ({
+        padding: '6px 11px', border: 'none', background: on ? COLORS.surfaceCard : 'transparent',
+        color: on ? COLORS.label : COLORS.dim, fontSize: 13, lineHeight: 1.4, fontFamily: 'inherit', cursor: 'pointer',
+      });
+      const topBar = h(
+        'div',
+        { 'data-annals-tabs': '', style: { flex: 'none', display: 'flex', alignItems: 'center', gap: 3, padding: '10px 18px', background: COLORS.canvas, borderBottom: '1px solid ' + COLORS.line, boxSizing: 'border-box' } },
+        tabDefs.map(([id, label]) => h(
+          'button',
+          { key: id, type: 'button', 'data-annals-tab': id, 'aria-pressed': tab === id, onClick: () => setTab(id),
+            style: { padding: '7px 14px', borderRadius: 8, border: '1px solid transparent', background: tab === id ? COLORS.surfaceCard : 'transparent', color: tab === id ? COLORS.label : COLORS.dim, fontSize: 14, fontWeight: tab === id ? 600 : 400, fontFamily: 'inherit', cursor: 'pointer' } },
+          label,
+        )),
+        h('div', { style: { marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 } },
+          tree.editAvailable && sid
+            ? h('button', { type: 'button', onClick: () => openCreateEntry(), title: '新建一条日志（只能追加到所选日期末尾）',
+                style: { padding: '6px 12px', borderRadius: 8, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.label, fontSize: 13, fontFamily: 'inherit', cursor: 'pointer' } }, '＋ 写日志')
+            : null,
+          tab !== 'overview'
+            ? h('div', { style: { display: 'inline-flex', border: '1px solid ' + COLORS.line, borderRadius: 8, overflow: 'hidden' } },
+                [['self', '本会话'], ['all', '全部']].map(([id, label]) => h(
+                  'button', { key: id, type: 'button', 'aria-pressed': scope === id, disabled: id === 'self' && !tree.sessionRoot, title: id === 'self' ? '只看当前会话及其子代理写下的日志' : '看全部会话的日志', onClick: () => changeScope(id), style: { ...scopeBtnStyle(scope === id), opacity: id === 'self' && !tree.sessionRoot ? 0.4 : 1, cursor: id === 'self' && !tree.sessionRoot ? 'default' : 'pointer' } }, label,
+                )),
+              )
+            : null,
+        ),
+      );
+      const miniChipStyle = (on) => ({ padding: '5px 9px', borderRadius: 7, border: '1px solid transparent', background: on ? COLORS.surfaceCard : 'transparent', color: on ? COLORS.label : COLORS.dim, fontSize: 12, lineHeight: 1.4, fontFamily: 'inherit', cursor: 'pointer' });
+      const searchInputStyle = { flex: 1, minWidth: 0, boxSizing: 'border-box', padding: '9px 11px', borderRadius: 8, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.label, fontSize: 13, lineHeight: 1.4, fontFamily: 'inherit', outline: 'none' };
+      const searchHits = visibleHits.map((hit) => {
+        const selected = selectedHit && selectedHit.date === hit.date && selectedHit.num === hit.num;
+        return h(
+          'div',
+          { key: hit.date + '#' + hit.num, 'data-annals-search-hit': hit.date + '#' + hit.num, onClick: () => openDetail(hit),
+            style: { padding: '9px 8px', borderRadius: 8, cursor: 'pointer', background: selected ? COLORS.surfaceCard : 'transparent', boxShadow: selected ? 'inset 3px 0 0 ' + COLORS.accent : 'none', marginBottom: 1 } },
+          h('div', { style: { display: 'flex', alignItems: 'baseline', gap: 7, minWidth: 0 } },
+            h('span', { style: badgeStyle }, hit.tier || '?'),
+            h('span', { style: rowTitleStyle }, hit.title || ''),
+          ),
+          h('div', { style: { color: COLORS.dim, fontSize: 12, lineHeight: 1.5, marginTop: 3, paddingLeft: 30 } }, hit.date + ' · 第 ' + hit.num + ' 条' + (hit.session ? ' · 有会话' : '')),
+          hit.snippet ? h('div', { style: { color: COLORS.body, fontSize: 12, lineHeight: 1.55, marginTop: 4, paddingLeft: 30, wordBreak: 'break-word' } }, hit.snippet) : null,
+        );
+      });
+      const detailSection = (() => {
+        if (!selectedHit) return h('div', { style: { padding: '44px 40px', color: COLORS.dim, fontSize: 14 } }, '从左侧选一条日志查看全文。');
+        if (detailLoading) return h('div', { style: { padding: '44px 40px', color: COLORS.dim, fontSize: 14 } }, '正文加载中…');
+        if (detailErr) return h('div', { style: { padding: '44px 40px', color: COLORS.danger, fontSize: 14 } }, '读取失败：' + detailErr);
+        if (!detail) return h('div', { style: { padding: '44px 40px', color: COLORS.dim, fontSize: 14 } }, '等待正文…');
+        return h(
+          'div',
+          { 'data-annals-search-detail': '', style: { padding: '28px 38px 52px', maxWidth: 1040 } },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 9, color: COLORS.dim, fontSize: 13, marginBottom: 12 } },
+            h('span', { style: badgeStyle }, detail.tier || '?'),
+            h('span', null, String(detail.date) + ' · 第 ' + detail.num + ' 条' + (detail.time ? ' · ' + detail.time : '')),
+            detail.project ? h('span', null, detail.project) : null,
+            h('div', { style: { marginLeft: 'auto', display: 'flex', gap: 6 } },
+              tree.editAvailable && detail.fmt === 'v3' ? h('button', { type: 'button', onClick: () => openEditEntry(detail, detail.date, 'edit'), style: { padding: '5px 10px', borderRadius: 7, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.label, fontSize: 12, fontFamily: 'inherit', cursor: 'pointer' } }, '编辑') : null,
+              tree.editAvailable && detail.fmt === 'v3' ? h('button', { type: 'button', onClick: () => openEditEntry(detail, detail.date, 'delete'), style: { padding: '5px 10px', borderRadius: 7, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.danger, fontSize: 12, fontFamily: 'inherit', cursor: 'pointer' } }, '删除') : null,
+              h('button', { type: 'button', onClick: () => quoteWholeEntry(detail), style: { padding: '5px 12px', borderRadius: 7, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.label, fontSize: 12, fontFamily: 'inherit', cursor: 'pointer' } }, '引用整条'),
+            ),
+          ),
+          h('div', { style: { fontFamily: ANNALS_FONT_SERIF, fontWeight: 400, marginBottom: 14, color: COLORS.label, fontSize: 30, lineHeight: 1.2, letterSpacing: '-0.4px' } }, detail.title || ''),
+          renderDetailLines(detail),
+          linksBlock(detail),
+        );
+      })();
+      const searchPane = h(
+        'div',
+        { 'data-annals-search': '', style: { display: tab === 'search' ? 'flex' : 'none', flex: 1, minHeight: 0, overflow: 'hidden' } },
+        h('div', { style: { width: 400, flex: '0 0 400px', borderRight: '1px solid ' + COLORS.line, background: COLORS.surfaceSoft, display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, boxSizing: 'border-box' } },
+          h('div', { style: { flex: 'none', padding: '16px 14px 12px', borderBottom: '1px solid ' + COLORS.lineSoft } },
+            h('div', { style: { display: 'flex', gap: 6 } },
+              h('input', { value: searchText, placeholder: '搜日志…  "短语" -排除 A OR B', onChange: (ev) => setSearchText(ev.currentTarget.value), onKeyDown: (ev) => { if (ev.key === 'Enter') doSearch(ev.currentTarget.value, searchSort, scope); }, style: searchInputStyle }),
+              h('button', { type: 'button', onClick: () => doSearch(searchText, searchSort, scope), style: { flex: 'none', padding: '8px 13px', borderRadius: 8, border: 'none', background: COLORS.accent, color: COLORS.onAccent, fontSize: 13, fontFamily: 'inherit', cursor: 'pointer' } }, '检索'),
+            ),
+            h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 9, flexWrap: 'wrap' } },
+              ['', 'A', 'B', 'C'].map((t) => h('button', { key: 'st' + t, type: 'button', onClick: () => setTierF(t), style: miniChipStyle(tierF === t) }, t === '' ? '全档' : t)),
+              h('select', { value: searchSort, onChange: (ev) => { const v = ev.currentTarget.value; setSearchSort(v); if (q) doSearch(q, v, scope); }, title: '排序方式', style: { marginLeft: 'auto', padding: '5px 7px', borderRadius: 7, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.dim, fontSize: 12, fontFamily: 'inherit' } },
+                h('option', { value: 'relevance' }, '相关度'), h('option', { value: 'date' }, '时间'), h('option', { value: 'length' }, '长度'),
+              ),
+            ),
+            h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 7, flexWrap: 'wrap' } },
+              tree.projects && tree.projects.length
+                ? h('select', { value: projF, onChange: (ev) => setProjF(ev.currentTarget.value), title: '按项目筛选', style: { padding: '5px 7px', borderRadius: 7, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.dim, fontSize: 12, fontFamily: 'inherit' } },
+                    h('option', { value: '' }, '全部项目'), tree.projects.map((p) => { const value = p.key || '__none__'; return h('option', { key: value, value }, (p.key || '（无项目）') + ' (' + p.count + ')'); }),
+                  )
+                : null,
+              h('span', { style: { fontSize: 12, color: COLORS.dim } },
+                q
+                  ? (searchBusy ? '检索中…' : searchErr ? '检索失败' : '命中 ' + searchTotal + ' 条' + (visibleHits.length !== searchTotal ? ' · 筛选后 ' + visibleHits.length + ' 条' : '') + (searchTruncated ? ' · 只显示前 100 条' : ''))
+                  : '支持 "短语"、-排除、OR。',
+              ),
+            ),
+          ),
+          h('div', { style: { flex: 1, minHeight: 0, overflowY: 'auto', padding: '4px 10px 14px' } },
+            searchErr ? h('div', { style: { color: COLORS.danger, fontSize: 13, padding: '10px 6px' } }, searchErr) : null,
+            q
+              ? results === null || searchBusy
+                ? h('div', { style: { color: COLORS.dim, fontSize: 13, padding: '10px 6px' } }, searchBusy ? '检索中…' : '未检索')
+                : visibleHits.length === 0
+                  ? h('div', { style: { color: COLORS.dim, fontSize: 13, padding: '10px 6px' } }, '没有匹配的日志')
+                  : searchHits
+              : h('div', { style: { color: COLORS.dim, fontSize: 13, padding: '10px 6px', lineHeight: 1.7 } }, '输入关键词后回车。引号包住是精确短语；-词 排除；A OR B 任一命中；其余词都要命中。'),
+          ),
+        ),
+        h('div', { style: { flex: 1, minWidth: 0, minHeight: 0, overflow: 'auto', background: COLORS.canvas } }, detailSection),
+      );
+      const editorInputStyle = { width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 8, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.label, fontSize: 14, lineHeight: 1.5, fontFamily: 'inherit', outline: 'none' };
+      const editorFieldLabel = { display: 'block', marginBottom: 5, color: COLORS.dim, fontSize: 12 };
+      const editorModal = editor
+        ? h(
+            'div',
+            { style: { position: 'absolute', inset: 0, zIndex: 30, background: 'rgba(0,0,0,.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, boxSizing: 'border-box' } },
+            h(
+              'div',
+              { role: 'dialog', 'aria-modal': 'true', style: { width: 680, maxWidth: '100%', maxHeight: '100%', overflow: 'auto', boxSizing: 'border-box', padding: 22, borderRadius: 12, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.label, boxShadow: '0 12px 38px rgba(0,0,0,.4)', fontFamily: ANNALS_FONT_SANS } },
+              h('div', { style: { fontSize: 21, fontFamily: ANNALS_FONT_SERIF } }, editor.mode === 'create' ? '新建日志' : editor.mode === 'edit' ? '编辑日志' : '删除日志'),
+              h('div', { style: { color: COLORS.dim, fontSize: 12, lineHeight: 1.65, marginTop: 5, marginBottom: 14 } },
+                editor.mode === 'create' ? '追加到所选日期的末尾，不插入到中间；时间、档位、锚点由系统管理，提交后自动跑生成器校验并提交日志仓。'
+                  : editor.mode === 'edit' ? '只改标题、正文、子项、项目键；写入时刻、档位、id、引用由系统管理。' + (editor.date + ' · 第 ' + editor.num + ' 条')
+                    : '删除后当天后面的条目自动补号，id / ref / supersedes 会自动修复；正文里手写的「第 N 条」不会改。' + (editor.date + ' · 第 ' + editor.num + ' 条'),
+              ),
+              editor.mode === 'delete'
+                ? h('div', { style: { padding: '12px 14px', borderRadius: 8, background: COLORS.surfaceSoft, fontSize: 14, lineHeight: 1.6 } }, editor.title || '（无标题）')
+                : h('div', null,
+                    editor.mode === 'create'
+                      ? h('div', { style: { marginBottom: 12 } },
+                          h('label', { style: editorFieldLabel }, '日期（YYYY-MM-DD）'),
+                          h('input', { type: 'date', value: editor.date, onChange: (ev) => setEditor((prev) => ({ ...prev, date: ev.currentTarget.value, error: '' })), style: editorInputStyle }),
+                        )
+                      : null,
+                    h('div', { style: { marginBottom: 12 } },
+                      h('label', { style: editorFieldLabel }, '标题'),
+                      h('input', { value: editor.title, onChange: (ev) => setEditor((prev) => ({ ...prev, title: ev.currentTarget.value, error: '' })), style: editorInputStyle }),
+                    ),
+                    h('div', { style: { marginBottom: 12 } },
+                      h('label', { style: editorFieldLabel }, '正文（每行一段）'),
+                      h('textarea', { value: editor.body, onChange: (ev) => setEditor((prev) => ({ ...prev, body: ev.currentTarget.value, error: '' })), style: { ...editorInputStyle, minHeight: 170, resize: 'vertical' } }),
+                    ),
+                    h('div', { style: { marginBottom: 12 } },
+                      h('label', { style: editorFieldLabel }, '子项（每行一个，不含 - 前缀；可留空）'),
+                      h('textarea', { value: editor.items, onChange: (ev) => setEditor((prev) => ({ ...prev, items: ev.currentTarget.value, error: '' })), style: { ...editorInputStyle, minHeight: 88, resize: 'vertical' } }),
+                    ),
+                    h('div', { style: { marginBottom: 12 } },
+                      h('label', { style: editorFieldLabel }, '项目键（可留空）'),
+                      h('input', { value: editor.project, onChange: (ev) => setEditor((prev) => ({ ...prev, project: ev.currentTarget.value, error: '' })), style: editorInputStyle }),
+                    ),
+                  ),
+              editor.error ? h('div', { style: { color: COLORS.danger, fontSize: 13, lineHeight: 1.6, marginTop: 8, wordBreak: 'break-word' } }, editor.error) : null,
+              h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 18 } },
+                h('button', { type: 'button', disabled: editor.busy, onClick: () => setEditor(null), style: { padding: '8px 16px', borderRadius: 8, border: '1px solid ' + COLORS.line, background: 'transparent', color: COLORS.label, fontSize: 13, fontFamily: 'inherit', cursor: editor.busy ? 'default' : 'pointer' } }, '取消'),
+                h('button', { type: 'button', disabled: editor.busy, onClick: saveEditor, style: { padding: '8px 16px', borderRadius: 8, border: 'none', background: editor.mode === 'delete' ? COLORS.danger : COLORS.accent, color: COLORS.onAccent, fontSize: 13, fontFamily: 'inherit', cursor: editor.busy ? 'default' : 'pointer', opacity: editor.busy ? 0.6 : 1 } }, editor.busy ? '处理中…' : editor.mode === 'delete' ? '确认删除' : editor.mode === 'create' ? '新建' : '保存'),
+              ),
+            ),
+          )
+        : null;
+      const overviewPane = tab === 'overview'
+        ? h(AnnalsOverview, { c: COLORS, version: tree.version, sessionId: sid })
+        : null;
+
       return h(
         'div',
-        { 'data-annals-view': '', 'data-annals-theme': colorScheme, ref: rootRef, style: { position: 'relative', display: 'flex', height: viewH || '100%', minHeight: 0, overflow: 'hidden', isolation: 'isolate', background: COLORS.canvas, color: COLORS.label, fontFamily: ANNALS_FONT_SANS, colorScheme } },
+        { 'data-annals-view': '', 'data-annals-theme': colorScheme, ref: rootRef, style: { position: 'relative', display: 'flex', flexDirection: 'column', height: viewH || '100%', minHeight: 0, overflow: 'hidden', isolation: 'isolate', background: COLORS.canvas, color: COLORS.label, fontFamily: ANNALS_FONT_SANS, colorScheme } },
+        topBar,
+        h(
+          'div',
+          { 'data-annals-log-pane': '', style: { display: tab === 'log' ? 'flex' : 'none', flex: 1, minHeight: 0, overflow: 'hidden' } },
         h(
           'div',
           {
@@ -1644,10 +2089,10 @@ window.__ModuleLoader__.load({
             { style: { flex: 'none', padding: '18px 16px 14px', borderBottom: '1px solid ' + COLORS.lineSoft } },
             h('input', {
               value: searchText,
-              placeholder: '搜索日志…（回车）',
+              placeholder: '搜索日志…（回车去检索页）',
               onChange: (ev) => setSearchText(ev.currentTarget.value),
               onKeyDown: (ev) => {
-                if (ev.key === 'Enter') doSearch(ev.currentTarget.value);
+                if (ev.key === 'Enter') { doSearch(ev.currentTarget.value); setTab('search'); }
               },
               style: { width: '100%', boxSizing: 'border-box', padding: '10px 14px', borderRadius: 8, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.label, fontSize: 14, lineHeight: 1.4, outline: 'none' },
             }),
@@ -1686,10 +2131,10 @@ window.__ModuleLoader__.load({
               },
               style: { flex: 1, minHeight: 0, overflowY: 'auto', padding: '2px 12px 12px' },
             },
-            q
+            false
               ? h('div', { style: { fontWeight: 600, margin: '10px 4px 8px', color: COLORS.label, fontSize: 12 } }, '搜索「' + q + '」' + (results ? ' · ' + visibleHits.length + ' 条' : ''))
               : null,
-            q
+            false
               ? results === null
                 ? h('div', { style: { color: COLORS.dim, fontSize: 13, padding: '4px 8px' } }, '搜索中…')
                 : visibleHits.map((hit) =>
@@ -1785,7 +2230,10 @@ window.__ModuleLoader__.load({
                   : '继续下滑加载更早的日志',
           ),
         ),
-        quotePos
+        ),
+        searchPane,
+        overviewPane,
+        tab === 'log' && quotePos
           ? h(
               'button',
               {
@@ -1835,6 +2283,7 @@ window.__ModuleLoader__.load({
               notice,
             )
           : null,
+        editorModal,
       );
     }
 

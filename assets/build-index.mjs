@@ -315,7 +315,7 @@ const WARN_V3 = [
   { code: 'W04', scope: 'v3', name: '非 UTF-8 字节', fix: '转成 UTF-8 重新保存', test: /含无法解码的字节/ },
   { code: 'W05', scope: 'v3', name: '项目键不在词表', fix: '按新键放行；如需归并见 _项目词表.md', test: /不在当前词表/ },
   { code: 'W06', scope: 'v3', name: 'id 形状', fix: 'id 用 6-16 位小写十六进制', test: /形状不合法（应为 6-16/ },
-  { code: 'W07', scope: 'v3', name: '未知方括号字段', fix: '已知 time/tier/project/id/fmt/ref/supersedes，拼错的改对或删', test: /未知方括号字段/ },
+  { code: 'W07', scope: 'v3', name: '未知方括号字段', fix: '已知 time/tier/project/session/id/fmt/ref/supersedes，拼错的改对或删', test: /未知方括号字段/ },
   { code: 'W08', scope: 'v3', name: '编号重复', fix: '编号按 1、2、3 连续', test: /重复（上一条也是/ },
   { code: 'W09', scope: 'v3', name: '编号倒序', fix: '编号往后排', test: /比上一条 .* 小（这里应是/ },
   { code: 'W10', scope: 'v3', name: '编号跳号', fix: '补上或让编号连续', test: /跳到/ },
