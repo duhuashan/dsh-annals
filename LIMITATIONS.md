@@ -118,7 +118,7 @@
 **代价与盲区**：
 
 1. 只观察当前进程解析到的 home/profile，其他隔离 home、其他 profile、另一个 Windows 用户、启动器数据目录都不在范围；`envChanged=true` 只代表当前实例这份白名单里真的变了。
-2. 文件布局绑定当前 DSH 0.3.0-rc.4 的 profile 清单结构；升级 DSH 若改目录/依赖写法，需要维护 `ENV_PROFILE_FILES` 或发现逻辑，否则会漏。无官方保留的 `local-plugins` 假设。
+2. 文件布局绑定当前实测的 DSH 0.3 / 0.4 的 profile 清单结构；升级 DSH 若改目录/依赖写法，需要维护 `ENV_PROFILE_FILES` 或发现逻辑，否则会漏。无官方保留的 `local-plugins` 假设。
 3. 每棵源码树最多 5000 个文件、最多发现 64 个本地目录；超限或读不了的树整棵标 `unreliable` 并整棵不比较（不会拿半张表说变了），因此大插件仓/超大目录会漏，避免整盘遍历。
 4. 只看轮首到轮尾之间的磁盘变化：轮中后才加载插件没有轮首基准；纯内存设置未落盘、外部服务状态、同一 mtime/size 的原样重写不算；`node_modules` 内手改、symlink 指向目标的变化不保证捕获。装/卸插件通常命中 `package.json`/`pnpm-lock.yaml`，改 `link:` 本地源码命中源码树，这两类主场景有专门离线用例。
 5. 环境快照与路径戳不并入 `changedByFiles`；同一轮只发一条提醒。若用户只开了 `supplement` 关了 `envReminder`，不拍环境快照也不提示。`enabled` 为假时整条链路不注册。

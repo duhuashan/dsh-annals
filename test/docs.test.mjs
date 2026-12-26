@@ -124,6 +124,10 @@ test('文档与实现一致：资产刷新有备份、兼容范围与依赖安�
   assert.ok(!/没有 commit lock 文件/.test(M), 'README 仍说没有 lockfile（仓库有 pnpm-lock.yaml）');
   assert.ok(!/六套测试|显式列出六个文件/.test(A), 'ARCHITECTURE 仍写旧的六套测试/六个文件');
   assert.match(M, /engines\.dsh/, 'README 应说明 package.json 的 engines.dsh 兼容范围');
+  const wantedRange = '>=0.3.0-alpha.1 <=0.4.0-rc.1';
+  const pkg = JSON.parse(read('package.json'));
+  assert.equal(pkg.engines?.dsh, wantedRange, 'engines.dsh 应只覆盖已发布的 0.3 到 0.4.0-rc.1');
+  assert.ok(M.includes('`' + wantedRange + '`'), 'README 的兼容范围应与 package.json 一致');
 });
 
 test('忽略清单只写现行语义：没有已删除的 dismiss，也不承诺永久不提醒', () => {

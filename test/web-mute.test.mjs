@@ -7,6 +7,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { installWebApi } from '../lib/web/api.js';
+import {
+  collectWorkspaceDirectories,
+  resolveWorkspaceForSession,
+  workspaceMainDirectory,
+} from '../lib/core/apply.js';
 import { readSessionMutes } from '../lib/core/session-mutes.js';
 
 function mount(root, overrides = {}) {
@@ -119,4 +124,85 @@ test('/annals/api/mute：损坏状态仍可 GET，但 POST 如实返回 500 且�
   assert.equal(r.code, 500);
   assert.match(r.json.error, /状态文件损坏/);
   assert.equal(readFileSync(file, 'utf8'), '{broken', '损坏文件不得被覆盖');
+});
+
+test('workspaceMainDirectory：0.4 走 mainDirectory，0.3 回退 path，读取异常不冒出', () => {
+  let asked = null;
+  const reg04 = {
+    environments: {
+      mainDirectory(id) {
+        asked = id;
+        return 'D:\\ws-new';
+      },
+    },
+  };
+  assert.equal(workspaceMainDirectory(reg04, { defaultEnvironmentId: 'env-1' }), 'D:\\ws-new');
+  assert.equal(asked, 'env-1');
+  assert.equal(workspaceMainDirectory({}, { path: 'D:\\ws-old' }), 'D:\\ws-old');
+
+  const broken = {
+    environments: {
+      mainDirectory() {
+        throw new Error('bad env');
+      },
+    },
+  };
+  assert.equal(
+    workspaceMainDirectory(broken, { defaultEnvironmentId: 'env-1', path: 'D:\\ws-fallback' }),
+    'D:\\ws-fallback',
+  );
+  assert.equal(workspaceMainDirectory(broken, { defaultEnvironmentId: 'env-1' }), '');
+});
+
+test('工作区目录解析：0.4 无 Workspace.path 也能按 session / 候选列表找回来', () => {
+  const reg04 = {
+    environments: {
+      mainDirectory(id) {
+        return id === 'env-ok' ? 'D:\\ws-ok' : '';
+      },
+    },
+    list() {
+      return [
+        { defaultEnvironmentId: 'env-bad', sessionIds: ['s-bad'] },
+        { defaultEnvironmentId: 'env-ok', sessionIds: ['s-ok'] },
+      ];
+    },
+  };
+  const ctx = {
+    get(name) {
+      if (name === 'workspaceRegistry') return reg04;
+      if (name === 'agents') {
+        return {
+          get(sid) {
+            return sid === 's-live' ? { session: { id: sid } } : undefined;
+          },
+        };
+      }
+      return undefined;
+    },
+    workingDirectory: {
+      get() {
+        return 'D:\\ws-live';
+      },
+      defaultDirectory: 'D:\\default',
+    },
+  };
+  assert.equal(resolveWorkspaceForSession(ctx, 's-live'), 'D:\\ws-live');
+  assert.equal(resolveWorkspaceForSession(ctx, 's-ok'), 'D:\\ws-ok');
+  assert.equal(resolveWorkspaceForSession(ctx, 's-bad'), undefined);
+  assert.deepEqual(collectWorkspaceDirectories(ctx, ctx.workingDirectory, 'D:\\proc'), [
+    'D:\\ws-ok',
+    'D:\\default',
+    'D:\\proc',
+  ]);
+
+  const reg03 = { list: () => [{ path: 'D:\\ws-03', sessionIds: ['s-03'] }] };
+  const ctx03 = {
+    get(name) {
+      return name === 'workspaceRegistry' ? reg03 : undefined;
+    },
+    workingDirectory: {},
+  };
+  assert.equal(resolveWorkspaceForSession(ctx03, 's-03'), 'D:\\ws-03');
+  assert.deepEqual(collectWorkspaceDirectories(ctx03, {}, 'D:\\proc'), ['D:\\ws-03', 'D:\\proc']);
 });

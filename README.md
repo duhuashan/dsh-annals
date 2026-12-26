@@ -47,7 +47,7 @@ AI 开一个新会话，之前的事一件不剩。上一轮定下的方案、�
 dsh plugin --profile web add C:\path\to\dsh-annals-0.11.0.tgz
 ```
 
-装完重启 DSH 生效。兼容范围是 DSH `^0.3.0-rc.4`（见 `package.json` 的 `engines.dsh`）；当前只在 Windows 上验证。
+装完重启 DSH 生效。兼容范围是 DSH `>=0.3.0-alpha.1 <=0.4.0-rc.1`（见 `package.json` 的 `engines.dsh`）：覆盖已发布的 0.3 系列和 0.4 的 alpha / rc.1，不含 0.2，也不放行尚未验证的 0.4.0 正式版或 0.5；当前只在 Windows 上验证。
 
 开发时可以从源码目录链进去（依赖不会自动装，需自备 `@deepseek-ai/schemastery`）：
 
