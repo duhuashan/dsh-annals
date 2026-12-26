@@ -1,7 +1,7 @@
 // 界面检索（旧看板语法）+ /annals/api/search 的会话过滤与排序。
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { installWebApi } from '../lib/web/api.js';
@@ -135,4 +135,10 @@ test('/annals/api/search：scope=self 只看根会话及其子代理；briefs �
   const ov = JSON.parse((await get(handler, '/annals/api/overview?session=s-root')).body);
   assert.equal(ov.totalEntries, 2);
   assert.equal(ov.daily.length, 1);
+});
+
+test('编辑器 onChange 不把 ev.currentTarget 留到 state updater 里读', () => {
+  const src = readFileSync(new URL('../client/client.js', import.meta.url), 'utf8');
+  const bad = src.split('\n').filter((line) => /setEditor\(\(prev\)\s*=>/.test(line) && /currentTarget/.test(line));
+  assert.deepEqual(bad, [], 'React 事件池释放后 currentTarget 为 null，会让整个 annals 视图崩掉');
 });

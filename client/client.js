@@ -2011,6 +2011,11 @@ window.__ModuleLoader__.load({
       );
       const editorInputStyle = { width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 8, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.label, fontSize: 14, lineHeight: 1.5, fontFamily: 'inherit', outline: 'none' };
       const editorFieldLabel = { display: 'block', marginBottom: 5, color: COLORS.dim, fontSize: 12 };
+      // React 可能在事件处理返回后才执行 updater；先把值读出来，不能把 ev.currentTarget 留到 updater 里。
+      const onEditorField = (key) => (ev) => {
+        const value = ev.currentTarget.value;
+        setEditor((prev) => (prev ? { ...prev, [key]: value, error: '' } : prev));
+      };
       const editorModal = editor
         ? h(
             'div',
@@ -2030,24 +2035,24 @@ window.__ModuleLoader__.load({
                     editor.mode === 'create'
                       ? h('div', { style: { marginBottom: 12 } },
                           h('label', { style: editorFieldLabel }, '日期（YYYY-MM-DD）'),
-                          h('input', { type: 'date', value: editor.date, onChange: (ev) => setEditor((prev) => ({ ...prev, date: ev.currentTarget.value, error: '' })), style: editorInputStyle }),
+                          h('input', { type: 'date', value: editor.date, onChange: onEditorField('date'), style: editorInputStyle }),
                         )
                       : null,
                     h('div', { style: { marginBottom: 12 } },
                       h('label', { style: editorFieldLabel }, '标题'),
-                      h('input', { value: editor.title, onChange: (ev) => setEditor((prev) => ({ ...prev, title: ev.currentTarget.value, error: '' })), style: editorInputStyle }),
+                      h('input', { value: editor.title, onChange: onEditorField('title'), style: editorInputStyle }),
                     ),
                     h('div', { style: { marginBottom: 12 } },
                       h('label', { style: editorFieldLabel }, '正文（每行一段）'),
-                      h('textarea', { value: editor.body, onChange: (ev) => setEditor((prev) => ({ ...prev, body: ev.currentTarget.value, error: '' })), style: { ...editorInputStyle, minHeight: 170, resize: 'vertical' } }),
+                      h('textarea', { value: editor.body, onChange: onEditorField('body'), style: { ...editorInputStyle, minHeight: 170, resize: 'vertical' } }),
                     ),
                     h('div', { style: { marginBottom: 12 } },
                       h('label', { style: editorFieldLabel }, '子项（每行一个，不含 - 前缀；可留空）'),
-                      h('textarea', { value: editor.items, onChange: (ev) => setEditor((prev) => ({ ...prev, items: ev.currentTarget.value, error: '' })), style: { ...editorInputStyle, minHeight: 88, resize: 'vertical' } }),
+                      h('textarea', { value: editor.items, onChange: onEditorField('items'), style: { ...editorInputStyle, minHeight: 88, resize: 'vertical' } }),
                     ),
                     h('div', { style: { marginBottom: 12 } },
                       h('label', { style: editorFieldLabel }, '项目键（可留空）'),
-                      h('input', { value: editor.project, onChange: (ev) => setEditor((prev) => ({ ...prev, project: ev.currentTarget.value, error: '' })), style: editorInputStyle }),
+                      h('input', { value: editor.project, onChange: onEditorField('project'), style: editorInputStyle }),
                     ),
                   ),
               editor.error ? h('div', { style: { color: COLORS.danger, fontSize: 13, lineHeight: 1.6, marginTop: 8, wordBreak: 'break-word' } }, editor.error) : null,
