@@ -547,9 +547,9 @@ export function readFlag(config, field, fallback = true) {
 - `GET /annals/api/tree`、`day`、`stream`、`briefs`：日期表、单日条目、逐行正文流与日程摘要；条目带 `session` 和 `fmt`。`briefs` 另带 `sessionRoot`、`editAvailable`、`writeAvailable`，客户端据此显示「本会话」、编辑按钮和「＋ 写日志」。
 - `GET /annals/api/search?q=&sort=&limit=&scope=`：调用 `query.js` 的 `searchView`（给界面用的解析式全文检索，不走给模型用的 `annals_query` IDF 阈值）；`scope=self` 只保留根会话及其子代理的条目。
 - `GET /annals/api/overview`：调用 `stats.js` 的 `buildOverview`，统计条数 / 字数、最近 7 天、趋势、长度分布与标记统计。
-- `POST /annals/api/entry`（JSON `{ action, session, ... }`）：`create` 走 `writeLogEntry`（允许历史缺文件日期与多行正文），`update` / `delete` 走 `authoring.js`。路由不接受客户端传 cwd，仍按 session 解析工作区；`editAvailable` 为假时返回 409。
+- `POST /annals/api/entry`（JSON `{ action, session, ... }`）：`create` 走 `writeLogEntry`（允许历史缺文件日期与多行正文），`update` / `delete` 走 `authoring.js`；删除当天唯一一条时还需 `deleteWholeDay: true`。路由不接受客户端传 cwd，仍按 session 解析工作区；`editAvailable` 为假时返回 409。
 
-界面新建只在所选日期末尾追加，不中插。更新/删除只支持 v3 条目，只能改**标题、正文、子项、项目键**；写入时刻、档位、id、ref/supersedes 归系统。`updateDayText` / `deleteDayText` 重建当天文本后，`updateLogEntry` / `deleteLogEntry` 调 `runShell` 跑生成器，由它统一重算被删条目的 id、修复 `ref` / `supersedes` 并给后续条目补号；正文中手写的「第 N 条」不动，也不弹确认框。生成器非 0 时回滚当天文本；成功后走 `commitLogChanges`，可撤销历史在日志仓 git 里。
+界面新建只在所选日期末尾追加，不中插。更新/删除只支持 v3 条目，只能改**标题、正文、子项、项目键**；写入时刻、档位、id、ref/supersedes 归系统。`updateDayText` / `deleteDayText` 重建当天文本后，`updateLogEntry` / `deleteLogEntry` 调 `runShell` 跑生成器，由它统一重算被删条目的 id、修复 `ref` / `supersedes` 并给后续条目补号；正文中手写的「第 N 条」不动，普通条目不弹确认框。**删除当天最后一条**会连续确认两次，确认后 `deleteLogEntry` 以 `deleteWholeDay: true` 调 `ctx.fs.deleteFile` 移除整份当天日志文件（不会留下空文件）；生成器非 0 时把原文写回；成功后走 `commitLogChanges`，可撤销历史在日志仓 git 里。
 
 会话归属：新条目的 `[session=]` 由 `impl.js` 的 `rootSessionIdOf` 生成；它沿 `header.origin === 'subagent'` 的 `parentSession` 追到根会话。子代理写日志时记在根会话名下；升级前的旧条目没有该字段，界面显示为未归属，只在「全部」里出现。
 

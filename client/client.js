@@ -1505,15 +1505,20 @@ window.__ModuleLoader__.load({
           flash('界面编辑当前不可用');
           return;
         }
+        const entryDate = date || entry.date;
+        const dayInfo = (tree.days || []).find((x) => x.date === entryDate);
+        const deleteWholeDay = mode === 'delete' && !!dayInfo && dayInfo.count === 1;
         setEditor({
           mode: mode || 'edit',
-          date: date || entry.date,
+          date: entryDate,
           num: entry.num,
           expectedId: entry.id || '',
           title: entry.title || '',
           body: (entry.body || []).map((line) => String(line).trim()).filter(Boolean).join('\n'),
           items: (entry.items || []).map((line) => String(line).replace(/^\s*-\s?/, '').trim()).filter(Boolean).join('\n'),
           project: entry.project || '',
+          deleteWholeDay,
+          confirmDeleteDay: false,
           error: '',
           busy: false,
         });
@@ -1526,7 +1531,7 @@ window.__ModuleLoader__.load({
         const d = new Date();
         const today = String(d.getFullYear()) + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
         const date = dateOpt || (active && active.date) || (tree.days && tree.days[0] && tree.days[0].date) || today;
-        setEditor({ mode: 'create', date, num: 0, expectedId: '', title: '', body: '', items: '', project: '', error: '', busy: false });
+        setEditor({ mode: 'create', date, num: 0, expectedId: '', title: '', body: '', items: '', project: '', deleteWholeDay: false, confirmDeleteDay: false, error: '', busy: false });
       };
       const saveEditor = () => {
         if (!editor || editor.busy) return;
@@ -1535,6 +1540,10 @@ window.__ModuleLoader__.load({
           return;
         }
         const cur = editor;
+        if (cur.mode === 'delete' && cur.deleteWholeDay && !cur.confirmDeleteDay) {
+          setEditor({ ...cur, confirmDeleteDay: true, error: '' });
+          return;
+        }
         setEditor({ ...cur, busy: true, error: '' });
         const items = String(cur.items || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
         const payload = { session: sid, date: cur.date };
@@ -1548,6 +1557,7 @@ window.__ModuleLoader__.load({
           payload.action = cur.mode === 'delete' ? 'delete' : 'update';
           payload.num = cur.num;
           payload.expectedId = cur.expectedId;
+          if (cur.mode === 'delete' && cur.deleteWholeDay) payload.deleteWholeDay = true;
           if (cur.mode === 'edit') {
             payload.title = cur.title;
             payload.body = cur.body;
@@ -1568,7 +1578,7 @@ window.__ModuleLoader__.load({
             setSelectedHit(null);
             setDataEpoch((x) => x + 1);
             if (q) doSearch(q, searchSort, scope);
-            flash(cur.mode === 'delete' ? '已删除，引用已自动修复' : cur.mode === 'create' ? '已新建日志' : '已保存修改');
+            flash(cur.mode === 'delete' ? (cur.deleteWholeDay ? '已删除当天唯一一条，日志文件已移除' : '已删除，引用已自动修复') : cur.mode === 'create' ? '已新建日志' : '已保存修改');
           })
           .catch((e) => {
             setEditor((prev) => (prev ? { ...prev, busy: false, error: String((e && e.message) || e) } : prev));
@@ -2023,11 +2033,15 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { role: 'dialog', 'aria-modal': 'true', style: { width: 680, maxWidth: '100%', maxHeight: '100%', overflow: 'auto', boxSizing: 'border-box', padding: 22, borderRadius: 12, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.label, boxShadow: '0 12px 38px rgba(0,0,0,.4)', fontFamily: ANNALS_FONT_SANS } },
-              h('div', { style: { fontSize: 21, fontFamily: ANNALS_FONT_SERIF } }, editor.mode === 'create' ? '新建日志' : editor.mode === 'edit' ? '编辑日志' : '删除日志'),
+              h('div', { style: { fontSize: 21, fontFamily: ANNALS_FONT_SERIF } }, editor.mode === 'create' ? '新建日志' : editor.mode === 'edit' ? '编辑日志' : editor.deleteWholeDay ? (editor.confirmDeleteDay ? '再次确认：删除整天日志' : '删除当天唯一一条') : '删除日志'),
               h('div', { style: { color: COLORS.dim, fontSize: 12, lineHeight: 1.65, marginTop: 5, marginBottom: 14 } },
                 editor.mode === 'create' ? '追加到所选日期的末尾，不插入到中间；时间、档位、锚点由系统管理，提交后自动跑生成器校验并提交日志仓。'
                   : editor.mode === 'edit' ? '只改标题、正文、子项、项目键；写入时刻、档位、id、引用由系统管理。' + (editor.date + ' · 第 ' + editor.num + ' 条')
-                    : '删除后当天后面的条目自动补号，id / ref / supersedes 会自动修复；正文里手写的「第 N 条」不会改。' + (editor.date + ' · 第 ' + editor.num + ' 条'),
+                    : editor.deleteWholeDay
+                      ? (editor.confirmDeleteDay
+                          ? '再次确认：当天只有这一条，确认后会删除当天整份日志文件（不是只删这一条）；历史仍可从日志仓的 git 里找回。' + (editor.date + ' · 第 ' + editor.num + ' 条')
+                          : '当天只有这一条。继续后会再确认一次；确认删除会移除当天整份日志文件，不是只删这一条。' + (editor.date + ' · 第 ' + editor.num + ' 条'))
+                      : '删除后当天后面的条目自动补号，id / ref / supersedes 会自动修复；正文里手写的「第 N 条」不会改。' + (editor.date + ' · 第 ' + editor.num + ' 条'),
               ),
               editor.mode === 'delete'
                 ? h('div', { style: { padding: '12px 14px', borderRadius: 8, background: COLORS.surfaceSoft, fontSize: 14, lineHeight: 1.6 } }, editor.title || '（无标题）')
@@ -2058,7 +2072,7 @@ window.__ModuleLoader__.load({
               editor.error ? h('div', { style: { color: COLORS.danger, fontSize: 13, lineHeight: 1.6, marginTop: 8, wordBreak: 'break-word' } }, editor.error) : null,
               h('div', { style: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 18 } },
                 h('button', { type: 'button', disabled: editor.busy, onClick: () => setEditor(null), style: { padding: '8px 16px', borderRadius: 8, border: '1px solid ' + COLORS.line, background: 'transparent', color: COLORS.label, fontSize: 13, fontFamily: 'inherit', cursor: editor.busy ? 'default' : 'pointer' } }, '取消'),
-                h('button', { type: 'button', disabled: editor.busy, onClick: saveEditor, style: { padding: '8px 16px', borderRadius: 8, border: 'none', background: editor.mode === 'delete' ? COLORS.danger : COLORS.accent, color: COLORS.onAccent, fontSize: 13, fontFamily: 'inherit', cursor: editor.busy ? 'default' : 'pointer', opacity: editor.busy ? 0.6 : 1 } }, editor.busy ? '处理中…' : editor.mode === 'delete' ? '确认删除' : editor.mode === 'create' ? '新建' : '保存'),
+                h('button', { type: 'button', disabled: editor.busy, onClick: saveEditor, style: { padding: '8px 16px', borderRadius: 8, border: 'none', background: editor.mode === 'delete' ? COLORS.danger : COLORS.accent, color: COLORS.onAccent, fontSize: 13, fontFamily: 'inherit', cursor: editor.busy ? 'default' : 'pointer', opacity: editor.busy ? 0.6 : 1 } }, editor.busy ? '处理中…' : editor.mode === 'delete' ? (editor.deleteWholeDay ? (editor.confirmDeleteDay ? '确认删除整个文件' : '继续') : '确认删除') : editor.mode === 'create' ? '新建' : '保存'),
               ),
             ),
           )

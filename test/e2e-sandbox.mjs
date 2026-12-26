@@ -255,6 +255,18 @@ check('created 清单不含 _文档架构.md', !created.includes('_文档架构.
   const createdPath = join(root, '日志', '2026-11', '2026-11-01.md');
   const createdEntries = parseLog(readFileSync(createdPath, 'utf8')).entries;
   check('writeLogEntry：allowCreateHistorical + allowMultilineBody 能新建历史文件', /已写入/.test(report) && createdEntries.length === 1 && createdEntries[0].body.length === 2);
+
+  let onlyErr = null;
+  try {
+    await deleteLogEntry(ctx, root, { id: 'e2e-session' }, { date: '2026-11-01', num: 1 });
+  } catch (error) {
+    onlyErr = error;
+  }
+  check('deleteLogEntry：当天唯一一条未确认时拒绝，文件仍在', /唯一一条|二次确认/.test(String(onlyErr?.message)) && existsSync(createdPath));
+  const deleteReport = await deleteLogEntry(ctx, root, { id: 'e2e-session' }, { date: '2026-11-01', num: 1, deleteWholeDay: true });
+  check('deleteLogEntry：二次确认删除唯一一条 → 移除整份当天日志文件', !existsSync(createdPath) && /已删除 2026-11-01 当天唯一一条/.test(deleteReport.report));
+  const indexAfterDelete = readFileSync(join(root, '日志', '_日志索引.md'), 'utf8');
+  check('deleteLogEntry：整天删除后索引不再含该条', !indexAfterDelete.includes('新建历史日期的一条'));
 }
 
 // ---------------------------------------------------------------------------
