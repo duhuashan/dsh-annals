@@ -2560,7 +2560,7 @@ test('isInsideWorkspace：路径判定，判不了的一律当成在里面', () 
   assert.equal(isInsideWorkspace(root, join(root, '..', 'other', 'x.md')), false, '.. 绕出去不算');
   assert.equal(isInsideWorkspace(root, join('E:', 'x.md')), false, '跨盘不算');
   assert.equal(
-    isInsideWorkspace(root, join('C:', 'Users', 'brilliant', '.dsh', 'local-plugins', 'dsh-annals', 'lib', 'index.js')),
+    isInsideWorkspace(root, join('C:', 'Users', 'tester', '.dsh', 'local-plugins', 'dsh-annals', 'lib', 'index.js')),
     false,
     '改插件本体不算改工作区',
   );
@@ -2848,10 +2848,10 @@ test('宿主自己在持续写的目录不进点名集合', () => {
   // 这些路径的共同点：DSH 自己每一步都在写，命令里点到它们不代表「我要写」。
   // 会话记录是最要命的一条 —— 解压它取证的那一轮，必然被判「改过文件」。
   const volatile = [
-    'C:\\Users\\brilliant\\.dsh\\sessions\\--D-AI-deepseek2--\\session.v4.jsonl.zstd',
-    'C:\\Users\\brilliant\\.dsh\\logs\\startup-2026-10-17.log',
-    'C:\\Users\\brilliant\\.dsh\\storages\\session-projection.json',
-    'C:\\Users\\brilliant\\.dsh\\attachments\\v1\\files\\ab\\abc.png',
+    'C:\\Users\\tester\\.dsh\\sessions\\--D-AI-deepseek2--\\session.v4.jsonl.zstd',
+    'C:\\Users\\tester\\.dsh\\logs\\startup-2026-10-17.log',
+    'C:\\Users\\tester\\.dsh\\storages\\session-projection.json',
+    'C:\\Users\\tester\\.dsh\\attachments\\v1\\files\\ab\\abc.png',
   ];
   for (const path of volatile) {
     assert.deepEqual(collectShellPaths(`Get-Content '${path}'`), [], path + ' 不该被点名');
@@ -2882,8 +2882,8 @@ test('宿主自己在持续写的目录不进点名集合', () => {
     '工作区外的具体文件仍要点名 —— 这是补盲区的唯一入口',
   );
   assert.deepEqual(
-    collectShellPaths(`Get-Content 'C:\\Users\\brilliant\\.dsh\\local-plugins\\dsh-annals\\lib\\index.js'`),
-    ['C:\\Users\\brilliant\\.dsh\\local-plugins\\dsh-annals\\lib\\index.js'],
+    collectShellPaths(`Get-Content 'C:\\Users\\tester\\.dsh\\local-plugins\\dsh-annals\\lib\\index.js'`),
+    ['C:\\Users\\tester\\.dsh\\local-plugins\\dsh-annals\\lib\\index.js'],
     '插件自己的源码不是宿主持续写的路径，不能顺手排除',
   );
 });

@@ -239,7 +239,7 @@ check('created 清单不含 _文档架构.md', !created.includes('_文档架构.
   check('updateLogEntry：标题/正文/子项/项目键一起改，v3 校验通过', parsed.length === 2 && parsed[1].title === '写入工具条目（界面改过）' && parsed[1].project === '测试项目' && parsed[1].items.length === 1 && parsed[1].body.length === 2, JSON.stringify(parsed.map((x) => x.title)));
   check('updateLogEntry：保留 session 与 v3 格式', text.includes('[session=e2e-session]') && text.includes('[fmt=v3]'));
 
-  await writeLogEntry(ctx, root, { id: 'e2e-session' }, { title: '第三条待补号', body: '待补号正文' });
+  await writeLogEntry(ctx, root, { id: 'e2e-session' }, { title: '第三条待补号', body: '待补号正文', time: '02:00:00' });
   await deleteLogEntry(ctx, root, { id: 'e2e-session' }, { date: today, num: 2 });
   const afterDelete = parseLog(readFileSync(logPath, 'utf8')).entries;
   check('deleteLogEntry：删掉第 2 条后当天后面的条目补号为 2', afterDelete.length === 2 && afterDelete[0].num === 1 && afterDelete[1].num === 2 && afterDelete[1].title === '第三条待补号');

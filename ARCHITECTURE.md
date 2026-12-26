@@ -155,7 +155,7 @@ return hasGen ? 'enabled' : 'undecided';
 
 它回答两个问题：这轮有没有该提醒的文件变化？这轮写日志了吗？
 
-0.11（未发布）起不再自己拍整区快照。基础层只认宿主的两条结构化事实：官方 `workspaceChanges` 摘要本轮 `total > 0`，以及本轮成功的 `present`。`supplement: true` 才打开高级补漏。
+0.11 起不再自己拍整区快照。基础层只认宿主的两条结构化事实：官方 `workspaceChanges` 摘要本轮 `total > 0`，以及本轮成功的 `present`。`supplement: true` 才打开高级补漏。
 
 ### 基础层（默认）
 
