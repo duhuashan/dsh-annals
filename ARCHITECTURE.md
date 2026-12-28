@@ -8,7 +8,7 @@
 dsh-annals/
 ├── lib/
 │   ├── index.js        · 薄入口 + barrel：inject/name/Config，re-export core/*
-│   ├── core/           · 叶子：paths/resources/prompts/messages/ids；机制与编排：impl（状态/写日志/工作区配置/忽略清单）、authoring（界面改删日志）、detection（路径提取/日志路径识别）、env-surface（当前实例环境文件快照）、apply（薄编排）
+│   ├── core/           · 叶子：paths/resources/prompts/messages/ids；机制与编排：impl（状态/写日志/工作区配置/忽略清单）、authoring（界面改删日志）、memo（备忘录文件读写与单文件提交）、detection（路径提取/日志路径识别）、env-surface（当前实例环境文件快照）、apply（薄编排）
 │   ├── tools/          · 五个工具各一文件：init/query/links/write/ignore
 │   ├── events/         · 每个事件监听一文件：agent-created/session-events/path-observer/probe-miss/reminder/dispose
 │   ├── query.js        · 检索算法，纯函数、不碰 ctx、可单测
@@ -21,7 +21,7 @@ dsh-annals/
 │   ├── annals-migrate.mjs     · 布局迁移的 CLI 包装
 │   └── apply-project-keys.mjs · 项目键一次性回填
 ├── client/
-│   └── client.js       · 设置面板的「annals设置」页（日志设置/人设两个 tab）+ 会话里的 annals 日志视图（日志/检索/概览）
+│   └── client.js       · 设置面板的「annals设置」页（日志设置/人设两个 tab）+ 会话里的 annals 日志视图（日志/检索/概览，开启后多一个备忘录）
 ├── assets/
 │   ├── annals.md       · annals 技能的正文，运行时注册进技能系统
 │   ├── persona.md      小鲸鱼人设（标准版），`persona: true` 时作为独立 section 注入
@@ -48,6 +48,7 @@ dsh-annals/
 - `paths.js` 路径 / 常量 / 版本戳（`isV2Workspace`、`logFileRel`、`generatorRelF` 等）
 - `resources.js` 包内资源读取；`messages.js` 消息构造；`prompts.js` 注入文本与工具描述
 - `impl.js` 工作区状态、写日志、目录扫描、工作区配置与忽略清单（`classifyWorkspace` / `initWorkspace` / `bootstrapWorkspace` / `writeLogEntry` 等）
+- `memo.js` 备忘录（`日志\备忘录.md`）：`parseMemoText` / `serializeMemoText` 纯函数读写同一格式，坏时间/重复时间/空条目/标题前杂物都抛 `备忘录文件格式错误` 整份拒绝；`createMemo` / `updateMemo` / `deleteMemo` 走 `ctx.fs`（写文件带 `replaceIfVersion`，遇到 `FS_STALE_VERSION` 提示刷新），`commitMemoFile` 只 `git add -- 备忘录.md` + `git commit -F - -- 备忘录.md`（独立日志仓工作目录为 `日志/`，主仓模式为工作区根、路径 `日志/备忘录.md`），提交失败不回滚已落盘内容；不跑索引生成器
 - `detection.js` 路径提取与日志路径识别；`session-mutes.js` 会话级暂停状态；`env-surface.js` 当前实例环境文件观察范围、快照与比较；`authoring.js` 界面改删的当天文本重建与生成器校验；`apply.js` 薄编排（skill / section / persona / Web API + 共享 deps）
 - `ids.js` 稳定条目 id 与 schema 版本（`idFor` / `SCHEMA_VERSION`）
 
@@ -490,12 +491,12 @@ await writeStateFile(ctx, cwd, 'enabled', policy);
 
 ## 配置系统
 
-### 十六个字段与 `.volatile()`
+### 十七个字段与 `.volatile()`
 
 ```js
 export const Config = z.object({
   enabled: z.boolean().default(true).volatile(),
-  // … 其余 15 个
+  // … 其余 16 个
 });
 ```
 
@@ -514,9 +515,9 @@ export function readFlag(config, field, fallback = true) {
 
 **不能直接读 `config.字段`** —— 那拿到的是对象，永远真值。
 
-### GUI 只渲染 6 个
+### GUI 只渲染 7 个
 
-`client/client.js` 的 `FIELDS` 有 `enabled`、`supplement`、`probe`、`persona`、`personaPreset`、`personaCustoms`。其余十个字段（`skill` / `section` / `reminder` / `envReminder` / `initTool` / `skipSubagents` / `disabledPresets` / `queryTool` / `linksTool` / `writeTool`）只能改 `cordis.patch.yml`。
+`client/client.js` 的 `FIELDS` 有 `enabled`、`supplement`、`probe`、`memo`、`persona`、`personaPreset`、`personaCustoms`。其余十个字段（`skill` / `section` / `reminder` / `envReminder` / `initTool` / `skipSubagents` / `disabledPresets` / `queryTool` / `linksTool` / `writeTool`）只能改 `cordis.patch.yml`。
 
 这是有意的：日志设置页的开关与两个人设选择已经是日常会调的部分；`queryTool` / `linksTool` 等工具注册开关属于基础能力，补齐要靠 YAML。GUI 上摆太多开关，只会制造「关了也能用」的错觉。
 
@@ -542,12 +543,13 @@ export function readFlag(config, field, fallback = true) {
 
 ## 日志视图的 Web 边界
 
-会话里的 annals View 有三个页签：**日志 / 检索 / 概览**。日志和检索共用顶部的「本会话 / 全部」范围切换，默认「全部」；概览始终统计全库。数据走 `/annals/api/*`，其中日志、树、摘要、搜索、概览、单条正文都是 GET；会改状态的只有 `/annals/api/mute`（暂停开关）和 `POST /annals/api/entry`（界面新建 / 编辑 / 删除日志）。
+会话里的 annals View 默认有三个页签：**日志 / 检索 / 概览**；设置里打开 `memo` 后顶栏多一个 **备忘录** 页签（没有范围切换、不显示「＋ 写日志」；`tab` 状态在开关关掉后派生回落为 `log`）。日志和检索共用顶部的「本会话 / 全部」范围切换，默认「全部」；概览始终统计全库。数据走 `/annals/api/*`，其中日志、树、摘要、搜索、概览、单条正文都是 GET；会改状态的有 `/annals/api/mute`（暂停开关）、`POST /annals/api/entry`（界面新建 / 编辑 / 删除日志）和 `POST /annals/api/memos`（备忘录新增 / 修改 / 删除）。
 
-- `GET /annals/api/tree`、`day`、`stream`、`briefs`：日期表、单日条目、逐行正文流与日程摘要；条目带 `session` 和 `fmt`。`briefs` 另带 `sessionRoot`、`editAvailable`、`writeAvailable`，客户端据此显示「本会话」、编辑按钮和「＋ 写日志」。
+- `GET /annals/api/tree`、`day`、`stream`、`briefs`：日期表、单日条目、逐行正文流与日程摘要；条目带 `session` 和 `fmt`。`briefs` 另带 `sessionRoot`、`editAvailable`、`writeAvailable`、`memoAvailable`（`since` 命中的 unchanged 分支也带后三个可用性标志，开关热切换后不刷新日志也能拿到新值），客户端据此显示「本会话」、编辑按钮、「＋ 写日志」和备忘录页签。
 - `GET /annals/api/search?q=&sort=&limit=&scope=`：调用 `query.js` 的 `searchView`（给界面用的解析式全文检索，不走给模型用的 `annals_query` IDF 阈值）；`scope=self` 只保留根会话及其子代理的条目。
 - `GET /annals/api/overview`：调用 `stats.js` 的 `buildOverview`，统计条数 / 字数、最近 7 天、趋势、长度分布与标记统计。
 - `POST /annals/api/entry`（JSON `{ action, session, ... }`）：`create` 走 `writeLogEntry`（允许历史缺文件日期与多行正文），`update` / `delete` 走 `authoring.js`；删除当天唯一一条时还需 `deleteWholeDay: true`。路由不接受客户端传 cwd，仍按 session 解析工作区；`editAvailable` 为假时返回 409。
+- `GET /annals/api/memos?session=` 返回 `{ entries }`（倒序），`POST /annals/api/memos`（JSON `{ action: create|update|delete, session, text|time, text }`）走 `core/memo.js`。它固定读写工作区的 `日志\备忘录.md`，只认能解析到工作区的 session，不接受 cwd 参数；`memoAvailable` 为假时 GET/POST 都返回 409 且不碰文件；文件不存在时 GET 返回空列表且不创建。文件格式：`# 备忘录` 标题、每条 `## YYYY-MM-DD HH:mm:ss` + 空行 + 正文，条目间空行，CRLF。同秒撞时间用 `nextMemoTime` 递增。内容长度上限 20000 字符；body 里出现 `## YYYY-MM-DD HH:mm:ss` 形状的行会被拒绝写入，以免破坏文件分隔。备忘录不注册工具、不注入提示、不进日志解析/索引/检索/概览，也不受 `enabled` 总开关之外的任何 AI 侧能力影响；与 `enabled` 互不株连。
 
 界面新建只在所选日期末尾追加，不中插。更新/删除只支持 v3 条目，只能改**标题、正文、子项、项目键**；写入时刻、档位、id、ref/supersedes 归系统。`updateDayText` / `deleteDayText` 重建当天文本后，`updateLogEntry` / `deleteLogEntry` 调 `runShell` 跑生成器，由它统一重算被删条目的 id、修复 `ref` / `supersedes` 并给后续条目补号；正文中手写的「第 N 条」不动，普通条目不弹确认框。**删除当天最后一条**会连续确认两次，确认后 `deleteLogEntry` 以 `deleteWholeDay: true` 调 `ctx.fs.deleteFile` 移除整份当天日志文件（不会留下空文件）；生成器非 0 时把原文写回；成功后走 `commitLogChanges`，可撤销历史在日志仓 git 里。
 
@@ -568,7 +570,7 @@ export function readFlag(config, field, fallback = true) {
 
 ## 测试策略
 
-测试文件以 `package.json` 的 `scripts.test` 为准（脚本逐项列出，不用 glob；当前 26 个），全部离线，不需要 DSH 宿主。`pnpm test` 一条命令跑完（具体 pass / skip 数以输出为准）。CI 只在 Windows 上跑（测试夹具含盘符/反斜杠路径与 PowerShell 形态）。
+测试文件以 `package.json` 的 `scripts.test` 为准（脚本逐项列出，不用 glob；当前 28 个），全部离线，不需要 DSH 宿主。`pnpm test` 一条命令跑完（具体 pass / skip 数以输出为准）。CI 只在 Windows 上跑（测试夹具含盘符/反斜杠路径与 PowerShell 形态）。
 
 下面是主要入口（不是完整清单）：
 
@@ -582,8 +584,10 @@ export function readFlag(config, field, fallback = true) {
 | `test/docs.test.mjs` | 文档一致性：工具数、字段数、交叉引用锚点、证据口径、提醒文案约定、提交范围与资产备份承诺 |
 | `test/web-mute.test.mjs` | `/annals/api/mute` 的 GET/POST、校验、损坏文件、409 与持久化 |
 | `test/web-search.test.mjs` | 界面检索语法与排序、全库概览统计、搜索/摘要的会话范围与编辑可用性 |
+| `test/memo.test.mjs` | 备忘录解析/序列化往返与格式错误、时间生成、增改删及只提交 `备忘录.md`、提交失败不回滚、生成器/日志扫描忽略它 |
+| `test/web-memo.test.mjs` | `/annals/api/memos` 的开关 409、session/请求校验、增改删、损坏保护；`briefs` 的 `memoAvailable`（含 unchanged 分支） |
 
-`pnpm test` 的 `scripts.test` 是**显式列出各测试文件**（当前 26 个），不是 glob。原因有两个：`offline.mjs` 不带 `.test` 后缀，`test/*.test.mjs` 匹配不到它，那些用例会**静默地一条都不跑**；而 `node --test` 无参数时的默认发现规则又会把 `test/` 下所有 `.mjs` 都当测试文件执行，包括 `e2e-sandbox.mjs` —— 它是个独立脚本，被直接执行时目标目录是 `%TEMP%\annals-e2e-<pid>` 且不自删，每跑一次留一个垃圾目录。两个坑都只在「换个跑法」时才暴露，所以这里写死文件名。
+`pnpm test` 的 `scripts.test` 是**显式列出各测试文件**（当前 28 个），不是 glob。原因有两个：`offline.mjs` 不带 `.test` 后缀，`test/*.test.mjs` 匹配不到它，那些用例会**静默地一条都不跑**；而 `node --test` 无参数时的默认发现规则又会把 `test/` 下所有 `.mjs` 都当测试文件执行，包括 `e2e-sandbox.mjs` —— 它是个独立脚本，被直接执行时目标目录是 `%TEMP%\annals-e2e-<pid>` 且不自删，每跑一次留一个垃圾目录。两个坑都只在「换个跑法」时才暴露，所以这里写死文件名。
 
 ### version.test.mjs：为什么需要它
 

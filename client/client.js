@@ -86,6 +86,13 @@ window.__ModuleLoader__.load({
         description: '默认关闭。开启后每次 AI 调用插件检索工具会记录到 日志\\annals-probe.jsonl，用于排查为什么搜不到。可以在配置文件里修改。',
       },
       {
+        key: 'memo',
+        default: false,
+        kind: 'boolean',
+        title: '备忘录',
+        description: '默认关闭。开启后 annals 视图多一个「备忘录」页签：随手记下此刻想到的，不提醒、不整理、不进入日志；数据存在各工作区 日志\\备忘录.md。',
+      },
+      {
         key: 'persona',
         default: false,
         kind: 'boolean',
@@ -105,7 +112,7 @@ window.__ModuleLoader__.load({
     ];
 
     const DEFAULTS = Object.fromEntries(FIELDS.map((field) => [field.key, field.default]));
-    const LOG_FIELDS = FIELDS.filter((field) => field.key === 'enabled' || field.key === 'probe' || field.key === 'supplement');
+    const LOG_FIELDS = FIELDS.filter((field) => field.key === 'enabled' || field.key === 'probe' || field.key === 'supplement' || field.key === 'memo');
     const PERSONA_SWITCH_FIELD = FIELDS.find((field) => field.key === 'persona');
 
     /** 从界面隐藏、但仍可在配置文件中修改的字段（默认全为 true）。 */
@@ -1120,7 +1127,399 @@ window.__ModuleLoader__.load({
       );
     }
 
-    /** 「annals」View：日志 / 检索 / 概览 三页签（数据走 Host /annals/api）。 */
+    /** 备忘录的定位串（引用用），与日志引用的 `日志\…md:` 写法保持一致。 */
+    const MEMO_QUOTE_LOC = '日志\\备忘录.md';
+
+    /** 拼一条备忘引用：定位串 + 时间 + 正文（或选中片段）。 */
+    function buildMemoQuote(entry, body) {
+      const time = entry && entry.time ? String(entry.time) : '';
+      const text = String(body === undefined || body === null ? (entry ? entry.text : '') : body)
+        .replace(/\r\n?/g, '\n')
+        .trim();
+      return {
+        text: MEMO_QUOTE_LOC + ' · ' + time + (text ? '\n' + text : ''),
+        summary: {
+          label: '备忘录',
+          title: MEMO_QUOTE_LOC,
+          detail: time,
+          body: text || '（空）',
+        },
+      };
+    }
+
+    /**
+     * 「备忘录」页签：随手记下的想法列表。
+     * 不参与日志体系（无提醒、无归档、无会话归属）；数据走 /annals/api/memos。
+     * 草稿保存在组件 state，切换页签时组件保持挂载不丢。
+     */
+    function AnnalsMemoPane(props) {
+      const c = props.c;
+      const sid = props.sid || '';
+      const onQuote = typeof props.onQuote === 'function' ? props.onQuote : null;
+      const flash = typeof props.flash === 'function' ? props.flash : () => {};
+      const [entries, setEntries] = React.useState(null);
+      const [loadErr, setLoadErr] = React.useState('');
+      const [loading, setLoading] = React.useState(false);
+      const [draft, setDraft] = React.useState('');
+      const [saving, setSaving] = React.useState(false);
+      const [saveErr, setSaveErr] = React.useState('');
+      const [editing, setEditing] = React.useState(null);
+      const [deleting, setDeleting] = React.useState(null);
+      const [quoteSel, setQuoteSel] = React.useState(null);
+      const paneRef = React.useRef(null);
+      const withSid = (u) => (sid ? u + (u.indexOf('?') >= 0 ? '&' : '?') + 'session=' + encodeURIComponent(sid) : u);
+
+      const load = () => {
+        if (!sid) {
+          setEntries([]);
+          return;
+        }
+        setLoading(true);
+        setLoadErr('');
+        fetch(withSid('/annals/api/memos'))
+          .then((r) => r.json().then((data) => ({ ok: r.ok, data })))
+          .then(({ ok, data }) => {
+            if (!ok || !data || data.error) throw new Error((data && data.error) || '读取失败');
+            setEntries(Array.isArray(data.entries) ? data.entries : []);
+          })
+          .catch((e) => {
+            setLoadErr(String((e && e.message) || e));
+          })
+          .finally(() => setLoading(false));
+      };
+
+      React.useEffect(() => {
+        load();
+      }, [sid]);
+
+      const postMemo = (payload) =>
+        fetch('/annals/api/memos', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ session: sid, ...payload }),
+        })
+          .then((r) => r.json().then((data) => ({ ok: r.ok, data })))
+          .then(({ ok, data }) => {
+            if (!ok || !data || data.ok !== true) throw new Error((data && data.error) || '保存失败');
+            if (Array.isArray(data.entries)) setEntries(data.entries);
+            setQuoteSel(null);
+            const cm = data.commit;
+            if (cm && cm.ok === false) {
+              flash('已保存，但 git 提交失败：' + String(cm.error || '未知错误').slice(0, 120));
+            }
+            return data;
+          });
+
+      const saveNew = () => {
+        if (saving) return;
+        const text = String(draft || '').trim();
+        if (!text) return;
+        setSaving(true);
+        setSaveErr('');
+        postMemo({ action: 'create', text })
+          .then(() => {
+            setDraft('');
+            flash('已记下');
+          })
+          .catch((e) => setSaveErr(String((e && e.message) || e)))
+          .finally(() => setSaving(false));
+      };
+
+      const startEdit = (entry) => {
+        setDeleting(null);
+        setEditing({ time: entry.time, text: entry.text, busy: false, error: '' });
+      };
+
+      const saveEdit = () => {
+        if (!editing || editing.busy) return;
+        const text = String(editing.text || '').trim();
+        if (!text) {
+          setEditing((prev) => (prev ? { ...prev, error: '内容不能为空' } : prev));
+          return;
+        }
+        setEditing((prev) => (prev ? { ...prev, busy: true, error: '' } : prev));
+        postMemo({ action: 'update', time: editing.time, text })
+          .then(() => {
+            setEditing(null);
+            flash('已保存修改');
+          })
+          .catch((e) => {
+            setEditing((prev) => (prev ? { ...prev, busy: false, error: String((e && e.message) || e) } : prev));
+          });
+      };
+
+      const startDelete = (entry) => {
+        setEditing(null);
+        setDeleting({ time: entry.time, busy: false, error: '' });
+      };
+
+      const confirmDelete = () => {
+        if (!deleting || deleting.busy) return;
+        const time = deleting.time;
+        setDeleting({ time, busy: true, error: '' });
+        postMemo({ action: 'delete', time })
+          .then(() => {
+            setDeleting(null);
+            flash('已删除');
+          })
+          .catch((e) => {
+            setDeleting((prev) => (prev && prev.time === time ? { ...prev, busy: false, error: String((e && e.message) || e) } : prev));
+          });
+      };
+
+      const findMemoEl = (node) => {
+        let el = node && node.nodeType === 1 ? node : node ? node.parentElement : null;
+        const pane = paneRef.current;
+        while (el && el !== pane) {
+          if (el.getAttribute && el.getAttribute('data-memo-time')) return el;
+          el = el.parentElement;
+        }
+        return null;
+      };
+
+      // 选中某条备忘里的文字后浮出「引用」按钮；跨条目的选区不出现。
+      React.useEffect(() => {
+        const onSelectionChange = () => {
+          const sel = window.getSelection ? window.getSelection() : null;
+          const pane = paneRef.current;
+          if (!sel || sel.rangeCount === 0 || sel.isCollapsed || !pane) {
+            setQuoteSel(null);
+            return;
+          }
+          const range = sel.getRangeAt(0);
+          const text = String(sel.toString() || '').trim();
+          if (!text || !pane.contains(range.commonAncestorContainer)) {
+            setQuoteSel(null);
+            return;
+          }
+          const startEl = findMemoEl(range.startContainer);
+          const endEl = findMemoEl(range.endContainer);
+          if (!startEl || startEl !== endEl) {
+            setQuoteSel(null);
+            return;
+          }
+          const rect = range.getBoundingClientRect();
+          const pr = pane.getBoundingClientRect();
+          if (!rect || (rect.width === 0 && rect.height === 0)) {
+            setQuoteSel(null);
+            return;
+          }
+          const x = Math.max(12, Math.min(rect.left - pr.left + pane.scrollLeft + rect.width / 2, pr.width - 12));
+          const y = Math.min(rect.bottom - pr.top + pane.scrollTop + 8, pane.scrollHeight - 40);
+          setQuoteSel({ x, y, time: startEl.getAttribute('data-memo-time'), text });
+        };
+        document.addEventListener('selectionchange', onSelectionChange);
+        return () => document.removeEventListener('selectionchange', onSelectionChange);
+      }, []);
+
+      const quoteEntry = (entry) => {
+        if (!entry || !onQuote) return;
+        onQuote(buildMemoQuote(entry));
+      };
+
+      const quoteSelected = () => {
+        const pending = quoteSel;
+        if (!pending || !onQuote) return;
+        setQuoteSel(null);
+        const sel = window.getSelection ? window.getSelection() : null;
+        try { if (sel) sel.removeAllRanges(); } catch { /* 忽略 */ }
+        onQuote(buildMemoQuote({ time: pending.time }, pending.text));
+      };
+
+      const inputStyle = {
+        width: '100%', boxSizing: 'border-box', padding: '12px 14px', borderRadius: 10,
+        border: '1px solid ' + c.line, background: c.canvas, color: c.label,
+        fontSize: 15, lineHeight: 1.6, fontFamily: 'inherit', outline: 'none',
+      };
+      const smallBtnStyle = {
+        padding: '5px 10px', borderRadius: 7, border: '1px solid ' + c.line,
+        background: 'transparent', color: c.label, fontSize: 12, fontFamily: 'inherit', cursor: 'pointer',
+      };
+      const primarySmallStyle = {
+        padding: '5px 12px', borderRadius: 7, border: 'none', background: c.accent,
+        color: c.onAccent, fontSize: 12, fontFamily: 'inherit', cursor: 'pointer',
+      };
+      const errLine = (msg) =>
+        h('div', { style: { color: c.danger, fontSize: 12, lineHeight: 1.6, marginTop: 6, wordBreak: 'break-word' } }, msg);
+
+      const composer = h(
+        'div',
+        { style: { padding: 16, borderRadius: 12, background: c.surfaceSoft, border: '1px solid ' + c.line } },
+        h('textarea', {
+          'data-annals-memo-input': '',
+          value: draft,
+          rows: 3,
+          placeholder: '此刻想到什么？随手记一句…（Ctrl+Enter 保存）',
+          onChange: (ev) => setDraft(ev.currentTarget.value),
+          onKeyDown: (ev) => {
+            if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
+              ev.preventDefault();
+              saveNew();
+            }
+          },
+          style: { ...inputStyle, minHeight: 92, resize: 'vertical' },
+        }),
+        h(
+          'div',
+          { style: { display: 'flex', alignItems: 'center', gap: 10, marginTop: 10 } },
+          h('span', { style: { color: c.dimSoft, fontSize: 12 } }, '只给自己看 · 不提醒、不整理'),
+          h(
+            'button',
+            {
+              type: 'button',
+              'data-annals-memo-save': '',
+              disabled: saving || !draft.trim(),
+              onClick: saveNew,
+              title: '保存（Ctrl+Enter）',
+              style: {
+                marginLeft: 'auto', padding: '8px 16px', borderRadius: 8, border: 'none', background: c.accent,
+                color: c.onAccent, fontSize: 13, fontFamily: 'inherit',
+                cursor: saving || !draft.trim() ? 'default' : 'pointer',
+                opacity: saving || !draft.trim() ? 0.5 : 1,
+              },
+            },
+            saving ? '保存中…' : '保存',
+          ),
+        ),
+        saveErr ? errLine('保存失败：' + saveErr) : null,
+      );
+
+      const renderEntry = (entry) => {
+        const isEditing = editing && editing.time === entry.time;
+        const isDeleting = deleting && deleting.time === entry.time;
+        return h(
+          'div',
+          {
+            key: entry.time,
+            'data-annals-memo': entry.time,
+            'data-memo-time': entry.time,
+            style: { padding: '16px 2px', borderTop: '1px solid ' + c.lineSoft },
+          },
+          h(
+            'div',
+            { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 } },
+            h('span', { style: { color: c.dim, fontSize: 12, letterSpacing: '.2px' } }, entry.time),
+            !isEditing && !isDeleting
+              ? h(
+                  'div',
+                  { style: { marginLeft: 'auto', display: 'flex', gap: 6 } },
+                  h('button', { type: 'button', 'data-annals-memo-quote': '', onClick: () => quoteEntry(entry), title: '把整条备忘引用进输入框', style: smallBtnStyle }, '引用整条'),
+                  h('button', { type: 'button', onClick: () => startEdit(entry), style: smallBtnStyle }, '编辑'),
+                  h('button', { type: 'button', onClick: () => startDelete(entry), style: { ...smallBtnStyle, color: c.danger } }, '删除'),
+                )
+              : null,
+          ),
+          isEditing
+            ? h(
+                'div',
+                null,
+                h('textarea', {
+                  value: editing.text,
+                  'aria-label': '编辑备忘',
+                  autoFocus: true,
+                  onChange: (ev) => {
+                    const v = ev.currentTarget.value;
+                    setEditing((prev) => (prev ? { ...prev, text: v, error: '' } : prev));
+                  },
+                  onKeyDown: (ev) => {
+                    if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
+                      ev.preventDefault();
+                      saveEdit();
+                    } else if (ev.key === 'Escape') {
+                      ev.preventDefault();
+                      setEditing(null);
+                    }
+                  },
+                  style: { ...inputStyle, minHeight: 96, resize: 'vertical' },
+                }),
+                editing.error ? errLine(editing.error) : null,
+                h(
+                  'div',
+                  { style: { display: 'flex', justifyContent: 'flex-end', gap: 6, marginTop: 8 } },
+                  h('button', { type: 'button', disabled: editing.busy, onClick: () => setEditing(null), style: smallBtnStyle }, '取消'),
+                  h('button', { type: 'button', disabled: editing.busy, onClick: saveEdit, style: { ...primarySmallStyle, opacity: editing.busy ? 0.6 : 1 } }, editing.busy ? '保存中…' : '保存'),
+                ),
+              )
+            : isDeleting
+              ? h(
+                  'div',
+                  null,
+                  h('div', { style: { whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 15, lineHeight: 1.7, color: c.body } }, entry.text),
+                  deleting.error ? errLine(deleting.error) : null,
+                  h(
+                    'div',
+                    { style: { display: 'flex', justifyContent: 'flex-end', gap: 6, marginTop: 8 } },
+                    h('button', { type: 'button', disabled: deleting.busy, onClick: () => setDeleting(null), style: smallBtnStyle }, '取消'),
+                    h(
+                      'button',
+                      {
+                        type: 'button', disabled: deleting.busy, onClick: confirmDelete,
+                        style: { ...smallBtnStyle, borderColor: 'transparent', background: c.danger, color: '#fff', opacity: deleting.busy ? 0.6 : 1 },
+                      },
+                      deleting.busy ? '删除中…' : '确认删除',
+                    ),
+                  ),
+                )
+              : h('div', { style: { whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 15, lineHeight: 1.7, color: c.body } }, entry.text),
+        );
+      };
+
+      let listEl;
+      if (loadErr) {
+        listEl = h(
+          'div',
+          { style: { padding: '18px 2px' } },
+          h('div', { style: { color: c.danger, fontSize: 13, lineHeight: 1.6, wordBreak: 'break-word' } }, '读取失败：' + loadErr),
+          h('button', { type: 'button', onClick: load, style: { ...smallBtnStyle, marginTop: 8 } }, '重试'),
+        );
+      } else if (entries === null) {
+        listEl = h('div', { style: { color: c.dim, fontSize: 13, padding: '18px 2px' } }, loading ? '加载中…' : '');
+      } else if (entries.length === 0) {
+        listEl = h('div', { style: { color: c.dim, fontSize: 13, padding: '18px 2px' } }, '还没有备忘。想到什么，随手记一句。');
+      } else {
+        listEl = h('div', { 'data-annals-memo-list': '' }, entries.map(renderEntry));
+      }
+
+      return h(
+        'div',
+        {
+          'data-annals-memo-pane': '',
+          ref: paneRef,
+          onScroll: () => {
+            if (quoteSel) setQuoteSel(null);
+          },
+          style: { position: 'relative', flex: 1, minHeight: 0, overflow: 'auto', background: c.canvas, color: c.label, fontFamily: ANNALS_FONT_SANS },
+        },
+        h(
+          'div',
+          { style: { maxWidth: 760, margin: '0 auto', padding: '26px 28px 64px', boxSizing: 'border-box' } },
+          h('div', { style: { fontFamily: ANNALS_FONT_SERIF, fontSize: 26, color: c.label, marginBottom: 14 } }, '备忘录'),
+          composer,
+          listEl,
+        ),
+        quoteSel
+          ? h(
+              'button',
+              {
+                type: 'button',
+                'data-annals-memo-quote-selection': '',
+                onMouseDown: (ev) => { ev.preventDefault(); },
+                onClick: quoteSelected,
+                style: {
+                  position: 'absolute', left: quoteSel.x, top: quoteSel.y, transform: 'translateX(-50%)',
+                  zIndex: 6, minHeight: 30, padding: '6px 14px', borderRadius: 8,
+                  border: '1px solid ' + c.accent, background: c.accent, color: c.onAccent,
+                  fontSize: 13, fontWeight: 500, lineHeight: 1.4, fontFamily: 'inherit',
+                  cursor: 'pointer', boxShadow: '0 2px 8px rgba(0,0,0,.28)',
+                },
+              },
+              '引用',
+            )
+          : null,
+      );
+    }
+
+    /** 「annals」View：日志 / 检索 / 概览 三页签；开启备忘录后多一个「备忘录」页签（数据走 Host /annals/api）。 */
     function AnnalsLogView(props) {
       // 跟随宿主明暗：只看 active.colorScheme，不判断 preference / 主题 id。
       const colorScheme = typeof props.useTheme === 'function'
@@ -1192,7 +1591,18 @@ window.__ModuleLoader__.load({
         fetch(withSid('/annals/api/briefs' + (since ? '?since=' + encodeURIComponent(since) : '')))
           .then((r) => r.json())
           .then((payload) => {
-            if (!alive || !payload || payload.error || payload.unchanged) return;
+            if (!alive || !payload || payload.error) return;
+            if (payload.unchanged) {
+              // 数据没变，但设置里开/关功能后可用性标志会变；命中 since 也要合进缓存。
+              if (mem.data && mem.data.tree && (typeof payload.memoAvailable === 'boolean' || typeof payload.editAvailable === 'boolean' || typeof payload.writeAvailable === 'boolean')) {
+                const t = mem.data.tree;
+                if (typeof payload.editAvailable === 'boolean') t.editAvailable = payload.editAvailable;
+                if (typeof payload.writeAvailable === 'boolean') t.writeAvailable = payload.writeAvailable;
+                if (typeof payload.memoAvailable === 'boolean') t.memoAvailable = payload.memoAvailable;
+                setTree({ ...t });
+              }
+              return;
+            }
             const prevVersion = mem.data && mem.data.version;
             if (prevVersion && prevVersion !== (payload.version || '')) {
               // 日志内容变了：按天缓存的全量条目跟着作废，避免新旧混着渲染。
@@ -1212,6 +1622,7 @@ window.__ModuleLoader__.load({
                 sessionRoot: payload.sessionRoot || '',
                 editAvailable: payload.editAvailable === true,
                 writeAvailable: payload.writeAvailable === true,
+                memoAvailable: payload.memoAvailable === true,
               },
               entriesByDay: payload.entries || {},
             };
@@ -1911,7 +2322,11 @@ window.__ModuleLoader__.load({
         setScope(next);
         if (q) doSearch(q, searchSort, next);
       };
+      const memoOn = !!(tree && tree.memoAvailable === true);
+      // 开关关掉后即使缓存里记着上次停在备忘录，也回落到日志页签。
+      const activeTab = tab === 'memo' && !memoOn ? 'log' : tab;
       const tabDefs = [['log', '日志'], ['search', '检索'], ['overview', '概览']];
+      if (memoOn) tabDefs.push(['memo', '备忘录']);
       const scopeBtnStyle = (on) => ({
         padding: '6px 11px', border: 'none', background: on ? COLORS.surfaceCard : 'transparent',
         color: on ? COLORS.label : COLORS.dim, fontSize: 13, lineHeight: 1.4, fontFamily: 'inherit', cursor: 'pointer',
@@ -1921,16 +2336,16 @@ window.__ModuleLoader__.load({
         { 'data-annals-tabs': '', style: { flex: 'none', display: 'flex', alignItems: 'center', gap: 3, padding: '10px 18px', background: COLORS.canvas, borderBottom: '1px solid ' + COLORS.line, boxSizing: 'border-box' } },
         tabDefs.map(([id, label]) => h(
           'button',
-          { key: id, type: 'button', 'data-annals-tab': id, 'aria-pressed': tab === id, onClick: () => setTab(id),
-            style: { padding: '7px 14px', borderRadius: 8, border: '1px solid transparent', background: tab === id ? COLORS.surfaceCard : 'transparent', color: tab === id ? COLORS.label : COLORS.dim, fontSize: 14, fontWeight: tab === id ? 600 : 400, fontFamily: 'inherit', cursor: 'pointer' } },
+          { key: id, type: 'button', 'data-annals-tab': id, 'aria-pressed': activeTab === id, onClick: () => setTab(id),
+            style: { padding: '7px 14px', borderRadius: 8, border: '1px solid transparent', background: activeTab === id ? COLORS.surfaceCard : 'transparent', color: activeTab === id ? COLORS.label : COLORS.dim, fontSize: 14, fontWeight: activeTab === id ? 600 : 400, fontFamily: 'inherit', cursor: 'pointer' } },
           label,
         )),
         h('div', { style: { marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 } },
-          tree.editAvailable && sid
+          tree.editAvailable && sid && activeTab !== 'memo'
             ? h('button', { type: 'button', onClick: () => openCreateEntry(), title: '新建一条日志（只能追加到所选日期末尾）',
                 style: { padding: '6px 12px', borderRadius: 8, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.label, fontSize: 13, fontFamily: 'inherit', cursor: 'pointer' } }, '＋ 写日志')
             : null,
-          tab !== 'overview'
+          activeTab !== 'overview' && activeTab !== 'memo'
             ? h('div', { style: { display: 'inline-flex', border: '1px solid ' + COLORS.line, borderRadius: 8, overflow: 'hidden' } },
                 [['self', '本会话'], ['all', '全部']].map(([id, label]) => h(
                   'button', { key: id, type: 'button', 'aria-pressed': scope === id, disabled: id === 'self' && !tree.sessionRoot, title: id === 'self' ? '只看当前会话及其子代理写下的日志' : '看全部会话的日志', onClick: () => changeScope(id), style: { ...scopeBtnStyle(scope === id), opacity: id === 'self' && !tree.sessionRoot ? 0.4 : 1, cursor: id === 'self' && !tree.sessionRoot ? 'default' : 'pointer' } }, label,
@@ -1980,7 +2395,7 @@ window.__ModuleLoader__.load({
       })();
       const searchPane = h(
         'div',
-        { 'data-annals-search': '', style: { display: tab === 'search' ? 'flex' : 'none', flex: 1, minHeight: 0, overflow: 'hidden' } },
+        { 'data-annals-search': '', style: { display: activeTab === 'search' ? 'flex' : 'none', flex: 1, minHeight: 0, overflow: 'hidden' } },
         h('div', { style: { width: 400, flex: '0 0 400px', borderRight: '1px solid ' + COLORS.line, background: COLORS.surfaceSoft, display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, boxSizing: 'border-box' } },
           h('div', { style: { flex: 'none', padding: '16px 14px 12px', borderBottom: '1px solid ' + COLORS.lineSoft } },
             h('div', { style: { display: 'flex', gap: 6 } },
@@ -2077,8 +2492,15 @@ window.__ModuleLoader__.load({
             ),
           )
         : null;
-      const overviewPane = tab === 'overview'
+      const overviewPane = activeTab === 'overview'
         ? h(AnnalsOverview, { c: COLORS, version: tree.version, sessionId: sid })
+        : null;
+      // 备忘录页签常驻挂载（仅开启时），用 display 控显隐，切走再回来草稿仍在。
+      const memoPane = memoOn
+        ? h('div', {
+            'data-annals-memo-wrap': '',
+            style: { display: activeTab === 'memo' ? 'flex' : 'none', flex: 1, minHeight: 0, overflow: 'hidden' },
+          }, h(AnnalsMemoPane, { c: COLORS, sid, onQuote: applyQuote, flash }))
         : null;
 
       return h(
@@ -2087,7 +2509,7 @@ window.__ModuleLoader__.load({
         topBar,
         h(
           'div',
-          { 'data-annals-log-pane': '', style: { display: tab === 'log' ? 'flex' : 'none', flex: 1, minHeight: 0, overflow: 'hidden' } },
+          { 'data-annals-log-pane': '', style: { display: activeTab === 'log' ? 'flex' : 'none', flex: 1, minHeight: 0, overflow: 'hidden' } },
         h(
           'div',
           {
@@ -2252,7 +2674,8 @@ window.__ModuleLoader__.load({
         ),
         searchPane,
         overviewPane,
-        tab === 'log' && quotePos
+        memoPane,
+        activeTab === 'log' && quotePos
           ? h(
               'button',
               {
