@@ -24,7 +24,6 @@ import {
   readString,
   readArray,
   resolvePersonaText,
-  stripHereString,
   snapshotLogStamp,
   snapshotLogStamps,
   logChangedSince,
@@ -2206,23 +2205,6 @@ test('误报回归：带 2>&1 的只读轮次不再触发补写日志提醒', as
   emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
   assert.equal(agent.steers.length, 0);
 });
-
-test('stripHereString：here-string 正文被清空，外面的命令一字不动', () => {
-  // 单引号 here-string（字面量）
-  assert.equal(
-    stripHereString("cd D:\\Temp\n@'\nNew-Item D:\\x\n'@ | Set-Content v.mjs"),
-    "cd D:\\Temp\n@''@ | Set-Content v.mjs",
-  );
-  // 双引号 here-string（会展开 $，但同样不执行其中的「命令」）
-  assert.equal(
-    stripHereString('@"\nRemove-Item D:\\x\n"@ | Out-File v.ps1'),
-    '@""@ | Out-File v.ps1',
-  );
-  // 没有 here-string 时原样返回
-  assert.equal(stripHereString('rm a.txt'), 'rm a.txt');
-});
-
-
 
 test('误报回归：here-string 里满是指令词的只读轮次不再触发提醒', async (t) => {
   const root = makeRoot();
