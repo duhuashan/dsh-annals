@@ -1921,6 +1921,7 @@ window.__ModuleLoader__.load({
           body: (entry.body || []).map((line) => String(line).trim()).filter(Boolean).join('\n'),
           items: (entry.items || []).map((line) => String(line).replace(/^\s*-\s?/, '').trim()).filter(Boolean).join('\n'),
           project: entry.project || '',
+          type: Array.isArray(entry.type) ? entry.type.slice() : [],
           deleteWholeDay,
           confirmDeleteDay: false,
           error: '',
@@ -1935,7 +1936,7 @@ window.__ModuleLoader__.load({
         const d = new Date();
         const today = String(d.getFullYear()) + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
         const date = dateOpt || (active && active.date) || (tree.days && tree.days[0] && tree.days[0].date) || today;
-        setEditor({ mode: 'create', date, num: 0, expectedId: '', title: '', body: '', items: '', project: '', deleteWholeDay: false, confirmDeleteDay: false, error: '', busy: false });
+        setEditor({ mode: 'create', date, num: 0, expectedId: '', title: '', body: '', items: '', project: '', type: [], deleteWholeDay: false, confirmDeleteDay: false, error: '', busy: false });
       };
       const saveEditor = () => {
         if (!editor || editor.busy) return;
@@ -1944,6 +1945,10 @@ window.__ModuleLoader__.load({
           return;
         }
         const cur = editor;
+        if (cur.mode !== 'delete' && (!Array.isArray(cur.type) || cur.type.length === 0)) {
+          setEditor((prev) => ({ ...prev, error: '请至少选一个事件类型（决策 / 避坑 / 交付，可多选）' }));
+          return;
+        }
         if (cur.mode === 'delete' && cur.deleteWholeDay && !cur.confirmDeleteDay) {
           setEditor({ ...cur, confirmDeleteDay: true, error: '' });
           return;
@@ -1957,6 +1962,7 @@ window.__ModuleLoader__.load({
           payload.body = cur.body;
           payload.items = items;
           payload.project = cur.project;
+          payload.type = cur.type;
         } else {
           payload.action = cur.mode === 'delete' ? 'delete' : 'update';
           payload.num = cur.num;
@@ -1967,6 +1973,7 @@ window.__ModuleLoader__.load({
             payload.body = cur.body;
             payload.items = items;
             payload.project = cur.project;
+            payload.type = cur.type;
           }
         }
         fetch('/annals/api/entry', {
@@ -2160,6 +2167,18 @@ window.__ModuleLoader__.load({
         lineHeight: 1.3,
         fontWeight: 600,
       };
+      const ENTRY_TYPE_OPTIONS = ['决策', '避坑', '交付'];
+      const typeBadgeStyle = (value) => ({
+        ...badgeStyle,
+        minWidth: 0,
+        padding: '1px 6px',
+        fontSize: 10,
+        fontWeight: 500,
+        color: value === '决策' ? COLORS.accent : value === '避坑' ? COLORS.danger : COLORS.warn,
+        borderColor: 'currentColor',
+      });
+      const typeBadges = (entry) => (Array.isArray(entry && entry.type) ? entry.type : [])
+        .map((value) => h('span', { key: 'type-' + value, style: typeBadgeStyle(value) }, value));
       const rowStyle = (isActive) => ({
         display: 'flex',
         alignItems: 'baseline',
@@ -2267,6 +2286,7 @@ window.__ModuleLoader__.load({
             'div',
             { style: { display: 'flex', alignItems: 'center', gap: 9, color: COLORS.dim, fontSize: 13, lineHeight: 1.4, marginBottom: 10 } },
             h('span', { style: badgeStyle }, e.tier || '?'),
+            typeBadges(e),
             h('span', null, '第 ' + e.num + ' 条'),
             e.time ? h('span', null, String(e.time)) : null,
             e.project ? h('span', null, e.project) : null,
@@ -2357,6 +2377,7 @@ window.__ModuleLoader__.load({
             style: { padding: '9px 8px', borderRadius: 8, cursor: 'pointer', background: selected ? COLORS.surfaceCard : 'transparent', boxShadow: selected ? 'inset 3px 0 0 ' + COLORS.accent : 'none', marginBottom: 1 } },
           h('div', { style: { display: 'flex', alignItems: 'baseline', gap: 7, minWidth: 0 } },
             h('span', { style: badgeStyle }, hit.tier || '?'),
+            typeBadges(hit),
             h('span', { style: rowTitleStyle }, hit.title || ''),
           ),
           h('div', { style: { color: COLORS.dim, fontSize: 12, lineHeight: 1.5, marginTop: 3, paddingLeft: 30 } }, hit.date + ' · 第 ' + hit.num + ' 条' + (hit.session ? ' · 有会话' : '')),
@@ -2373,6 +2394,7 @@ window.__ModuleLoader__.load({
           { 'data-annals-search-detail': '', style: { padding: '28px 38px 52px', maxWidth: 1040 } },
           h('div', { style: { display: 'flex', alignItems: 'center', gap: 9, color: COLORS.dim, fontSize: 13, marginBottom: 12 } },
             h('span', { style: badgeStyle }, detail.tier || '?'),
+            typeBadges(detail),
             h('span', null, String(detail.date) + ' · 第 ' + detail.num + ' 条' + (detail.time ? ' · ' + detail.time : '')),
             detail.project ? h('span', null, detail.project) : null,
             h('div', { style: { marginLeft: 'auto', display: 'flex', gap: 6 } },
@@ -2434,6 +2456,11 @@ window.__ModuleLoader__.load({
         const value = ev.currentTarget.value;
         setEditor((prev) => (prev ? { ...prev, [key]: value, error: '' } : prev));
       };
+      const onEditorTypeToggle = (value) => setEditor((prev) => {
+        if (!prev) return prev;
+        const current = Array.isArray(prev.type) ? prev.type : [];
+        return { ...prev, type: current.includes(value) ? current.filter((x) => x !== value) : [...current, value], error: '' };
+      });
       const editorModal = editor
         ? h(
             'div',
@@ -2443,8 +2470,8 @@ window.__ModuleLoader__.load({
               { role: 'dialog', 'aria-modal': 'true', style: { width: 680, maxWidth: '100%', maxHeight: '100%', overflow: 'auto', boxSizing: 'border-box', padding: 22, borderRadius: 12, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.label, boxShadow: '0 12px 38px rgba(0,0,0,.4)', fontFamily: ANNALS_FONT_SANS } },
               h('div', { style: { fontSize: 21, fontFamily: ANNALS_FONT_SERIF } }, editor.mode === 'create' ? '新建日志' : editor.mode === 'edit' ? '编辑日志' : editor.deleteWholeDay ? (editor.confirmDeleteDay ? '再次确认：删除整天日志' : '删除当天唯一一条') : '删除日志'),
               h('div', { style: { color: COLORS.dim, fontSize: 12, lineHeight: 1.65, marginTop: 5, marginBottom: 14 } },
-                editor.mode === 'create' ? '追加到所选日期的末尾，不插入到中间；时间、档位、锚点由系统管理，提交后自动跑生成器校验并提交日志仓。'
-                  : editor.mode === 'edit' ? '只改标题、正文、子项、项目键；写入时刻、档位、id、引用由系统管理。' + (editor.date + ' · 第 ' + editor.num + ' 条')
+                editor.mode === 'create' ? '追加到所选日期的末尾，不插入到中间；事件类型至少选一类，时间、档位、锚点由系统管理，提交后自动跑生成器校验并提交日志仓。'
+                  : editor.mode === 'edit' ? '只改标题、正文、子项、项目键、事件类型；写入时刻、档位、id、引用由系统管理。' + (editor.date + ' · 第 ' + editor.num + ' 条')
                     : editor.deleteWholeDay
                       ? (editor.confirmDeleteDay
                           ? '再次确认：当天只有这一条，确认后会删除当天整份日志文件（不是只删这一条）；历史仍可从日志仓的 git 里找回。' + (editor.date + ' · 第 ' + editor.num + ' 条')
@@ -2460,6 +2487,29 @@ window.__ModuleLoader__.load({
                           h('input', { type: 'date', value: editor.date, onChange: onEditorField('date'), style: editorInputStyle }),
                         )
                       : null,
+                    h('div', { style: { marginBottom: 12 } },
+                      h('label', { style: editorFieldLabel }, '事件类型（至少选一类，可多选）'),
+                      h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+                        ENTRY_TYPE_OPTIONS.map((value) => {
+                          const on = Array.isArray(editor.type) && editor.type.includes(value);
+                          return h('label', {
+                            key: 'editor-type-' + value,
+                            style: {
+                              display: 'inline-flex', alignItems: 'center', gap: 5, padding: '5px 10px',
+                              borderRadius: 8, border: '1px solid ' + (on ? COLORS.accent : COLORS.line),
+                              background: on ? COLORS.surfaceSoft : COLORS.canvas,
+                              color: on ? COLORS.label : COLORS.dim, fontSize: 13, cursor: 'pointer', userSelect: 'none',
+                            },
+                          },
+                            h('input', {
+                              type: 'checkbox', checked: on, onChange: () => onEditorTypeToggle(value),
+                              style: { margin: 0, accentColor: COLORS.accent },
+                            }),
+                            value,
+                          );
+                        }),
+                      ),
+                    ),
                     h('div', { style: { marginBottom: 12 } },
                       h('label', { style: editorFieldLabel }, '标题'),
                       h('input', { value: editor.title, onChange: onEditorField('title'), style: editorInputStyle }),
@@ -2583,6 +2633,7 @@ window.__ModuleLoader__.load({
                           onClick: () => jumpTo(hit.date, hit.num),
                         },
                       h('span', { style: badgeStyle }, hit.tier || '?'),
+                      typeBadges(hit),
                       h(
                         'div',
                         { style: { minWidth: 0 } },
@@ -2623,6 +2674,7 @@ window.__ModuleLoader__.load({
                                   onClick: () => jumpTo(d.date, e.num),
                                 },
                                 h('span', { style: badgeStyle }, e.tier || '?'),
+                                typeBadges(e),
                                 h('span', { style: rowTitleStyle }, e.title || ''),
                               ),
                             ),
