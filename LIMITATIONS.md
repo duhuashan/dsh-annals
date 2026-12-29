@@ -6,7 +6,7 @@
 
 ---
 
-## 一、提醒引擎：事实提醒（官方 + present + 环境）
+## 一、提醒引擎：两臂——事实提醒与自查提醒
 
 ### 1. 「日志写没写」靠 mtime，不认命令写法
 
@@ -30,7 +30,7 @@
 
 **代价/盲区**：
 
-1. 官方看不到的写入 annals 也看不到：仓库外的纯 shell / 脚本 / 第三方工具直接写文件、gitignored 文件、非 git 工作区的 shell 写。插件不再自建工作区快照，也不再用命令路径补漏。
+1. 官方看不到的写入 annals 也看不到：仓库外的纯 shell / 脚本 / 第三方工具直接写文件、gitignored 文件、非 git 工作区的 shell 写。插件不再自建工作区快照，也不再用命令路径补漏；`nudge` 自查同样不检测文件变化。
 2. 官方摘要的 `files` 最多列配置的 `maxFiles`（默认 500）个，但 `total` 是全量。因此 `total > 0 && files.length === 0` 仍按「改了」处理。
 3. 官方的覆盖范围由宿主版本决定，升级 DSH 可能改变行为；annals 不假设其内部实现，只消费其公开 `summary` 与 `workspace/changes` 事件。
 
@@ -48,7 +48,7 @@
 
 ### 4. 官方服务缺失或读取异常都只告警一次，不静默退回自建快照
 
-`ctx.get('workspaceChanges')` 拿不到、接口不完整，或 `snapshotEvents` / `summary` 抛错、返回非数组、摘要缺失时，基础文件提醒停用；每个插件实例第一次遇到时写一条 `logger.warn`，之后静默。读取异常不会伪装成「本轮没改」，也不会卡在 pending；本轮仍靠 `present` 与环境文件事实。`present` 与环境观察都不依赖官方服务。
+`ctx.get('workspaceChanges')` 拿不到、接口不完整，或 `snapshotEvents` / `summary` 抛错、返回非数组、摘要缺失时，基础文件提醒停用；每个插件实例第一次遇到时写一条 `logger.warn`，之后静默。读取异常不会伪装成「本轮没改」，也不会卡在 pending；本轮仍靠 `present`、环境文件事实或 `nudge` 自查。`present`、环境观察与自查都不依赖官方服务。
 
 **为什么不退回旧快照**：旧快照已被证明覆盖不全且易误报；同时维护两套「改没改」判据会让行为随宿主版本分叉。宁可明确告警、功能降级，也不假装照常工作。
 
@@ -99,15 +99,19 @@
 4. 只看轮首到轮尾之间的磁盘变化：轮中后才加载插件没有轮首基准；纯内存设置未落盘、外部服务状态、同一 mtime/size 的原样重写不算；`node_modules` 内手改、symlink 指向目标的变化不保证捕获。装/卸插件通常命中 `package.json`/`pnpm-lock.yaml`，改 `link:` 本地源码命中源码树，这两类主场景有专门离线用例。
 5. 环境快照不并入 `changedByFiles`；同一轮只发一条提醒。`envReminder` 关闭时，`turn/start` 不拍环境快照，轮尾也不提示。`enabled` 为假时整条链路不注册。
 
+### 10. 自查提醒（`nudge`）：只看工具名，不当作文件事实
+
+`nudge: true` 时才生效（默认关闭）。轮尾在文件与环境事实之后看 `state.toolCounts` 的键：至少有一个在动手类工具白名单里（`bash` / `shell` / `pwsh` / `exec` / `run` / `terminal` / `terminal_send` / `cua` / `cua_run_code` / `edit` / `write` / `apply_patch` / `present` / `subagent` / `subagent_fork` / `send_message`，按 `exec.name` 精确匹配；取不到 `toolCounts` 时 `sawAction=false`）、没写日志且本轮尚未提醒，就发一条 `nudge` 文案并记 `reminded`。同一轮顺序为文件 → 环境 → 自查，`reminded` 保证至多一条 steer；不做退避。它不检测任何文件，也不把工具和文件改动归因——只是给只看到工具调用、没看到官方文件变化的轮次一次自查机会；因此它不能补官方清单的盲区，只影响提醒频率。忽略清单不作用于它。
+
 ---
 
 ## 二、初始化与沙箱
 
-### 10. 初始化写入按会话沙箱策略解析
+### 11. 初始化写入按会话沙箱策略解析
 
 插件直调 `ctx.fs.writeText` 时传 `sandboxPolicy.resolve({session})` 的策略；省略的话 fs-sandbox 后端会退回默认 `workspace-write` + 进程 cwd，在「打开的其他目录工作区」里初始化会被拒（`file access denied under workspace-write mode`）。已实测并修复。
 
-### 11. 初始化不在工作区根创建文件
+### 12. 初始化不在工作区根创建文件
 
 只写 `日志\` 目录：`log-system.json`、`annals.json`、`.gitignore`、生成器、日志与系统资产备份都在里面。旧 `.dsh\annals.json` / `.dsh\annals-sessions.json` / `.dsh\log-system.json` / `.dsh\annals-asset-backups\` 与工作区根 `_日志索引.md` 由 `ensureWorkspaceLayout` 在读取路径时迁入 `日志\`：先写并校验新文件，再删旧文件；新配置已存在时以新文件为准，不合并也不覆盖。
 
@@ -115,7 +119,7 @@
 
 **注意**：位置校验的实际判据是「自己所在目录」或「自己的 `日志\` 子目录」里有 `.md` 文件 —— 若把脚本复制到一个同时也有 `日志\` 子目录的无关路径下，它会把那里当成独立工作区正常生成。后者在语义上是合法的（子目录确实可以是另一个工作区），所以只加了一条「祖先目录下也有 `日志\`」的 WARN 提示，不阻断。
 
-### 12. 初始化里的 `git init` 同样按会话沙箱策略执行
+### 13. 初始化里的 `git init` 同样按会话沙箱策略执行
 
 `ctx.shell.resolve` 不传 `sandboxPolicy` 时，`dsh-pwsh-sandbox` 会退回默认 `workspace-write` 并尝试 ACL 沙箱；本机 ACL 后端初始化失败（`windows-acl-run: AclSandbox init failed`），`git init` 被拒。
 
@@ -125,7 +129,7 @@
 
 ## 三、注册与宿主契约
 
-### 13. 技能注册必须带 `source`
+### 14. 技能注册必须带 `source`
 
 `ctx.skills.register()` 的 `validateRuntimeSkill` 不查 `source`，但 skill 工具加载时 `skills.get()` 会 `validateDefinition`，缺 `source` 抛：
 
@@ -135,13 +139,13 @@ loaded skill "annals" source must be a string
 
 已补 `source: 'dsh-annals'`。
 
-### 14. GUI 开关页与标题栏按钮来自 client 半
+### 15. GUI 开关页与标题栏按钮来自 client 半
 
 插件在 `package.json` 声明 `dsh.client.platform: "web"` 并导出 `./client`，宿主把它编进浏览器入口图（`/plugins` 路由，`window.__DSH_BOOT__` 里能看到 `dsh-annals` 条目）。
 
-**非 web profile 没有这一页**，只能改 `cordis.patch.yml`。设置页分「日志设置」「人设」两个 tab，共露 `enabled`、`memo`、`persona`、`personaPreset`、`personaCustoms` 五个控件；其余十个字段走 YAML。Web 端还在 `conversation.session.header.utilities` 注册一个 `annals-mute` 小本子按钮，只做「暂停/恢复当前 session」；它不占配置字段，也不进设置页。会话里的 annals 日志视图另有 **日志 / 检索 / 概览** 三页签，`memo` 开启时顶栏多一个「备忘录」页签（没有范围切换、不显示「＋ 写日志」）；日志和检索可切「本会话 / 全部」；v3 条目可在界面追加、改标题/正文/子项/项目键、删除。改写走 `POST /annals/api/entry`（`create` / `update` / `delete`）并沿用生成器校验与日志仓提交，`/annals/api/mute` 仍是独立的暂停开关。`editAvailable` 由 annals 总开关决定；关掉后界面编辑入口和 `/annals/api/entry` 都返回不可用，其余读路由保留。新建只在所选日期末尾追加；删条只支持 v3，补号与机器引用修复交给生成器，正文手写的「第 N 条」不改；`[session=]` 只对新条目生效，旧条目没有会话归属。
+**非 web profile 没有这一页**，只能改 `cordis.patch.yml`。设置页分「日志设置」「人设」两个 tab，共露 `enabled`、`memo`、`persona`、`personaPreset`、`personaCustoms` 五个控件；其余十一个字段走 YAML（`nudge` 不在 GUI 里）。Web 端还在 `conversation.session.header.utilities` 注册一个 `annals-mute` 小本子按钮，只做「暂停/恢复当前 session」；它不占配置字段，也不进设置页。会话里的 annals 日志视图另有 **日志 / 检索 / 概览** 三页签，`memo` 开启时顶栏多一个「备忘录」页签（没有范围切换、不显示「＋ 写日志」）；日志和检索可切「本会话 / 全部」；v3 条目可在界面追加、改标题/正文/子项/项目键、删除。改写走 `POST /annals/api/entry`（`create` / `update` / `delete`）并沿用生成器校验与日志仓提交，`/annals/api/mute` 仍是独立的暂停开关。`editAvailable` 由 annals 总开关决定；关掉后界面编辑入口和 `/annals/api/entry` 都返回不可用，其余读路由保留。新建只在所选日期末尾追加；删条只支持 v3，补号与机器引用修复交给生成器，正文手写的「第 N 条」不改；`[session=]` 只对新条目生效，旧条目没有会话归属。
 
-### 15. `annals_write` 只做机械那半
+### 16. `annals_write` 只做机械那半
 
 工具算编号、拼骨架、写 CRLF、按需刷新系统资产（用户改过的旧稿先备份），跑 `node 日志\_生成器\build-index.mjs`，非 0 就回滚这条。它**不判断该不该记**；`commit` 默认 true：日志目录是独立 git 仓时提交仓内全部待提交改动（包括生成器自动修复和索引），在主仓里时只提交当天日志文件；`commit:false` 可关。`tier` 传了就必须与实测档位一致，不一致直接抛错、不落盘。前提是日志系统已初始化（`日志\_生成器\build-index.mjs` 存在，旧扁平 `日志\build-index.mjs` 也认），否则报错；宿主没有 `node` 时生成器跑不起来，同样回滚。
 

@@ -376,14 +376,14 @@ test('Config：导出 Standard Schema，validate 填充默认值', () => {
   assert.equal(Config['~standard'].vendor, 'schemastery');
 
   // 这些字段必须都是 volatile，否则 settings.describe() 里不会出现 annals 命名空间。
-  for (const field of ['enabled', 'skill', 'section', 'persona', 'personaPreset', 'personaCustoms', 'reminder', 'initTool', 'skipSubagents']) {
+  for (const field of ['enabled', 'skill', 'section', 'persona', 'personaPreset', 'personaCustoms', 'reminder', 'nudge', 'initTool', 'skipSubagents']) {
     assert.equal(Config.dict[field].meta.volatile, true, field + ' 应为 volatile');
   }
   assert.deepEqual(
     Object.keys(Config.dict).sort(),
     [
       'disabledPresets', 'enabled', 'envReminder', 'initTool', 'linksTool', 'memo',
-      'persona', 'personaCustoms', 'personaPreset', 'queryTool', 'reminder', 'section',
+      'nudge', 'persona', 'personaCustoms', 'personaPreset', 'queryTool', 'reminder', 'section',
       'skill', 'skipSubagents', 'writeTool',
     ],
     'Config 字段集合应与文档清单一致（旧补漏开关已删除）',
@@ -398,6 +398,8 @@ test('Config：导出 Standard Schema，validate 填充默认值', () => {
   }
   assert.equal(typeof defaults.value.persona.get, 'function', 'persona 应是引用对象');
   assert.equal(defaults.value.persona.get(), false, 'persona 默认应为 false');
+  assert.equal(typeof defaults.value.nudge.get, 'function', 'nudge 应是引用对象');
+  assert.equal(defaults.value.nudge.get(), false, 'nudge 默认应为 false');
   assert.equal(defaults.value.personaPreset.get(), 'standard', 'personaPreset 默认应为 standard');
   assert.deepEqual(defaults.value.personaCustoms.get(), [], 'personaCustoms 默认应为空数组');
 
@@ -995,6 +997,7 @@ function reminderHarness(root, logDate, logStamps) {
     workspace: 'enabled',
     presented: false,
     wroteLog: false,
+    toolCounts: new Map(),
     logDate,
     logStamps,
     envSnapshot: undefined,
@@ -1006,6 +1009,7 @@ function reminderHarness(root, logDate, logStamps) {
   const d = {
     enabled: true,
     wantReminder: true,
+    nudge: false,
     wantEnvReminder: false,
     skipSubagents: true,
     presetSkipped: () => false,
@@ -3288,6 +3292,12 @@ test('提醒文案：三类模板带线索和用户定稿的公共尾部', () =>
   assert.ok(env.text.includes('- 本轮调用过的工具：未记录到'));
   assert.ok(env.text.endsWith(REMINDER_TAIL));
 
+  const nudge = buildReminderMessage('nudge', { tools: new Map([['pwsh', 2]]) });
+  assert.equal(nudge.summary, '本轮有动手类工具调用，自查是否要写日志');
+  assert.ok(nudge.text.startsWith('本轮调用过动手类工具，但还没有写今天的日志。\n\n请根据本轮已有上下文自查：本轮有值得记的（改了什么 / 定了什么 / 踩了什么坑）就写一条，没有就跳过。'));
+  assert.ok(nudge.text.includes('`pwsh`×2'));
+  assert.ok(nudge.text.endsWith(REMINDER_TAIL));
+
   const dirty = buildReminderMessage('files', { official: { paths: ['a\nb`c'], total: 1 } });
   assert.ok(dirty.text.includes("  - `a b'c`"), '路径里的换行和反引号不能破坏提示词');
 });
@@ -3371,4 +3381,105 @@ test('提醒注入：官方路径 + 工具次数，PTC 嵌套计数且按轮清�
   const text2 = agent.steers[1].content[0].text;
   assert.match(text2, /gamma\.txt/);
   assert.match(text2, /本轮调用过的工具：未记录到/);
+});
+
+// ---------------------------------------------------------------------------
+// 自查提醒（nudge）
+// ---------------------------------------------------------------------------
+
+async function openNudgeTurn(t, config, options = {}) {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  await initWorkspace(ctx, root);
+  apply(ctx, config);
+  const session = {
+    id: options.id ?? 'session-nudge',
+    header: { origin: options.origin ?? 'primary' },
+  };
+  const agent = makeAgent(session);
+  emit(ctx, 'agent/created', { agent, source: 'startup' });
+  await tick();
+  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
+  return { root, ctx, session, agent };
+}
+
+test('nudge：动手工具 + 无事实变化 + 未写日志 + 开 nudge → 恰好一次 steer，文案含跳过语义', async (t) => {
+  const h = await openNudgeTurn(t, { nudge: true });
+  emitPreExecute(h.ctx, h.agent, 'pwsh', { command: 'echo hi' }, { callId: 'nudge-pwsh-1' });
+  emit(h.ctx, 'agent/turn-stopping', { agent: h.agent, turn: 1 });
+  emit(h.ctx, 'agent/turn-stopping', { agent: h.agent, turn: 1 });
+
+  assert.equal(h.agent.steers.length, 1, '同一轮最多一条自查提醒');
+  const message = h.agent.steers[0];
+  const text = message.content[0].text;
+  assert.ok(text.startsWith('本轮调用过动手类工具，但还没有写今天的日志。'));
+  assert.match(text, /有值得记的（改了什么 \/ 定了什么 \/ 踩了什么坑）就写一条，没有就跳过/);
+  assert.match(text, /`pwsh`×1/);
+  assert.equal(message.source.summary, '本轮有动手类工具调用，自查是否要写日志');
+});
+
+test('nudge：已写当天日志 → 不发自查提醒', async (t) => {
+  const h = await openNudgeTurn(t, { nudge: true });
+  emitPreExecute(h.ctx, h.agent, 'pwsh', { command: 'echo hi' }, { callId: 'nudge-log-1' });
+  emit(h.ctx, 'session/event', h.session, {
+    type: 'tool/call',
+    data: { name: 'write', arguments: JSON.stringify({ file_path: `日志/${localDate()}.md` }) },
+  });
+  emit(h.ctx, 'agent/turn-stopping', { agent: h.agent, turn: 1 });
+
+  assert.equal(h.agent.steers.length, 0);
+});
+
+test('nudge：文件事实命中 → 只发文件提醒，不发自查提醒', async (t) => {
+  const h = await openNudgeTurn(t, { nudge: true });
+  writeFileSync(join(h.root, 'work.txt'), 'x\n', 'utf8');
+  emitPreExecute(h.ctx, h.agent, 'pwsh', { command: 'echo hi' }, { callId: 'nudge-file-1' });
+  emit(h.ctx, 'agent/turn-stopping', { agent: h.agent, turn: 1 });
+
+  assert.equal(h.agent.steers.length, 1);
+  const text = h.agent.steers[0].content[0].text;
+  assert.match(text, /检测到工作区有文件变化/);
+  assert.doesNotMatch(text, /本轮调用过动手类工具/);
+});
+
+test('nudge：环境事实命中 → 只发环境提醒，不发自查提醒', async (t) => {
+  const h = await openEnvTurn(t, { nudge: true });
+  emitPreExecute(h.ctx, h.agent, 'pwsh', { command: 'echo hi' }, { callId: 'nudge-env-1' });
+  writeFileSync(join(h.profile, 'cordis.patch.yml'), '[]\n# env changed\n', 'utf8');
+  emit(h.ctx, 'agent/turn-stopping', { agent: h.agent, turn: 1 });
+
+  assert.equal(h.agent.steers.length, 1);
+  const text = h.agent.steers[0].content[0].text;
+  assert.match(text, /运行环境/);
+  assert.doesNotMatch(text, /本轮调用过动手类工具/);
+});
+
+test('nudge：关闭时（默认）→ 不发自查提醒', async (t) => {
+  const h = await openNudgeTurn(t, {});
+  emitPreExecute(h.ctx, h.agent, 'pwsh', { command: 'echo hi' }, { callId: 'nudge-off-1' });
+  emit(h.ctx, 'agent/turn-stopping', { agent: h.agent, turn: 1 });
+
+  assert.equal(h.agent.steers.length, 0);
+});
+
+test('nudge：只读工具（如 web_search）→ 不发自查提醒', async (t) => {
+  const h = await openNudgeTurn(t, { nudge: true });
+  emitPreExecute(h.ctx, h.agent, 'web_search', { query: 'x' }, { callId: 'nudge-read-1' });
+  emit(h.ctx, 'agent/turn-stopping', { agent: h.agent, turn: 1 });
+
+  assert.equal(h.agent.steers.length, 0);
+});
+
+test('nudge：会话静音或子代理会话 → 不发自查提醒', async (t) => {
+  const muted = await openNudgeTurn(t, { nudge: true }, { id: 'session-nudge-muted' });
+  emitPreExecute(muted.ctx, muted.agent, 'pwsh', { command: 'echo hi' }, { callId: 'nudge-muted-1' });
+  setSessionMuted(muted.root, muted.session.id, true);
+  emit(muted.ctx, 'agent/turn-stopping', { agent: muted.agent, turn: 1 });
+  assert.equal(muted.agent.steers.length, 0, '静音会话不发自查提醒');
+
+  const sub = await openNudgeTurn(t, { nudge: true }, { id: 'session-nudge-sub', origin: 'subagent' });
+  emitPreExecute(sub.ctx, sub.agent, 'pwsh', { command: 'echo hi' }, { callId: 'nudge-sub-1' });
+  emit(sub.ctx, 'agent/turn-stopping', { agent: sub.agent, turn: 1 });
+  assert.equal(sub.agent.steers.length, 0, '默认 skipSubagents 时不发自查提醒');
 });

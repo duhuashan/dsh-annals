@@ -62,9 +62,9 @@ test('配置字段数：Config schema 与文档总数一致', () => {
   const end = idx.indexOf('\n});', start);
   const block = idx.slice(start, end + 4);
   const count = (block.match(/^\s{2}[a-zA-Z][a-zA-Z0-9]*:\s*z\b/gm) || []).length;
-  assert.equal(count, 15, `Config 实际有 ${count} 个字段，文档说十五个 —— 改了 schema 要同步`);
-  const docTotal = /十五个字段/.test(A + L + M) || /15\s*个字段/.test(A + L + M);
-  assert.ok(docTotal, '文档里找不到「十五个字段」的总数表述');
+  assert.equal(count, 16, `Config 实际有 ${count} 个字段，文档说十六个 —— 改了 schema 要同步`);
+  const docTotal = /十六个字段/.test(A + L + M) || /16\s*个字段/.test(A + L + M);
+  assert.ok(docTotal, '文档里找不到「十六个字段」的总数表述');
 });
 
 test('提醒基础层口径统一：官方变更清单 + present，不再出现旧「三条证据」', () => {
@@ -88,6 +88,9 @@ test('提醒文案约定：线索 + 基于本轮已有上下文的行动规则',
   assert.match(R, /REMINDER_MAX_ITEMS = 12/, '提醒线索每类应有 12 条上限');
   assert.match(R, /buildReminderMessage/, '提醒文案应由 buildReminderMessage 统一组装');
   assert.match(B, /buildReminderMessage\('env'/, '环境提醒应带已有环境路径线索');
+  assert.match(B, /buildReminderMessage\('nudge'/, '自查提醒应带本轮工具调用线索');
+  assert.match(A, /自查提醒（`nudge`，默认关闭）/, 'ARCHITECTURE 应说明自查提醒 nudge');
+  assert.match(M, /`nudge` 默认关闭/, 'README 应说明 nudge 默认关闭');
   assert.match(A, /tool-observer/, 'ARCHITECTURE 应说明工具调用次数线索');
   assert.match(A, /presentedFiles[\s\S]*toolCounts/, 'ARCHITECTURE 状态表应写清提醒线索字段');
   for (const [name, txt] of DOCS) {

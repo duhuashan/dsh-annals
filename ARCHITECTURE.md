@@ -85,8 +85,8 @@ export const inject = ['skills', 'systemPrompt', 'tools', 'fs', 'shell', 'workin
 | `session/event` → `tool/call` | 工具**执行前** | 文件工具（write/edit 等）按路径形状记 `wroteLog`；不再观察 shell |
 | `session/event` → `workspace/changes` | 官方摘要追加到会话时 | 若本轮 turn-stopping 先跑且 pending 匹配，`queueMicrotask` 后重判提醒 |
 | `session/event` → `turn/end` | 轮次结束 | 清掉未触发的 pending 补偿锚点 |
-| `tools/pre-execute` | 工具调用准备阶段（waterfall） | `tool-observer` 在 `enabled && reminder` 时记本轮本机工具名次数与 callId，给提醒文案提供线索；必须 `return next()` |
-| `agent/turn-stopping` | 轮次即将收尾 | 依次判文件事实（官方摘要 + present）→ 环境事实（`envReminder`），是则 `agent.steer()` 插一条消息，每轮至多一次 |
+| `tools/pre-execute` | 工具调用准备阶段（waterfall） | `tool-observer` 在 `enabled && reminder` 时记本轮本机工具名次数与 callId，给提醒文案提供线索；`nudge` 开启时这些工具名也用来判断有没有动手类工具调用。必须 `return next()` |
+| `agent/turn-stopping` | 轮次即将收尾 | 依次判文件事实（官方摘要 + present）→ 环境事实（`envReminder`）→ 自查（`nudge`），是则 `agent.steer()` 插一条消息，每轮至多一次 |
 | `session/disposed` | 会话销毁 | 清掉该会话的逐会话状态 |
 
 ### 为什么 `agent.steer()` 能当场生效
@@ -131,10 +131,10 @@ return hasGen ? 'enabled' : 'undecided';
 | `logStamps` | 轮首时所有日期日志 `日期 → {mtimeMs, size}` | 判「这轮写没写日志」的客观依据；跨零点后写次日日志也能认出来 |
 | `presented` | 本轮是否收到成功的 `present` 交付 | 基础触发依据；空文件列表或别的轮次不算 |
 | `presentedFiles` | 本轮 `present` 事件里的文件路径（去重） | 提醒线索；实时事件与轮尾快照兜底共用 |
-| `toolCounts` / `toolCallIds` | 本轮经过本机 `tools/pre-execute` 的工具名计数 / 已计数的 callId | 仅作提醒线索，不参与该不该提醒；含 PTC 嵌套，轮切清零 |
+| `toolCounts` / `toolCallIds` | 本轮经过本机 `tools/pre-execute` 的工具名计数 / 已计数的 callId | 作提醒线索；nudge 开启时键名还用于判断本轮有没有动手类工具调用（白名单精确匹配）。含 PTC 嵌套，轮切清零 |
 | `envSnapshot` / `envChanged` / `envChangedPaths` | 轮首当前实例环境文件快照 / 轮尾比对布尔缓存 / 同一次比对的变化路径 | 仅 `envReminder`；路径列表用作提醒线索，范围见 LIMITATIONS |
 | `pendingTurn` / `pendingAgent` | 本轮 turn-stopping 时官方摘要尚未就绪 | 等 `workspace/changes` 到达后 microtask 重判；`turn/end`、下一轮或事件到达后清掉 |
-| `reminded` / `envReminded` | 文件/环境提醒已发过的轮次号 | 每轮最多一次；文件事实优先，环境事实不会与它叠加 |
+| `reminded` / `envReminded` | 已发过提醒（文件/环境/自查）的轮次号 | 每轮最多一次；顺序文件 → 环境 → 自查，先到先发不留叠加 |
 
 `turn/start` 时如果发现 `state.workspace === undefined`（会话恢复、插件热重载后继续旧会话），会补判一次状态 —— 但**只判状态、不注入引导**，引导只在 `agent/created` 时问一次。
 
@@ -144,18 +144,18 @@ return hasGen ? 'enabled' : 'undecided';
 
 两个入口在读取真实状态：
 
-- `evaluateReminder` 开头解析出 cwd 后先查 `isSessionMuted(cwd, session.id)`，命中即返回：普通文件提醒、`present` 和环境提醒都不再往下走。
+- `evaluateReminder` 开头解析出 cwd 后先查 `isSessionMuted(cwd, session.id)`，命中即返回：文件提醒、`present`、环境提醒和自查提醒都不再往下走。
 - `annals_write.execute` 在拿 cwd 后、`writeLogEntry` 前检查；命中则抛错，不写文件、不跑生成器。`annals_query` / `annals_links` / `annals_init` 以及提醒里的只读工作都不受它影响。
 
 工具表与系统提示不按开关动态增删，避免 `annals_write` 从 schema 里消失导致前缀缓存失效；`skipSubagents` 仍按原逻辑先跳过子代理。按钮和 HTTP 路由见下面的 Web API 段。
 
 ---
 
-## 提醒引擎：事实提醒（官方 + present + 环境）
+## 提醒引擎：两臂——事实提醒与自查提醒
 
 它回答两个问题：这轮有没有该提醒的文件变化？这轮写日志了吗？
 
-0.11 起不再自己拍整区快照。文件事实只认宿主的两条结构化事实：官方 `workspaceChanges` 摘要本轮 `total > 0`，以及本轮成功的 `present`。环境事实由 `envReminder`（默认开启）比较当前实例的环境文件快照，与文件事实分开计。
+0.11 起不再自己拍整区快照。事实提醒（默认）认宿主的两条结构化事实：官方 `workspaceChanges` 摘要本轮 `total > 0`，以及本轮成功的 `present`；环境事实由 `envReminder`（默认开启）比较当前实例的环境文件快照，并入事实臂但与文件事实分开计。自查提醒（`nudge`，默认关闭）只在本轮调用过动手类工具时，于收尾再请模型自查一次。三段顺序固定：文件 → 环境 → 自查，每轮至多一条 steer。
 
 ### 文件事实（默认）
 
@@ -172,7 +172,7 @@ return hasGen ? 'enabled' : 'undecided';
 
 ### 提醒文案：已有线索 + 行动规则
 
-`lib/core/reminder-prompt.js` 的 `buildReminderMessage(kind, facts)` 统一生成 `files` / `present` / `env` 三类提醒的 `text` 和 `summary`（给 `makeUserMessage` 的结构化摘要）。开头固定说明触发的变化事实，并强调线索不能证明是本会话或某个工具改的（环境文件由当前实例多个会话共享）。
+`lib/core/reminder-prompt.js` 的 `buildReminderMessage(kind, facts)` 统一生成 `files` / `present` / `env` / `nudge` 四类提醒的 `text` 和 `summary`（给 `makeUserMessage` 的结构化摘要）。事实类开头固定说明触发的变化事实，并强调线索不能证明是本会话或某个工具改的（环境文件由当前实例多个会话共享）；`nudge` 开头简短说明本轮调用过动手类工具，请模型自查有值得记的就写一条、没有就跳过。
 
 线索小节只输出已经拿到的数据：官方文件清单（含 `total`、截断说明）、本轮 `present` 的文件、有变化的环境路径、本轮调用过的工具次数；每类最多列 12 条，工具最多 12 种（按次数降序），没有记录时写「未记录到」。线索不会触发额外扫描，也不做「哪个工具改了哪个文件」的归因。
 
@@ -214,6 +214,10 @@ return hasGen ? 'enabled' : 'undecided';
 - 不观察：会话、日志、缓存、`storages`、`attachments`、凭据、其他 profile/home、`node_modules`、`.git` 等。具体排除与边界见 LIMITATIONS。
 
 轮尾重拍并只比变化：`envSurfaceChangedPaths()` 返回固定文件自身或有关来源新增/删除/`mtimeMs`/`size` 改变的路径数组，存成 `envChanged` 与 `envChangedPaths`（缓存）。**不并入 `changedByFiles`**；同一轮文件提醒优先，环境提醒只在 `!wroteLog`、未提醒且 `envReminder` 开时发一次，专用文案并列出变化路径。发送时同时在 `reminded` 与 `envReminded` 记本轮，避免官方摘要晚到重判时叠加第二条。纯环境变更（文件提醒条件不成立）也能单独提醒。
+
+### 自查提醒（`nudge`，默认关闭）
+
+`nudge: true` 时，轮尾在文件与环境事实之后再看一眼本轮工具调用：`sawAction` 为真（`state.toolCounts` 的键里至少有一个在动手类工具白名单里）、`!wroteLog`、且 `state.reminded` 没记过本轮，就用 `buildReminderMessage('nudge', { tools: state.toolCounts })` 发一条简短的自查提醒并记 `reminded`。白名单按实际工具名精确匹配：`bash`、`shell`、`pwsh`、`exec`、`run`、`terminal`、`terminal_send`、`cua`、`cua_run_code`、`edit`、`write`、`apply_patch`、`present`、`subagent`、`subagent_fork`、`send_message`；取不到 `toolCounts` 时 `sawAction=false`。它不依据文件事实，也不判断工具改了什么，只给「动了手却没落进官方清单」的轮次一次自查机会。不进 GUI，不做退避；每轮至多一条 steer，前面任一段发过提醒就不再发。
 
 ---
 
@@ -478,7 +482,7 @@ export function readFlag(config, field, fallback = true) {
 
 ### GUI 只渲染 5 个
 
-`client/client.js` 的 `FIELDS` 有 `enabled`、`memo`、`persona`、`personaPreset`、`personaCustoms`。其余十个字段（`skill` / `section` / `reminder` / `envReminder` / `initTool` / `skipSubagents` / `disabledPresets` / `queryTool` / `linksTool` / `writeTool`）只能改 `cordis.patch.yml`。
+`client/client.js` 的 `FIELDS` 有 `enabled`、`memo`、`persona`、`personaPreset`、`personaCustoms`。其余十一个字段（`skill` / `section` / `reminder` / `envReminder` / `nudge` / `initTool` / `skipSubagents` / `disabledPresets` / `queryTool` / `linksTool` / `writeTool`）只能改 `cordis.patch.yml`。
 
 这是有意的：日志设置页的开关与两个人设选择已经是日常会调的部分；`queryTool` / `linksTool` 等工具注册开关属于基础能力，补齐要靠 YAML。GUI 上摆太多开关，只会制造「关了也能用」的错觉。
 
@@ -570,7 +574,7 @@ export function readFlag(config, field, fallback = true) {
 - **工作区状态**：三态判定、老工作区兼容
 - **注册**：技能 / 规矩 / 工具注册形态、Config schema 形状
 - **引导注入**：`undecided` 时注入、已启用时不注入
-- **提醒**：官方摘要三态、服务缺失告警、摘要晚到（microtask 重判 / turn-end 清理）、忽略清单、`present` 实时/快照；三类提醒文案开头与逐字公共尾部、每类 12 条上限与截断、路径/环境/工具线索、PTC 工具计数与轮切清零；旧「不用记」短语不再静音、按 session 的暂停开关（提醒/写入/隔离/损坏）
+- **提醒**：官方摘要三态、服务缺失告警、摘要晚到（microtask 重判 / turn-end 清理）、忽略清单、`present` 实时/快照；四类提醒文案开头与逐字公共尾部、每类 12 条上限与截断、路径/环境/工具线索、PTC 工具计数与轮切清零；`nudge` 的各类门控（动手工具无事实变化、已写日志、文件事实命中、环境事实命中、关闭、只读工具、静音/子代理）与三段顺序；旧「不用记」短语不再静音、按 session 的暂停开关（提醒/写入/隔离/损坏）
 - **日志日期快照与区间判定**：`snapshotLogStamps` 两种布局、`logWroteInRange` 新增/改动/删除、区间外旧日志不算、跨零点写次日日志不误催、只改旧日志仍提醒
 - **工具**：`annals_init` 两个分支、`annals_query` 检索入口
 - **检索质量**：真机踩出来的回归
