@@ -50,7 +50,6 @@ import {
   readSessionMutes,
   setSessionMuted,
   isSessionMuted,
-  recordProbe,
   writeLogEntry,
   commitLogChanges,
   composeEntryBlock,
@@ -1729,46 +1728,6 @@ test('检索：全库都没有的词返回 0 条，不硬凑', async () => {
   assert.equal(r.hits.length, 0, '只靠一个通用 bigram 蹭上的命中应当被 ABS_FLOOR 挡掉');
 });
 
-test('annals_query：probe 默认关闭时不写埋点', async (t) => {
-  const root = makeRoot();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  makeLogDir(root, {
-    '2026-10-20.md': ['# 2026-10-20', '', logEntry(1, '09:00:00', 'A', '生成器加了时间戳字段', '写入时刻。'), ''].join('\n'),
-  });
-  const ctx = makeCtx(root);
-  apply(ctx, {});
-  const tool = ctx.registered.tools.find((x) => x.name === 'annals_query');
-  const agent = makeAgent({ header: {} });
-
-  await tool.execute({ query: '时间戳' }, { agent });
-
-  assert.equal(existsSync(join(root, '日志', 'annals-probe.jsonl')), false,
-    'probe 默认关闭，不该产生埋点文件');
-});
-
-test('annals_query：每次调用都写一条埋点', async (t) => {  const root = makeRoot();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  makeLogDir(root, {
-    '2026-10-20.md': ['# 2026-10-20', '', logEntry(1, '09:00:00', 'A', '生成器加了时间戳字段', '写入时刻。'), ''].join('\n'),
-  });
-  const ctx = makeCtx(root);
-  apply(ctx, { probe: true });
-  const tool = ctx.registered.tools.find((x) => x.name === 'annals_query');
-  const agent = makeAgent({ header: {} });
-
-  await tool.execute({ query: '时间戳' }, { agent });
-  await tool.execute({ query: '看板' }, { agent });
-
-  const probe = join(root, '日志', 'annals-probe.jsonl');
-  assert.ok(existsSync(probe), '没有写埋点 —— 两周后就无从判断这扇门有没有人推');
-  const lines = readFileSync(probe, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-  assert.equal(lines.length, 2);
-  assert.equal(lines[0].tool, 'annals_query');
-  assert.equal(lines[0].query, '时间戳');
-  assert.equal(typeof lines[0].at, 'string');
-  assert.equal(typeof lines[0].hits, 'number');
-});
-
 test('normalizeUserText：剥掉寒暄，留下实质内容', () => {
   // 为什么要剥：覆盖率的分母是查询串字符数（query.js 的 coverageOf），
   // 「你好，能不能帮我看看…」这类前缀一个都不可能出现在日志里，
@@ -1800,74 +1759,6 @@ test('normalizeUserText：超长时从尾部截断，阈值内原样返回', () 
 
   // 换行必须压成空格：tokenize 按空白切分，留着换行只是白给分母加字符。
   assert.equal(normalizeUserText('第一行\n\n第二行'), '第一行 第二行');
-});
-
-test('annals_query：写对照埋点，记模型词与原话各查到什么', async (t) => {
-  // 要回答的问题只有一个：换输入源到底有没有收益。单看任何一边都不算数 ——
-  // 真正有信息量的是 agree（两边 top1 是不是同一条）。
-  const root = makeRoot();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  makeLogDir(root, {
-    '2026-10-20.md': [
-      '# 2026-10-20',
-      '',
-      logEntry(1, '09:00:00', 'A', '改插件源码必须重启 DSH 才生效', '热重载不覆盖插件本体。'),
-      '',
-      logEntry(2, '10:00:00', 'A', '日志看板交付', '四屏全部验收通过。'),
-      '',
-    ].join('\n'),
-  });
-  const ctx = makeCtx(root);
-  apply(ctx, { probe: true });
-  const tool = ctx.registered.tools.find((x) => x.name === 'annals_query');
-  const session = { header: {} };
-  const agent = makeAgent(session);
-
-  // 模拟一轮：用户说完话（累进 userText），然后模型才调工具。
-  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
-  emit(ctx, 'session/event', session, {
-    type: 'user/message',
-    data: { source: { kind: 'user' }, content: [{ type: 'text', text: '你好，改插件源码为什么没生效' }] },
-  });
-  emit(ctx, 'session/event', session, { type: 'tool/call', data: { name: 'annals_query', arguments: '{"query":"重启插件"}' } });
-  await tool.execute({ query: '重启插件' }, { agent });
-
-  const lines = readFileSync(join(root, '日志', 'annals-probe.jsonl'), 'utf8')
-    .trim().split('\n').map((l) => JSON.parse(l));
-  const cmp = lines.find((x) => x.tool === 'probe-compare');
-  assert.ok(cmp, '没有写对照埋点 —— 就没法回答「换输入源有没有收益」');
-  assert.equal(cmp.query, '重启插件');
-  assert.equal(cmp.userText, '改插件源码为什么没生效', '寒暄应当已被剥掉');
-  assert.equal(typeof cmp.queryHits, 'number');
-  assert.equal(typeof cmp.userHits, 'number');
-  assert.equal(typeof cmp.agree, 'boolean');
-  assert.ok('queryTopRankInUser' in cmp, '要记下模型词的 top1 在原话结果里排第几');
-  // 只记定位与分数，不记标题 —— 标题里常含查询词，攒多了又是新的自指污染。
-  if (cmp.queryTop !== null) {
-    assert.deepEqual(Object.keys(cmp.queryTop).sort(), ['date', 'num', 'score']);
-  }
-});
-
-test('annals_query：用户原话为空时不该写对照埋点', async (t) => {
-  // 没有原话就无从对照。写一条全是 null 的记录只会污染统计口径。
-  const root = makeRoot();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  makeLogDir(root, {
-    '2026-10-20.md': ['# 2026-10-20', '', logEntry(1, '09:00:00', 'A', '生成器加了时间戳字段', '写入时刻。'), ''].join('\n'),
-  });
-  const ctx = makeCtx(root);
-  apply(ctx, { probe: true });
-  const tool = ctx.registered.tools.find((x) => x.name === 'annals_query');
-  const agent = makeAgent({ header: {} });
-
-  await tool.execute({ query: '时间戳' }, { agent });
-
-  const lines = readFileSync(join(root, '日志', 'annals-probe.jsonl'), 'utf8')
-    .trim().split('\n').map((l) => JSON.parse(l));
-  assert.equal(lines.filter((x) => x.tool === 'probe-compare').length, 0,
-    '没有用户原话时不该写对照埋点');
-  assert.equal(lines.filter((x) => x.tool === 'annals_query').length, 1,
-    '普通埋点仍然要写');
 });
 
 // ---------------------------------------------------------------------------
@@ -2059,133 +1950,6 @@ test('present 事件没有文件或不是本轮 → 不提醒', async (t) => {
 });
 
 // ---------------------------------------------------------------------------
-// 漏查探测：只记，不打扰
-// ---------------------------------------------------------------------------
-
-/** 造一个已启用日志系统的会话，供探测用例共用。 */
-async function probeSetup(t) {
-  const root = makeRoot();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  makeLogDir(root, {
-    '2026-10-20.md': [
-      '# 2026-10-20',
-      '',
-      logEntry(1, '09:00:00', 'A', '给 build-index 加了时间戳字段', '写入时刻怎么取。'),
-      '',
-    ].join('\n'),
-  });
-  const ctx = makeCtx(root);
-  await initWorkspace(ctx, root);
-  apply(ctx, { probe: true });
-  const session = {
-    id: 'session-probe',
-    header: { origin: 'primary' },
-  };
-  const agent = makeAgent(session);
-  emit(ctx, 'agent/created', { agent, source: 'startup' });
-  await tick();
-  return { root, ctx, session, agent };
-}
-
-test('漏查探测：写了日志提过的文件但没查 → 记一条 probe-miss', async (t) => {
-  const { root, ctx, session, agent } = await probeSetup(t);
-  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
-  // 文件名撞上日志里提过的词（build-index）
-  emit(ctx, 'session/event', session, {
-    type: 'tool/call',
-    data: { name: 'write', arguments: JSON.stringify({ file_path: join(root, 'build-index.mjs') }) },
-  });
-  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
-
-  const probe = join(root, '日志', 'annals-probe.jsonl');
-  assert.ok(existsSync(probe), '该记漏查却没有埋点');
-  const rec = JSON.parse(readFileSync(probe, 'utf8').trim().split('\n')[0]);
-  assert.equal(rec.tool, 'probe-miss');
-  assert.match(rec.query, /build-index/);
-  assert.ok(rec.top, '应当带上最高分命中，否则两周后没法判断是不是真的重复');
-  assert.match(rec.top.title, /时间戳/);
-});
-
-test('漏查探测：这轮查过了就不再记', async (t) => {
-  const { root, ctx, session, agent } = await probeSetup(t);
-  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
-  emit(ctx, 'session/event', session, {
-    type: 'tool/call',
-    data: { name: 'annals_query', arguments: JSON.stringify({ query: 'build-index' }) },
-  });
-  emit(ctx, 'session/event', session, {
-    type: 'tool/call',
-    data: { name: 'write', arguments: JSON.stringify({ file_path: join(root, 'build-index.mjs') }) },
-  });
-  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
-
-  const probe = join(root, '日志', 'annals-probe.jsonl');
-  const lines = existsSync(probe) ? readFileSync(probe, 'utf8').trim().split('\n').filter(Boolean) : [];
-  const misses = lines.map((l) => JSON.parse(l)).filter((r) => r.tool === 'probe-miss');
-  assert.equal(misses.length, 0, '查过了就不该记成漏查');
-});
-
-test('漏查探测：日志里没提过这些词 → 不记（这是在做新东西）', async (t) => {
-  const { root, ctx, session, agent } = await probeSetup(t);
-  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
-  emit(ctx, 'session/event', session, {
-    type: 'tool/call',
-    data: { name: 'write', arguments: JSON.stringify({ file_path: join(root, 'zebra-quux-7788.py') }) },
-  });
-  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
-
-  const probe = join(root, '日志', 'annals-probe.jsonl');
-  const lines = existsSync(probe) ? readFileSync(probe, 'utf8').trim().split('\n').filter(Boolean) : [];
-  const misses = lines.map((l) => JSON.parse(l)).filter((r) => r.tool === 'probe-miss');
-  assert.equal(misses.length, 0);
-});
-
-test('漏查探测：不注入、不 steer、不改行为', async (t) => {
-  const { root, ctx, session, agent } = await probeSetup(t);
-  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
-  // 真的落盘：轮尾以工作区快照为准，只发 tool/call 不写文件会被正确判成「没改」。
-  // （这条曾经不落盘也能过 —— 因为埋点文件当时被算进工作区快照，
-  //  写一行埋点就够触发「改过文件」。那个 bug 修掉后这里必须真写。）
-  writeFileSync(join(root, 'build-index.mjs'), 'x\n', 'utf8');
-  emit(ctx, 'session/event', session, {
-    type: 'tool/call',
-    data: { name: 'write', arguments: JSON.stringify({ file_path: join(root, 'build-index.mjs') }) },
-  });
-  const before = agent.steers.length;
-  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
-  // 探测本身不能制造任何提醒 —— 只有「没写日志」那条会 steer。
-  // 这里写的是工作区里的文件、没写日志，所以应当只有 1 条（催写日志），不是 2 条。
-  assert.equal(agent.steers.length, before + 1);
-  assert.match(agent.steers[0].content[0].text, /还没有写今天的日志/);
-});
-
-test('漏查探测：probe=false 时完全不记', async (t) => {
-  const root = makeRoot();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  makeLogDir(root, {
-    '2026-10-20.md': ['# 2026-10-20', '', logEntry(1, '09:00:00', 'A', '给 build-index 加了时间戳字段', '写入时刻。'), ''].join('\n'),
-  });
-  const ctx = makeCtx(root);
-  await initWorkspace(ctx, root);
-  apply(ctx, { probe: false });
-  const session = { id: 'session-probe2', header: { origin: 'primary' }, snapshotEvents: () => [] };
-  const agent = makeAgent(session);
-  emit(ctx, 'agent/created', { agent, source: 'startup' });
-  await tick();
-
-  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
-  emit(ctx, 'session/event', session, {
-    type: 'tool/call',
-    data: { name: 'write', arguments: JSON.stringify({ file_path: join(root, 'build-index.mjs') }) },
-  });
-  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
-
-  const probe = join(root, '日志', 'annals-probe.jsonl');
-  const lines = existsSync(probe) ? readFileSync(probe, 'utf8').trim().split('\n').filter(Boolean) : [];
-  assert.equal(lines.filter((l) => JSON.parse(l).tool === 'probe-miss').length, 0);
-});
-
-// ---------------------------------------------------------------------------
 // 自指误报：插件自己写的状态文件不能算「工作区改过」
 // ---------------------------------------------------------------------------
 
@@ -2204,18 +1968,15 @@ test('自指误报：只调 annals_query、什么都没改 → 不催写日志',
   await tick();
 
   emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
-  // 一轮里唯一发生的事：调了一次检索工具。它会往 日志\annals-probe.jsonl 追加一行。
+  // 一轮里唯一发生的事：调了一次只读检索工具。
   emit(ctx, 'session/event', session, {
     type: 'tool/call',
     data: { name: 'annals_query', arguments: JSON.stringify({ query: 'build-index' }) },
   });
-  recordProbe(ctx, root, { tool: 'annals_query', query: 'build-index', hits: 3 });
   const before = agent.steers.length;
   emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
 
   // 只读查询不是「改了工作区」—— 不该有任何提醒。
-  // 曾经这里会误报：埋点文件在整区快照里，写它等于改工作区，
-  // 于是「查得越多，被催得越勤」，正好打在本工具要治的病上。
   assert.equal(agent.steers.length, before, '只调了一次只读检索，不该被催写日志');
 });
 

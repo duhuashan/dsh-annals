@@ -88,7 +88,7 @@
 
 ### 10. 会话级暂停：不改工具表，只挡写入与提醒
 
-用户点会话标题栏的小本子图标即暂停当前 session。忽略清单和会话暂停表合并在 `日志\annals.json`（version 2）：`{ "version": 2, "ignoreDirs": [...], "muted": { "<sessionId>": "<ISO 时间>" } }`；启用状态仍在 `日志\log-system.json`。两边的写入都保留另一半字段。`evaluateReminder` 开头读 `isSessionMuted`，命中就 return；`annals_write.execute` 在 `writeLogEntry` 前拒绝且不落盘；`annals_query` / `annals_links` / `annals_init` / probe 不受影响。按 session id 隔离：另一个会话、重开 DSH 后同一 session 都按自己的键判断；子代理有自己的 session，不继承父会话静音。
+用户点会话标题栏的小本子图标即暂停当前 session。忽略清单和会话暂停表合并在 `日志\annals.json`（version 2）：`{ "version": 2, "ignoreDirs": [...], "muted": { "<sessionId>": "<ISO 时间>" } }`；启用状态仍在 `日志\log-system.json`。两边的写入都保留另一半字段。`evaluateReminder` 开头读 `isSessionMuted`，命中就 return；`annals_write.execute` 在 `writeLogEntry` 前拒绝且不落盘；`annals_query` / `annals_links` / `annals_init` 不受影响。按 session id 隔离：另一个会话、重开 DSH 后同一 session 都按自己的键判断；子代理有自己的 session，不继承父会话静音。
 
 **为什么不从工具表里删掉 `annals_write`**：工具 schema 是请求前缀的一部分，某个会话突然少一个工具会让前缀缓存从该位置失效。所以按钮只改持久状态和界面，工具数、描述、系统提示都不动。代价是模型仍可能看到 `annals_write` 并调用它；此时它拿到明确错误而不是成功。
 
@@ -163,7 +163,7 @@ loaded skill "annals" source must be a string
 
 插件在 `package.json` 声明 `dsh.client.platform: "web"` 并导出 `./client`，宿主把它编进浏览器入口图（`/plugins` 路由，`window.__DSH_BOOT__` 里能看到 `dsh-annals` 条目）。
 
-**非 web profile 没有这一页**，只能改 `cordis.patch.yml`。设置页分「日志设置」「人设」两个 tab，共露 `enabled`、`supplement`、`probe`、`memo`、`persona`、`personaPreset`、`personaCustoms` 七个控件；其余十个字段走 YAML。Web 端还在 `conversation.session.header.utilities` 注册一个 `annals-mute` 小本子按钮，只做「暂停/恢复当前 session」；它不占配置字段，也不进设置页。会话里的 annals 日志视图另有 **日志 / 检索 / 概览** 三页签，`memo` 开启时顶栏多一个「备忘录」页签（没有范围切换、不显示「＋ 写日志」）；日志和检索可切「本会话 / 全部」；v3 条目可在界面追加、改标题/正文/子项/项目键、删除。改写走 `POST /annals/api/entry`（`create` / `update` / `delete`）并沿用生成器校验与日志仓提交，`/annals/api/mute` 仍是独立的暂停开关。`editAvailable` 由 annals 总开关决定；关掉后界面编辑入口和 `/annals/api/entry` 都返回不可用，其余读路由保留。新建只在所选日期末尾追加；删条只支持 v3，补号与机器引用修复交给生成器，正文手写的「第 N 条」不改；`[session=]` 只对新条目生效，旧条目没有会话归属。
+**非 web profile 没有这一页**，只能改 `cordis.patch.yml`。设置页分「日志设置」「人设」两个 tab，共露 `enabled`、`supplement`、`memo`、`persona`、`personaPreset`、`personaCustoms` 六个控件；其余十个字段走 YAML。Web 端还在 `conversation.session.header.utilities` 注册一个 `annals-mute` 小本子按钮，只做「暂停/恢复当前 session」；它不占配置字段，也不进设置页。会话里的 annals 日志视图另有 **日志 / 检索 / 概览** 三页签，`memo` 开启时顶栏多一个「备忘录」页签（没有范围切换、不显示「＋ 写日志」）；日志和检索可切「本会话 / 全部」；v3 条目可在界面追加、改标题/正文/子项/项目键、删除。改写走 `POST /annals/api/entry`（`create` / `update` / `delete`）并沿用生成器校验与日志仓提交，`/annals/api/mute` 仍是独立的暂停开关。`editAvailable` 由 annals 总开关决定；关掉后界面编辑入口和 `/annals/api/entry` 都返回不可用，其余读路由保留。新建只在所选日期末尾追加；删条只支持 v3，补号与机器引用修复交给生成器，正文手写的「第 N 条」不改；`[session=]` 只对新条目生效，旧条目没有会话归属。
 
 ### 18. `annals_write` 只做机械那半
 
@@ -173,9 +173,9 @@ loaded skill "annals" source must be a string
 
 ## 四、自指误报与忽略目录的边界
 
-默认基础层不再由 annals 扫描整个工作区：`workspaceChanges` 的摘要来自宿主的 git / 文件工具记录，`probe` 和 `annals_ignore` 自己用 Node 写状态文件不产生工具调用，也就不会把「调一次工具」算成「改了工作区」。
+默认基础层不再由 annals 扫描整个工作区：`workspaceChanges` 的摘要来自宿主的 git / 文件工具记录，`annals_ignore` 自己用 Node 写状态文件不产生工具调用，也就不会把「调一次工具」算成「改了工作区」。
 
-（旧版曾整区拍快照，所以必须把 `STATE_FILE`、`日志/annals-probe.jsonl`、`日志/annals.json` 从快照里剔掉；0.11 起自建快照、旧自动发现和这些排除表一并删除。离线测试只在 mock 里保留一个最小的树快照夹具来模拟官方摘要。）
+（旧版曾整区拍快照，所以必须把 `STATE_FILE`、`日志/annals.json` 从快照里剔掉；0.11 起自建快照、旧自动发现和这些排除表一并删除。离线测试只在 mock 里保留一个最小的树快照夹具来模拟官方摘要。）
 
 **忽略目录不是沙箱**：`ignoreDirs` 在基础层只作用于官方摘要 —— 仅当 `files` 完整且每个路径都在忽略目录内，才抵消本轮官方 `total > 0`。它不阻止任何进程写入；文件清单被截断、混入其他路径、或者 `supplement` 下 shell 命令点名了忽略目录时，仍可能提醒。它的语义是「不要只因为它在变就催」，不是从所有判断里抹掉。
 

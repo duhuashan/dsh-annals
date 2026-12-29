@@ -10,7 +10,7 @@ dsh-annals/
 │   ├── index.js        · 薄入口 + barrel：inject/name/Config，re-export core/*
 │   ├── core/           · 叶子：paths/resources/prompts/messages/ids；机制与编排：impl（状态/写日志/工作区配置/忽略清单）、authoring（界面改删日志）、memo（备忘录文件读写与单文件提交）、detection（路径提取/日志路径识别）、env-surface（当前实例环境文件快照）、apply（薄编排）
 │   ├── tools/          · 五个工具各一文件：init/query/links/write/ignore
-│   ├── events/         · 每个事件监听一文件：agent-created/session-events/path-observer/probe-miss/reminder/dispose
+│   ├── events/         · 每个事件监听一文件：agent-created/session-events/path-observer/reminder/dispose
 │   ├── query.js        · 检索算法，纯函数、不碰 ctx、可单测
 │   ├── links.js        · 双向链接：解析反引号引用、建索引、出链入链
 │   └── web/            · api.js（/annals/api 路由）、stats.js（概览统计）
@@ -40,7 +40,7 @@ dsh-annals/
 └── package.json
 ```
 
-`lib/index.js` 原先是一个大单文件（技能注册、常驻规矩、小鲸鱼人设、五个工具、引导注入、提醒引擎、漏查探测全挤在里面）。现在按职能拆开：`lib/index.js` 只留 `inject`/`name`/`Config` 等宿主契约并 `export *` 再导出，外部 import 的路径与符号名保持不变；实现沉到 `core/`（叶子：paths/resources/prompts/messages；机制：impl/detection；编排：apply）、`tools/`（每个工具一个文件）、`events/`（每个事件监听一个文件）。收益是「加/删一个工具或事件只碰一个文件」；代价是 import 变多，所以各文件头部导入不追求精简。历史上曾有意保持单文件（拆了要在 import 间跳来跳去），2026-12 重构改判：职责已多到单文件的维护成本反过来超过跳转成本。
+`lib/index.js` 原先是一个大单文件（技能注册、常驻规矩、小鲸鱼人设、五个工具、引导注入、提醒引擎全挤在里面）。现在按职能拆开：`lib/index.js` 只留 `inject`/`name`/`Config` 等宿主契约并 `export *` 再导出，外部 import 的路径与符号名保持不变；实现沉到 `core/`（叶子：paths/resources/prompts/messages；机制：impl/detection；编排：apply）、`tools/`（每个工具一个文件）、`events/`（每个事件监听一个文件）。收益是「加/删一个工具或事件只碰一个文件」；代价是 import 变多，所以各文件头部导入不追求精简。历史上曾有意保持单文件（拆了要在 import 间跳来跳去），2026-12 重构改判：职责已多到单文件的维护成本反过来超过跳转成本。
 
 > 注：2026-12 重构后，本文一律用**模块 + 符号名**定位，不再标行号（行号随改动必腐）。`docs.test` 会拦住再写出「文件路径:行号」这类引用。
 
@@ -52,7 +52,7 @@ dsh-annals/
 - `detection.js` 路径提取与日志路径识别；`session-mutes.js` 会话级暂停状态；`env-surface.js` 当前实例环境文件观察范围、快照与比较；`authoring.js` 界面改删的当天文本重建与生成器校验；`apply.js` 薄编排（skill / section / persona / Web API + 共享 deps）
 - `ids.js` 稳定条目 id 与 schema 版本（`idFor` / `SCHEMA_VERSION`）
 
-`tools/` 每个工具一个文件（init / query / links / write / ignore，各导出一个 `register*`）；`events/` 每个监听一个文件（agent-created / session-events / path-observer / probe-miss / reminder / dispose）。
+`tools/` 每个工具一个文件（init / query / links / write / ignore，各导出一个 `register*`）；`events/` 每个监听一个文件（agent-created / session-events / path-observer / reminder / dispose）。
 
 ---
 
@@ -82,7 +82,7 @@ export const inject = ['skills', 'systemPrompt', 'tools', 'fs', 'shell', 'workin
 | `agent/created` | 新会话建立 | 判定工作区状态，`undecided` 时注入一次询问引导 |
 | `session/event` → `turn/start` | 每轮开始 | 拍轮首所有日期日志的 mtime 快照表；`supplement && envReminder` 时另拍当前实例环境文件快照；重置逐轮状态 |
 | `session/event` → `deliverables/presented` | `present` 成功交付后 | 记本轮有交付与去重后的文件路径（含 PTC 嵌套）；基础触发依据和提醒线索 |
-| `session/event` → `tool/call` | 工具**执行前** | 文件工具（write/edit 等）记 `writtenPaths`、日志路径与 `wroteLog` 补充；不再观察 shell |
+| `session/event` → `tool/call` | 工具**执行前** | 文件工具（write/edit 等）按路径形状记 `wroteLog`；不再观察 shell |
 | `session/event` → `workspace/changes` | 官方摘要追加到会话时 | 若本轮 turn-stopping 先跑且 pending 匹配，`queueMicrotask` 后重判提醒 |
 | `session/event` → `turn/end` | 轮次结束 | 清掉未触发的 pending 补偿锚点 |
 | `tools/pre-execute` | 工具调用准备阶段（waterfall） | 两个独立观察者：`tool-observer` 总在 `enabled && reminder` 时记本轮本机工具名次数与 callId（不作判定依据）；`path-observer` 仅 `supplement: true` 时从 `command/cmd/script` 收集点名绝对路径候选并拍基准。两者都必须 `return next()` |
@@ -112,7 +112,7 @@ return hasGen ? 'enabled' : 'undecided';
 
 | 返回值 | 条件 | 行为 |
 |---|---|---|
-| `'declined'` | 状态文件说拒绝 | 完全静默：不询问、不提醒、不探测 |
+| `'declined'` | 状态文件说拒绝 | 完全静默：不询问、不提醒 |
 | `'enabled'` | 状态文件允许，且按月生成器、旧扁平生成器或版本戳至少有一个在 | 正常提醒 |
 | `'enabled'` | **没有**状态文件，但按月生成器、旧扁平生成器或版本戳至少有一个在（兼容老工作区） | 正常提醒，不重复询问 |
 | `'undecided'` | 其它 | `agent/created` 时注入询问引导 |
@@ -145,8 +145,8 @@ return hasGen ? 'enabled' : 'undecided';
 
 两个入口在读取真实状态：
 
-- `evaluateReminder` 开头解析出 cwd 后先查 `isSessionMuted(cwd, session.id)`，命中即返回：普通文件提醒、`present`、环境提醒和漏查探测都不再往下走。
-- `annals_write.execute` 在拿 cwd 后、`writeLogEntry` 前检查；命中则抛错，不写文件、不跑生成器。`annals_query` / `annals_links` / `annals_init` / `probe` 以及提醒里的只读工作都不受它影响。
+- `evaluateReminder` 开头解析出 cwd 后先查 `isSessionMuted(cwd, session.id)`，命中即返回：普通文件提醒、`present` 和环境提醒都不再往下走。
+- `annals_write.execute` 在拿 cwd 后、`writeLogEntry` 前检查；命中则抛错，不写文件、不跑生成器。`annals_query` / `annals_links` / `annals_init` 以及提醒里的只读工作都不受它影响。
 
 工具表与系统提示不按开关动态增删，避免 `annals_write` 从 schema 里消失导致前缀缓存失效；`skipSubagents` 仍按原逻辑先跳过子代理。按钮和 HTTP 路由见下面的 Web API 段。
 
@@ -226,7 +226,7 @@ return hasGen ? 'enabled' : 'undecided';
 
 ### 用户说「不用记」不再由插件猜
 
-2026-12-26 起删除了用户原话的固定词组匹配：用户原话不再参与提醒开关的机械判断。插件照常按文件事实评估并提醒，由加载了 `annals` 技能的模型按该轮上下文判断写不写；不该写时按提醒里的要求说明理由。想明确暂停一个会话，用会话标题栏的开关（见上）。`state.userText` 仍保留给 probe 对照，不控制提醒。
+2026-12-26 起删除了用户原话的固定词组匹配：用户原话不再参与提醒开关的机械判断。插件照常按文件事实评估并提醒，由加载了 `annals` 技能的模型按该轮上下文判断写不写；不该写时按提醒里的要求说明理由。想明确暂停一个会话，用会话标题栏的开关（见上）。
 
 ### 索引提醒已删除
 
@@ -491,12 +491,12 @@ await writeStateFile(ctx, cwd, 'enabled', policy);
 
 ## 配置系统
 
-### 十七个字段与 `.volatile()`
+### 十六个字段与 `.volatile()`
 
 ```js
 export const Config = z.object({
   enabled: z.boolean().default(true).volatile(),
-  // … 其余 16 个
+  // … 其余 15 个
 });
 ```
 
@@ -515,9 +515,9 @@ export function readFlag(config, field, fallback = true) {
 
 **不能直接读 `config.字段`** —— 那拿到的是对象，永远真值。
 
-### GUI 只渲染 7 个
+### GUI 只渲染 6 个
 
-`client/client.js` 的 `FIELDS` 有 `enabled`、`supplement`、`probe`、`memo`、`persona`、`personaPreset`、`personaCustoms`。其余十个字段（`skill` / `section` / `reminder` / `envReminder` / `initTool` / `skipSubagents` / `disabledPresets` / `queryTool` / `linksTool` / `writeTool`）只能改 `cordis.patch.yml`。
+`client/client.js` 的 `FIELDS` 有 `enabled`、`supplement`、`memo`、`persona`、`personaPreset`、`personaCustoms`。其余十个字段（`skill` / `section` / `reminder` / `envReminder` / `initTool` / `skipSubagents` / `disabledPresets` / `queryTool` / `linksTool` / `writeTool`）只能改 `cordis.patch.yml`。
 
 这是有意的：日志设置页的开关与两个人设选择已经是日常会调的部分；`queryTool` / `linksTool` 等工具注册开关属于基础能力，补齐要靠 YAML。GUI 上摆太多开关，只会制造「关了也能用」的错觉。
 
@@ -614,8 +614,7 @@ export function readFlag(config, field, fallback = true) {
 - **工具**：`annals_init` 两个分支、`annals_query` 检索入口
 - **检索质量**：真机踩出来的回归
 - **路径提取与环境快照**：正反斜杠/MSYS/POSIX/形近临时根、点名的绝对路径首次拍基准、here-string 剥离、上限截断；`pathStampsChangedPaths` / `envSurfaceChangedPaths` 的变化数组；环境范围解析与 profile 缺失、`link:`/`file:` 插件目录发现、固定文件与源码树变化、噪声排除/超限、双开关、同轮文件与环境只提醒一次；`tools/pre-execute` 对任意工具名/远端 host 的处理
-- **漏查探测**：只记，不打扰
-- **自指误报**：插件自己写的状态文件不能算「工作区改过」
+- **自指误报**：只读工具调用不能算「工作区改过」
 - **工作区忽略清单**：目录名规范化、官方清单完整且全部落入忽略目录才抵消、清单截断或混入普通文件时保守提醒、`annals_ignore` 四个 action（`scan` / `list` / `add` / `remove`）、已移除动作报错、旧字段清理、初始化报告提示
 
 `build-index.test.mjs` 覆盖：代码围栏屏蔽（含未闭合）、编号写法不规范（全角数字/顿号/缺空格）的 FAIL、编号重复/倒序/跳号的文案、BOM 剥离、日期不存在、非 UTF-8 WARN、同名目录与只读文件的友好报错、概览加粗变体、行尾 `\r\r\n` 收敛、幂等、默认 100 条窗口与 `--max-entries`/`--all` 的边界，以及 A/B 两种脚本位置。`e2e-sandbox.test.mjs` 另覆盖界面编辑路径：`updateLogEntry` / `deleteLogEntry` 重建当天文本、删除后补号与生成器修引用、历史缺文件日期新建和失败回滚。

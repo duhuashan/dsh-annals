@@ -79,13 +79,6 @@ window.__ModuleLoader__.load({
         description: '默认关闭：只认 DSH 官方变更清单与 present 交付。开启后额外按「命令点名的绝对路径是否真的变了」补官方清单盲区，并比较当前实例的环境文件快照（当前 profile 配置/插件清单与本地插件源码）。',
       },
       {
-        key: 'probe',
-        default: false,
-        kind: 'boolean',
-        title: '检索记录',
-        description: '默认关闭。开启后每次 AI 调用插件检索工具会记录到 日志\\annals-probe.jsonl，用于排查为什么搜不到。可以在配置文件里修改。',
-      },
-      {
         key: 'memo',
         default: false,
         kind: 'boolean',
@@ -112,7 +105,7 @@ window.__ModuleLoader__.load({
     ];
 
     const DEFAULTS = Object.fromEntries(FIELDS.map((field) => [field.key, field.default]));
-    const LOG_FIELDS = FIELDS.filter((field) => field.key === 'enabled' || field.key === 'probe' || field.key === 'supplement' || field.key === 'memo');
+    const LOG_FIELDS = FIELDS.filter((field) => field.key === 'enabled' || field.key === 'supplement' || field.key === 'memo');
     const PERSONA_SWITCH_FIELD = FIELDS.find((field) => field.key === 'persona');
 
     /** 从界面隐藏、但仍可在配置文件中修改的字段（默认全为 true）。 */
