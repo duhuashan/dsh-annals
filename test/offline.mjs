@@ -3239,7 +3239,7 @@ test('环境提醒先发 + 官方摘要晚到：一轮仍只提醒一次，不�
 const REMINDER_TAIL = [
   '不要再调用其他工具查证，直接根据你已有的本轮上下文判断该不该写日志：',
   '- 该写：如果没有加载过 `annals` 技能，请加载，然后只调用一次 `annals_write` 写日志。',
-  '- 不该写：不要写日志，用一句话说明「不记：原因是…」。纯只读/查询、讨论、重复交付、中间产物、用户说不用记，都不该记。',
+  '- 不该写：不要写日志，用一句话说明「不记：原因是…」。三类都不像、纯查询/中间产物、用户说不用记，都不该记。',
   '',
   '这条提醒由 `dsh-annals` 插件发出，每个轮次最多一次。',
 ].join('\n');
@@ -3276,7 +3276,7 @@ test('提醒文案：三类模板带线索和用户定稿的公共尾部', () =>
 
   const nudge = buildReminderMessage('nudge', { tools: new Map([['pwsh', 2]]) });
   assert.equal(nudge.summary, '本轮有动手类工具调用，自查是否要写日志');
-  assert.ok(nudge.text.startsWith('本轮调用过动手类工具，但还没有写今天的日志。\n\n请根据本轮已有上下文自查：本轮有值得记的（改了什么 / 定了什么 / 踩了什么坑）就写一条，没有就跳过。'));
+  assert.ok(nudge.text.startsWith('本轮调用过动手类工具，但还没有写今天的日志。\n\n请根据本轮已有上下文自查：本轮有值得记的（按 annals 技能 §1 三类：决策 / 踩坑 / 交付）就写一条，没有就跳过。'));
   assert.ok(nudge.text.includes('`pwsh`×2'));
   assert.ok(nudge.text.endsWith(REMINDER_TAIL));
 
@@ -3396,7 +3396,7 @@ test('nudge：动手工具 + 无事实变化 + 未写日志 + 开 nudge → 恰�
   const message = h.agent.steers[0];
   const text = message.content[0].text;
   assert.ok(text.startsWith('本轮调用过动手类工具，但还没有写今天的日志。'));
-  assert.match(text, /有值得记的（改了什么 \/ 定了什么 \/ 踩了什么坑）就写一条，没有就跳过/);
+  assert.match(text, /有值得记的（按 annals 技能 §1 三类：决策 \/ 踩坑 \/ 交付）就写一条，没有就跳过/);
   assert.match(text, /`pwsh`×1/);
   assert.equal(message.source.summary, '本轮有动手类工具调用，自查是否要写日志');
 });
