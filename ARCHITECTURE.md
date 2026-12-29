@@ -254,11 +254,9 @@ return hasGen ? 'enabled' : 'undecided';
 ### 一次检索的流程
 
 ```
-查询串 → tokenize → buildIdf → 阶段一（只扫标题）
-                                    ↓ 标题命中 < TITLE_HIT_ENOUGH(3)
-                                 阶段二（全文）
-                                    ↓
-                          scoreEntry 打分 → 过滤 → 取片段
+查询串 → tokenize → buildIdf → 对全部条目 scoreEntry 打分 → 收集 score > 0 的候选
+                                                                    ↓
+                                              排序 → ABS_FLOOR / REL_FLOOR 过滤 → 取片段
 ```
 
 ### `tokenize`：空格分词 + 中文 bigram
@@ -326,18 +324,11 @@ const coverageMultiplier = (coverage) => COVERAGE_FLOOR + (1 - COVERAGE_FLOOR) *
 
 光有绝对阈值也不够：只在一个子项里蹭到一次「插件」的条目会以 0.06 分挤进结果，把真正相关的几条淹掉。
 
-### 两阶段检索与它的结构性问题
+### 单阶段检索（2026-12-29 去掉标题门控）
 
-```js
-if (titleHits.length >= TITLE_HIT_ENOUGH) {   // 3
-  // 只返回标题命中
-}
-// 否则才扫全文
-```
+每次查询都对全部条目跑 `scoreEntry`，收集 `score > 0` 的候选，再按 `ABS_FLOOR` / `REL_FLOOR` 过滤并取前 `limit` 条。返回里的 `candidateCount` 是过滤前的候选总数，`render()` 用它算「另有 N 条」。
 
-**为什么两阶段**：日志标题是人工浓缩过的（187 条标题合计约 7,600 字符，全库正文 25 万字符），先扫标题能省掉绝大部分正文扫描。
-
-**代价**：短语加成 `PHRASE_BONUS = 0.5` 虽然是最强信号，但它在**打分阶段**才产出，而两阶段检索先扫标题、标题命中够 3 条就不进正文 —— 标题里一个词都不含的条目拿不到这个加成。
+**为什么去掉两阶段**：旧实现先只扫标题，标题命中够 3 条就不再进正文；但短语加成 `PHRASE_BONUS = 0.5` 是打分阶段才产出的最强信号 —— 标题里一个查询词都不含、正文却原样抄着整句查询的条目因此拿不到加成。千条规模下全库扫描也只是毫秒级，省下的时间抵不上漏掉最强信号。
 
 **另一条反噬**：日志正文抄了查询原文会改写下一次查询里每个 token 的 idf，把失败记录自身顶成第一名。
 

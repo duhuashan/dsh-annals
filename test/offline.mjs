@@ -59,7 +59,7 @@ import {
   localTime,
 } from '../lib/index.js';
 import { idFor } from '../lib/core/ids.js';
-import { tokenize, buildIdf, search, normalizeUserText } from '../lib/query.js';
+import { tokenize, buildIdf, search, render, normalizeUserText } from '../lib/query.js';
 import { evaluateReminder } from '../lib/events/reminder.js';
 
 // 离线测试一律用一次性的 DSH home/profile，不碰本机真实环境目录。
@@ -1726,6 +1726,47 @@ test('检索：全库都没有的词返回 0 条，不硬凑', async () => {
   }
   const r = search(entries, '完全不存在的词xyz', 3);
   assert.equal(r.hits.length, 0, '只靠一个通用 bigram 蹭上的命中应当被 ABS_FLOOR 挡掉');
+});
+
+test('检索：标题不含查询词、正文原样含整句也能命中并获得短语加成', () => {
+  // 旧两阶段检索会先扫标题，标题命中够 3 条就短路、不下钻正文 ——
+  // 标题一个查询词都不含、正文原样抄着整句查询的条目拿不到 PHRASE_BONUS。
+  // 现在改为全库打分，这条必须能被扫到。
+  const entries = [
+    { date: '2026-10-20', file: 'x.md', line: 1, num: 1, title: '门控开关改造记录',
+      body: ['正文'], items: [], fence: [], time: '00:00:00', tier: 'A', chars: 10 },
+    { date: '2026-10-20', file: 'x.md', line: 2, num: 2, title: '门控开关回归',
+      body: ['正文'], items: [], fence: [], time: '00:00:00', tier: 'A', chars: 10 },
+    { date: '2026-10-20', file: 'x.md', line: 3, num: 3, title: '门控开关上线',
+      body: ['正文'], items: [], fence: [], time: '00:00:00', tier: 'A', chars: 10 },
+    { date: '2026-10-20', file: 'x.md', line: 4, num: 4, title: '另一件无关的事',
+      body: ['这一句里原样写着门控开关四个字'], items: [], fence: [], time: '00:00:00', tier: 'A', chars: 10 },
+  ];
+  const r = search(entries, '门控开关', 5);
+  const hit = r.hits.find((h) => h.num === 4);
+  assert.ok(hit, '标题不含查询词、正文含整句查询的条目必须被扫到');
+  assert.equal(hit.where, '正文');
+  assert.ok(hit.score >= 0.5, `应拿到 PHRASE_BONUS(0.5)，实际 ${hit.score}`);
+  assert.match(hit.snippet, /门控开关/);
+  assert.ok(r.candidateCount >= 4, '单阶段的候选数应包含全库 score > 0 的条目');
+});
+
+test('检索：render 恒报「标题 + 正文」范围，残余提示按候选总数算', () => {
+  const entries = [];
+  for (let i = 1; i <= 3; i++) {
+    entries.push({
+      date: '2026-10-20', file: 'x.md', line: i, num: i, title: `门控开关记录 ${i}`,
+      body: ['正文'], items: [], fence: [], time: '00:00:00', tier: 'A', chars: 10,
+    });
+  }
+  entries.push({
+    date: '2026-10-20', file: 'x.md', line: 4, num: 4, title: '另一件无关的事',
+    body: ['这一句里原样写着门控开关四个字'], items: [], fence: [], time: '00:00:00', tier: 'A', chars: 10,
+  });
+  const result = search(entries, '门控开关', 2);
+  const text = render(result, { query: '门控开关', limit: 2, entries, fileCount: 1, charTotal: 100 });
+  assert.match(text, /范围 标题 \+ 正文/);
+  assert.match(text, /另有 2 条只蹭到了查询中的个别词/);
 });
 
 test('normalizeUserText：剥掉寒暄，留下实质内容', () => {
