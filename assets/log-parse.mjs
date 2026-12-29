@@ -74,14 +74,16 @@ export const FMT_FIELD = /\[fmt=([^\]]*)\]/;
 export const V3_ENTRY = /^(\d+)\.\s+(?:\[[a-z][a-z0-9-]*=[^\]]*\]\s*)+$/;
 
 // 方括号字段注册表：核心键 time/tier/project，迁移补的 id，格式标记 fmt；
-// 多值元数据键只剩 ref / supersedes（可重复出现，解析时同名聚合为列表）：
+// 多值元数据键：ref / supersedes / type（可重复出现，解析时同名聚合为列表）：
 //   ref        指向其它条目/文档的引用（可多个）
 //   supersedes 本条取代的旧条目 id（可多个）
+//   type       本条的三类事件（决策/避坑/交付，可多个；值域由 build-index 校验）
 // （tag/attach/related 已于 2026-12-09 移除：无消费端、易沦为自由文本噪声。）
 // 未知键过去被当「预留」静默吞掉，现在由 build-index 报 WARN（拼错的 `[tierr=]` 不再无声消失）。
+export const ENTRY_TYPES = Object.freeze(['决策', '避坑', '交付']);
 export const KNOWN_FIELD_KEYS = new Set([
 'time', 'tier', 'project', 'session', 'id', 'fmt',
-'ref', 'supersedes',
+'ref', 'supersedes', 'type',
 ]);
 const FIELD_TOKEN = /\[([a-z][a-z0-9-]*)=([^\]]*)\]/g;
 
@@ -263,6 +265,7 @@ export function parseLog(text) {
         fmt: 'v3',
         ref: cf3.ref || [],
         supersedes: cf3.supersedes || [],
+        type: cf3.type || [],
         chars: 0,
         body: [],
         items: [],
@@ -295,6 +298,7 @@ export function parseLog(text) {
         fmt: fm ? fm[1] : '',
         ref: cfv.ref || [],
         supersedes: cfv.supersedes || [],
+        type: cfv.type || [],
         chars: 0,
         body: [],
         items: [],

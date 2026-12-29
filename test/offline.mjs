@@ -1224,16 +1224,16 @@ test('annals_write：静音时拒绝且无副作用；别的 session 不受影�
 
   const before = snapshotTestTree(root);
   await assert.rejects(
-    () => tool.execute({ title: '不应落盘的标题', body: '静音时调用应被拒绝' }, { agent: agent1 }),
+    () => tool.execute({ title: '不应落盘的标题', body: '静音时调用应被拒绝', type: ['决策'] }, { agent: agent1 }),
     /本会话已暂停记录日志/,
   );
   assert.deepEqual(snapshotTestTree(root), before, '拒绝必须发生在写条目前，零副作用');
 
-  const report2 = await tool.execute({ title: '另一个会话照常写', body: '开关按 session 生效' }, { agent: agent2 });
+  const report2 = await tool.execute({ title: '另一个会话照常写', body: '开关按 session 生效', type: ['决策'] }, { agent: agent2 });
   assert.match(report2, /已写入|已记|日志/);
   const report1 = await (async () => {
     setSessionMuted(root, session1.id, false);
-    return tool.execute({ title: '解除后本会话能写', body: '重新开启开关' }, { agent: agent1 });
+    return tool.execute({ title: '解除后本会话能写', body: '重新开启开关', type: ['决策'] }, { agent: agent1 });
   })();
   assert.match(report1, /已写入|已记|日志/);
 });
@@ -1390,6 +1390,49 @@ test('isRealDate / localTime：边界', () => {
   assert.match(localTime(new Date(2026, 0, 2, 9, 5, 7)), /^09:05:07$/);
 });
 
+test('annals_write：type 参数必填、枚举三类（可多选），描述写清三类含义', (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  apply(ctx, {});
+  const tool = ctx.registered.tools.find((x) => x.name === 'annals_write');
+  const type = tool.parameters.properties.type;
+  assert.equal(type.type, 'array');
+  assert.equal(type.items.type, 'string');
+  assert.deepEqual(type.items.enum, ['决策', '避坑', '交付']);
+  assert.equal(type.minItems, 1);
+  assert.ok(tool.parameters.required.includes('type'), 'type 应必填');
+  assert.match(type.description, /决策 = .*避坑 = .*交付 = /);
+  assert.match(type.description, /写之前必须先归入至少一类；三类都不像就不写（见 annals 技能 §1）/);
+});
+
+test('annals_write：缺 type / 类型非法 / 不是数组都友好拒绝且不落盘', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  apply(ctx, {});
+  const tool = ctx.registered.tools.find((x) => x.name === 'annals_write');
+  const agent = makeAgent({ header: {} });
+  const before = snapshotTestTree(root);
+  await assert.rejects(
+    () => tool.execute({ title: 'x', body: 'y' }, { agent }),
+    /type 必填.*可选值：决策 \/ 避坑 \/ 交付.*可多选/,
+  );
+  await assert.rejects(
+    () => tool.execute({ title: 'x', body: 'y', type: ['其他'] }, { agent }),
+    /type\[0\]「其他」不合法.*可选值：决策 \/ 避坑 \/ 交付.*可多选/,
+  );
+  await assert.rejects(
+    () => tool.execute({ title: 'x', body: 'y', type: [] }, { agent }),
+    /type 必填.*可选值：决策 \/ 避坑 \/ 交付.*可多选/,
+  );
+  await assert.rejects(
+    () => tool.execute({ title: 'x', body: 'y', type: '决策' }, { agent }),
+    /type 必须是字符串数组.*可选值：决策 \/ 避坑 \/ 交付.*可多选/,
+  );
+  assert.deepEqual(snapshotTestTree(root), before, '拒绝必须发生在写条目前，零副作用');
+});
+
 test('annals_write：默认注册，写入一条并落 CRLF、生成器后退出 0', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -1399,14 +1442,14 @@ test('annals_write：默认注册，写入一条并落 CRLF、生成器后退出
   assert.ok(tool, 'annals_write 应默认注册');
 
   const report = await tool.execute(
-    { title: '标题甲', body: '单行正文。', items: ['子项一', '子项二'], time: '01:02:03' },
+    { title: '标题甲', body: '单行正文。', type: ['决策'], items: ['子项一', '子项二'], time: '01:02:03' },
     { agent: makeAgent({ header: {} }) },
   );
   assert.match(report, /已写入/);
 
   const file = join(root, '日志', localDate().slice(0, 7), `${localDate()}.md`); // 严写：按月布局
   const text = readFileSync(file, 'utf8');
-  assert.match(text, /1\. \[id=[0-9a-f]{8}\] \[time=01:02:03\]\[tier=A\]\[fmt=v3\]\r?\n\r?\n\s+\*\*标题甲\*\*/, '条目行');
+  assert.match(text, /1\. \[id=[0-9a-f]{8}\] \[time=01:02:03\]\[tier=A\]\[fmt=v3\]\[type=决策\]\r?\n\r?\n\s+\*\*标题甲\*\*/, '条目行');
   assert.ok(text.includes('\r\n'), '行尾应为 CRLF');
   assert.ok(text.includes('   单行正文。'), '正文段缩进 3（v3 自由正文，无「正文：」前缀）');
   assert.ok(text.includes('   - 子项一') && text.includes('   - 子项二'), '子项');
@@ -1422,6 +1465,23 @@ test('annals_write：默认注册，写入一条并落 CRLF、生成器后退出
   assert.match(report, /已提交/, '报告应说明已提交');
 });
 
+test('annals_write：type 多值写入条目头（与 ref 同为重复方括号）', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  apply(ctx, {});
+  const tool = ctx.registered.tools.find((x) => x.name === 'annals_write');
+  const report = await tool.execute(
+    { title: '多归类', body: '正文。', type: ['决策', '避坑'], time: '00:00:02' },
+    { agent: makeAgent({ header: {} }) },
+  );
+  assert.match(report, /已写入/);
+  const file = join(root, '日志', localDate().slice(0, 7), `${localDate()}.md`);
+  const text = readFileSync(file, 'utf8');
+  assert.ok(text.includes('[type=决策][type=避坑]'), 'type 应与 ref 一样重复方括号，不发明分号分隔');
+  assert.ok(!text.includes('[type=决策;避坑]'), '不应写分号拼接的单字段');
+});
+
 test('annals_write：commit:false 只写不提交', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -1429,7 +1489,7 @@ test('annals_write：commit:false 只写不提交', async (t) => {
   apply(ctx, {});
   const tool = ctx.registered.tools.find((x) => x.name === 'annals_write');
   const report = await tool.execute(
-    { title: '不提交', body: '正文。', time: '00:00:09', commit: false },
+    { title: '不提交', body: '正文。', type: ['交付'], time: '00:00:09', commit: false },
     { agent: makeAgent({ header: {} }) },
   );
   assert.match(report, /已写入/);
@@ -1453,7 +1513,7 @@ test('annals_write：提交失败时条目保留、报告降级不抛错', async
     }
     return realExecute.call(ctx.shell, spec);
   };
-  const report = await tool.execute({ title: '提交必败', body: '正文。', time: '00:00:08' }, { agent: makeAgent({ header: {} }) });
+  const report = await tool.execute({ title: '提交必败', body: '正文。', type: ['决策'], time: '00:00:08' }, { agent: makeAgent({ header: {} }) });
   assert.match(report, /已写入/, '条目应仍写入');
   assert.match(report, /提交失败/, '应报告提交失败');
   assert.ok(existsSync(file) && readFileSync(file, 'utf8').includes('提交必败'), '文件应保留该条');
@@ -1515,7 +1575,7 @@ test('annals_write：tier 与实测不符时拒绝且不落盘', async (t) => {
   const file = join(root, '日志', `${localDate()}.md`);
 
   await assert.rejects(
-    () => tool.execute({ title: 'x', body: 'y', tier: 'C', time: '00:00:01' }, { agent: makeAgent({ header: {} }) }),
+    () => tool.execute({ title: 'x', body: 'y', type: ['决策'], tier: 'C', time: '00:00:01' }, { agent: makeAgent({ header: {} }) }),
     /声明 tier=C 与实测不符/,
   );
   assert.equal(existsSync(file), false, '被拒时不应创建文件');
@@ -1528,7 +1588,7 @@ test('annals_write：body 含换行被拒', async (t) => {
   apply(ctx, {});
   const tool = ctx.registered.tools.find((x) => x.name === 'annals_write');
   await assert.rejects(
-    () => tool.execute({ title: 'x', body: 'a\nb' }, { agent: makeAgent({ header: {} }) }),
+    () => tool.execute({ title: 'x', body: 'a\nb', type: ['决策'] }, { agent: makeAgent({ header: {} }) }),
     /body 只能是一行/,
   );
 });
@@ -1542,7 +1602,7 @@ test('annals_write：build-index 非 0 时回滚本条', async (t) => {
   const agent = makeAgent({ header: {} });
   const file = join(root, '日志', localDate().slice(0, 7), `${localDate()}.md`); // 严写：按月布局
 
-  await tool.execute({ title: '第一条', body: 'ok', time: '00:00:01' }, { agent });
+  await tool.execute({ title: '第一条', body: 'ok', type: ['决策'], time: '00:00:01' }, { agent });
   const before = readFileSync(file, 'utf8');
 
   // 让生成器这次失败。
@@ -1555,7 +1615,7 @@ test('annals_write：build-index 非 0 时回滚本条', async (t) => {
   });
 
   await assert.rejects(
-    () => tool.execute({ title: '第二条', body: 'now', time: '00:00:02' }, { agent }),
+    () => tool.execute({ title: '第二条', body: 'now', type: ['决策'], time: '00:00:02' }, { agent }),
     /build-index 校验未通过/,
   );
   assert.equal(readFileSync(file, 'utf8'), before, '回滚后应与写前完全一致');
@@ -3241,7 +3301,7 @@ const REMINDER_TAIL = [
   '- 该写：如果没有加载过 `annals` 技能，请加载，然后只调用一次 `annals_write` 写日志。',
   '- 不该写：不要写日志，用一句话说明「不记：原因是…」。三类都不像、纯查询/中间产物、用户说不用记，都不该记。',
   '',
-  '这条提醒由 `dsh-annals` 插件发出，每个轮次最多一次。',
+  '这条提醒由 `dsh-annals` 插件发出，每个轮次最多一次。写日志记得带 type（决策/避坑/交付，可多个）。',
 ].join('\n');
 
 test('提醒文案：三类模板带线索和用户定稿的公共尾部', () => {
@@ -3254,6 +3314,7 @@ test('提醒文案：三类模板带线索和用户定稿的公共尾部', () =>
   assert.ok(files.text.includes('- 官方文件清单（共 2 个）：\n  - `src/a.js`\n  - `docs/b.md`'));
   assert.ok(files.text.includes('- 本轮调用过的工具（调用次数；不代表哪个工具改了什么）：`read`×3、`write`×2'));
   assert.ok(files.text.endsWith(REMINDER_TAIL));
+  assert.ok(files.text.includes('写日志记得带 type（决策/避坑/交付，可多个）。'), '提醒尾部应提示 type');
   assert.doesNotMatch(files.text, /不要跳过|请现在处理/);
 
   const present = buildReminderMessage('present', {

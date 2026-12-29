@@ -64,6 +64,7 @@ import {
   FMT_FIELD,
   V3_ENTRY,
   parseLog,
+  ENTRY_TYPES,
 } from './log-parse.mjs';
 
 const SELF_DIR = dirname(fileURLToPath(import.meta.url));
@@ -282,6 +283,7 @@ const FAIL_V3 = [
   { code: 'E40', scope: 'v3', name: '连续空行', fix: '只许一个空行', test: /连续空行/ },
   { code: 'E43', scope: 'v3', name: '锚点修正写不回去', fix: '检查文件权限/路径，锚点自愈没能落盘', test: /锚点修正写不回去/ },
   { code: 'E44', scope: 'v3', name: '修复结果写不回去', fix: '检查文件权限/占用；索引仍按内存内容生成', test: /修复结果写不回去/ },
+  { code: 'E45', scope: 'v3', name: '类型不合法', fix: 'type 只认 决策 / 避坑 / 交付（可多个，每个值写一个 [type=…]）', test: /类型（type）「/ },
 ];
 
 // ---- FAIL：仅解析存量 v2 条目时会触发（v3 自由正文不走这些）----
@@ -315,7 +317,7 @@ const WARN_V3 = [
   { code: 'W04', scope: 'v3', name: '非 UTF-8 字节', fix: '转成 UTF-8 重新保存', test: /含无法解码的字节/ },
   { code: 'W05', scope: 'v3', name: '项目键不在词表', fix: '按新键放行；如需归并见 _项目词表.md', test: /不在当前词表/ },
   { code: 'W06', scope: 'v3', name: 'id 形状', fix: 'id 用 6-16 位小写十六进制', test: /形状不合法（应为 6-16/ },
-  { code: 'W07', scope: 'v3', name: '未知方括号字段', fix: '已知 time/tier/project/session/id/fmt/ref/supersedes，拼错的改对或删', test: /未知方括号字段/ },
+  { code: 'W07', scope: 'v3', name: '未知方括号字段', fix: '已知 time/tier/project/session/id/fmt/ref/supersedes/type，拼错的改对或删', test: /未知方括号字段/ },
   { code: 'W08', scope: 'v3', name: '编号重复', fix: '编号按 1、2、3 连续', test: /重复（上一条也是/ },
   { code: 'W09', scope: 'v3', name: '编号倒序', fix: '编号往后排', test: /比上一条 .* 小（这里应是/ },
   { code: 'W10', scope: 'v3', name: '编号跳号', fix: '补上或让编号连续', test: /跳到/ },
@@ -948,7 +950,7 @@ for (const fobj of files) {
       }
       // 方括号字段注册表：未知键不再静默当「预留」，报一次 WARN（多半是拼错）。
       for (const u of unknownFieldKeys(hit[0])) {
-        warnings.push(`${file}:${i + 1} 第 ${num} 条出现未知方括号字段 [${u}=…]（已知 time/tier/project/id）；拼错的会被当预留静默吞掉，请改对或删掉`);
+        warnings.push(`${file}:${i + 1} 第 ${num} 条出现未知方括号字段 [${u}=…]（已知 time/tier/project/session/id/fmt/ref/supersedes/type）；拼错的会被当预留静默吞掉，请改对或删掉`);
       }
 
       // 标题只有空白：`(.+?)` 允许纯空格，`trim()` 之后就成空串，索引里会多出一条
@@ -983,7 +985,12 @@ for (const fobj of files) {
       lastEntryLine = i;
       const cf = collectFields(hit[0]);
       const fmtv = V3_ENTRY.test(line) && /\[fmt=v3\]/.test(line) ? 'v3' : '';
-      entries.push({ date: dateFromName, file, line: i + 1, num, title, time, tier, project, id, fmt: fmtv, ref: cf.ref || [], supersedes: cf.supersedes || [] });
+      for (const t of cf.type || []) {
+        if (!ENTRY_TYPES.includes(t)) {
+          errors.push(`${file}:${i + 1} 第 ${num} 条的类型（type）「${t}」不合法（只认 决策 / 避坑 / 交付；可多选，每个值写一个 [type=…]）`);
+        }
+      }
+      entries.push({ date: dateFromName, file, line: i + 1, num, title, time, tier, project, id, fmt: fmtv, ref: cf.ref || [], supersedes: cf.supersedes || [], type: cf.type || [] });
       continue;
     }
 
