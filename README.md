@@ -102,7 +102,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 
 ### v3 日志条目（自由正文 + 多值键）
 
-新建条目（`annals_write` 或界面新建）带 `[fmt=v3]`：标题独立成行（条目行下空一行写 `**标题**`），其后到下一个条目之间是自由 Markdown 正文，不再要求 `正文：` 前缀、不再校验子项缩进与空行位置。存量条目（有 `正文：`）继续按原严格格式校验；解析按条目是否带 `[fmt=v3]` 自动识别、双读，`chars`/档位口径一致。新增多值方括号键 `ref / supersedes`（同名聚合为列表）。新建条目还会带 `[session=<根会话 id>]`：子代理沿 `parentSession` 归到根会话；旧条目没有该字段，界面里归为「未归属」。`annals_links` 已消费 ref/supersedes：出链显示【关系】，按 id 汇入入链；索引行尾 `↪n`/`⟲n` 标引用/取代数，悬空 id 只 WARN。
+新建条目（`annals_write` 或界面新建）带 `[fmt=v3]`：标题独立成行（条目行下空一行写 `**标题**`），其后到下一个条目之间是自由 Markdown 正文，不再要求 `正文：` 前缀、不再校验子项缩进与空行位置。存量条目（有 `正文：`）继续按原严格格式校验；解析按条目是否带 `[fmt=v3]` 自动识别、双读，`chars`/档位口径一致。新增多值方括号键 `type / ref / supersedes`（同名聚合为列表）：`type` 取 `决策`/`避坑`/`交付`，可多选，写 `[type=决策][type=避坑]`；`annals_write` 工具层必填，界面新建也必填；`build-index` 对非法值报 E45，缺 `type` 的老条目放行（三类定义见 `assets/annals.md` §1）。新建条目还会带 `[session=<根会话 id>]`：子代理沿 `parentSession` 归到根会话；旧条目没有该字段，界面里归为「未归属」。`annals_links` 已消费 ref/supersedes：出链显示【关系】，按 id 汇入入链；索引行尾 `↪n`/`⟲n` 标引用/取代数，悬空 id 只 WARN。
 
 
 ### 干活的时候：事实提醒与自查提醒
