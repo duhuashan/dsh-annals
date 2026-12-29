@@ -38,10 +38,6 @@ import {
   writeWorkspaceConfig,
   ensureWorkspaceLayout,
   ensureLogGitignore,
-  collectShellPaths,
-  snapshotPathStamps,
-  pathStampsChangedSince,
-  pathStampsChangedPaths,
   resolveEnvScope,
   discoverLocalPluginDirs,
   snapshotEnvSurface,
@@ -380,9 +376,18 @@ test('Config：导出 Standard Schema，validate 填充默认值', () => {
   assert.equal(Config['~standard'].vendor, 'schemastery');
 
   // 这些字段必须都是 volatile，否则 settings.describe() 里不会出现 annals 命名空间。
-  for (const field of ['enabled', 'skill', 'section', 'persona', 'personaPreset', 'personaCustoms', 'reminder', 'supplement', 'initTool', 'skipSubagents']) {
+  for (const field of ['enabled', 'skill', 'section', 'persona', 'personaPreset', 'personaCustoms', 'reminder', 'initTool', 'skipSubagents']) {
     assert.equal(Config.dict[field].meta.volatile, true, field + ' 应为 volatile');
   }
+  assert.deepEqual(
+    Object.keys(Config.dict).sort(),
+    [
+      'disabledPresets', 'enabled', 'envReminder', 'initTool', 'linksTool', 'memo',
+      'persona', 'personaCustoms', 'personaPreset', 'queryTool', 'reminder', 'section',
+      'skill', 'skipSubagents', 'writeTool',
+    ],
+    'Config 字段集合应与文档清单一致（旧补漏开关已删除）',
+  );
 
   const defaults = Config['~standard'].validate({});
   assert.equal(defaults.issues, undefined);
@@ -393,8 +398,6 @@ test('Config：导出 Standard Schema，validate 填充默认值', () => {
   }
   assert.equal(typeof defaults.value.persona.get, 'function', 'persona 应是引用对象');
   assert.equal(defaults.value.persona.get(), false, 'persona 默认应为 false');
-  assert.equal(typeof defaults.value.supplement.get, 'function', 'supplement 应是引用对象');
-  assert.equal(defaults.value.supplement.get(), false, 'supplement 默认应为 false');
   assert.equal(defaults.value.personaPreset.get(), 'standard', 'personaPreset 默认应为 standard');
   assert.deepEqual(defaults.value.personaCustoms.get(), [], 'personaCustoms 默认应为空数组');
 
@@ -994,7 +997,6 @@ function reminderHarness(root, logDate, logStamps) {
     wroteLog: false,
     logDate,
     logStamps,
-    pathStamps: undefined,
     envSnapshot: undefined,
     envChanged: undefined,
     envReminded: new Set(),
@@ -1004,7 +1006,6 @@ function reminderHarness(root, logDate, logStamps) {
   const d = {
     enabled: true,
     wantReminder: true,
-    supplement: false,
     wantEnvReminder: false,
     skipSubagents: true,
     presetSkipped: () => false,
@@ -1199,7 +1200,6 @@ test('会话开关：静音时环境提醒也压掉', async (t) => {
   setSessionMuted(root, session.id, true);
   state.envSnapshot = { files: { a: '1' } };
   state.envChanged = undefined;
-  d.supplement = true;
   d.wantEnvReminder = true;
   evaluateReminder(ctx, d, session, agent, 1);
   assert.equal(agent.steers.length, 0);
@@ -2140,7 +2140,7 @@ test('官方清单看不见 shell 写的日志 → 靠 mtime 认出来，别催�
   assert.equal(agent.steers.length, 0);
 });
 
-test('官方服务在但没有本轮摘要且无补漏 → 不猜、不提醒（不再退回自建快照）', async (t) => {
+test('官方服务在但没有本轮摘要 → 不猜、不提醒（不再退回自建快照）', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root, {
@@ -2166,7 +2166,7 @@ test('官方服务在但没有本轮摘要且无补漏 → 不猜、不提醒（
     data: { name: 'write', arguments: JSON.stringify({ file_path: 'src/a.js' }) },
   });
   emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
-  // 旧版会用自建工作区快照兜底；新版基础层只认官方摘要，没有就等下一轮或靠补漏。
+  // 旧版会用自建工作区快照兜底；新版基础层只认官方摘要，没有就等下一轮。
   assert.equal(agent.steers.length, 0);
 });
 
@@ -2452,124 +2452,7 @@ test('命令行改了工作区里的文件（关键词认不出的写法）→ �
   assert.match(agent.steers[0].content[0].text, /还没有写今天的日志/);
 });
 
-// ---------------------------------------------------------------------------
-// 点名路径 stat 比对（工作区外 shell 写的客观判据）
-// ---------------------------------------------------------------------------
-
-test('collectShellPaths：抽出命令里的绝对路径', () => {
-  assert.deepEqual(
-    collectShellPaths('Set-Content -Path D:\\AI\\out.txt -Value x'),
-    ['D:\\AI\\out.txt'],
-  );
-  assert.deepEqual(
-    collectShellPaths('copy D:\\a.txt D:\\b.txt'),
-    ['D:\\a.txt', 'D:\\b.txt'],
-  );
-  // 尾巴上粘的分隔符不算路径的一部分
-  assert.deepEqual(
-    collectShellPaths('Set-Content D:\\AI\\out.txt; Get-Date'),
-    ['D:\\AI\\out.txt'],
-  );
-});
-
-test('collectShellPaths：没有绝对路径就是空的（脚本类命令走不了这条路）', () => {
-  assert.deepEqual(collectShellPaths('git commit -m "fix"'), []);
-  assert.deepEqual(collectShellPaths('npm install'), []);
-  // `python gen.py` 的目标路径在脚本内部，命令串里没有 —— 这正是这一路抓不住的形态
-  assert.deepEqual(collectShellPaths('python gen.py'), []);
-  assert.deepEqual(collectShellPaths(''), []);
-  assert.deepEqual(collectShellPaths(undefined), []);
-});
-
-test('collectShellPaths：临时目录、盘符根、重复项都不盯', () => {
-  // 临时目录里的写入本来就不算改工作区，盯它只是白 stat。
-  // 用 tmpdir() 现算，不写死 —— 临时根随机器而变，写死的那台机器之外就失效。
-  assert.deepEqual(collectShellPaths(`Remove-Item ${tmpdir()}\\x.txt`), []);
-  assert.deepEqual(collectShellPaths('New-Item $env:TEMP\\probe -ItemType Directory'), []);
-  // 盘符根不是具体目标，盯它等于盯整块盘
-  assert.deepEqual(collectShellPaths('dir C:\\'), []);
-  // 大小写不同是同一个文件
-  assert.deepEqual(
-    collectShellPaths('Copy-Item D:\\AI\\A.txt D:\\ai\\a.txt'),
-    ['D:\\AI\\A.txt'],
-  );
-});
-
-test('collectShellPaths：here-string 正文里的路径不算命令操作数', () => {
-  // 正文是要写进文件的内容；只有末尾 Set-Content 的目标是真操作数
-  const command = "@'\nD:\\AI\\deepseek2\\inner.md\n'@ | Set-Content D:\\AI\\out.txt";
-  assert.deepEqual(collectShellPaths(command), ['D:\\AI\\out.txt']);
-});
-
-test('collectShellPaths：路径数量有上限，不会退化成批量扫描', () => {
-  const many = Array.from({ length: 100 }, (_, i) => `D:\\AI\\f${i}.txt`).join(' ');
-  assert.equal(collectShellPaths(`copy ${many}`).length, 32);
-});
-
-test('snapshotPathStamps：存在的记时间戳，不存在的记 absent', (t) => {
-  const root = makeRoot();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const present = join(root, 'present.txt');
-  const absent = join(root, 'absent.txt');
-  writeFileSync(present, 'x\n', 'utf8');
-
-  const stamps = snapshotPathStamps([present, absent]);
-  assert.match(stamps.get(present), /^\d+(?:\.\d+)?:\d+$/);
-  // 现在没有不代表一直不会有 —— 记成 absent 才能抓到「新建」
-  assert.equal(stamps.get(absent), 'absent');
-  // 没有路径就没有基准
-  assert.equal(snapshotPathStamps([]), undefined);
-  assert.equal(snapshotPathStamps(undefined), undefined);
-});
-
-test('pathStampsChangedSince：任一侧缺失就判不了', () => {
-  const map = new Map([['D:\\a.txt', '1:1']]);
-  assert.equal(pathStampsChangedSince(undefined, map), undefined);
-  assert.equal(pathStampsChangedSince(map, undefined), undefined);
-  // 判不了 ≠ 没改。调用方只能拿 true 当证据
-  assert.equal(pathStampsChangedSince(new Map(), new Map()), undefined);
-});
-
-test('pathStampsChangedSince：改了 / 新建 / 删除都算变', () => {
-  const before = new Map([['D:\\a.txt', '1:1'], ['D:\\gone.txt', '2:2'], ['D:\\new.txt', 'absent']]);
-  const after = new Map([['D:\\a.txt', '9:9'], ['D:\\new.txt', '3:3']]);
-  assert.equal(pathStampsChangedSince(before, after), true);
-  // 同一组、同一份戳 → 没变
-  assert.equal(pathStampsChangedSince(before, new Map(before)), false);
-});
-
-test('supplement=true：工作区外的 shell 写（关键词认不出的写法）→ 点名路径抓到并提醒', async (t) => {
-  const root = makeRoot();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const ctx = makeCtx(root);
-  await initWorkspace(ctx, root);
-  apply(ctx, { supplement: true });
-
-  const session = { header: { origin: 'primary' } };
-  const agent = makeAgent(session);
-  emit(ctx, 'agent/created', { agent, source: 'startup' });
-  await tick();
-
-  // 故意选一个**不在临时目录**的工作区外路径：临时路径会被豁免掉，
-  // 而交付物默认落在桌面、用户目录这些地方，正是要覆盖的形态。
-  const outside = join(homedir(), `.annals-pathstamp-${process.pid}.txt`);
-  t.after(() => rmSync(outside, { force: true }));
-  rmSync(outside, { force: true });
-
-  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
-  // 这条命令里没有 Set-Content、没有 rm/mv/cp、没有重定向 ——
-  // 关键词三层全落空，旧代码直接 return，一个字节的证据都不取。
-  // 但命令串里写着一个具体的绝对路径，stat 它就有客观结论。
-  emitPreExecute(ctx, agent, 'pwsh', { command: `node -e "require('fs').writeFileSync('${outside}','x')"` });
-  // 命令真的执行了：文件从不存在变成存在
-  writeFileSync(outside, 'x\n', 'utf8');
-  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
-
-  assert.equal(agent.steers.length, 1, '工作区外的写入也算改过文件，该提醒');
-  assert.match(agent.steers[0].content[0].text, /还没有写今天的日志/);
-});
-
-test('默认基础层：工作区外的 shell 写不走补漏，不提醒', async (t) => {
+test('默认：工作区外的 shell 写没有官方变化，不提醒', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root);
@@ -2591,134 +2474,6 @@ test('默认基础层：工作区外的 shell 写不走补漏，不提醒', asyn
   emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
 
   assert.equal(agent.steers.length, 0);
-});
-
-test('supplement=true：同一路径被两条命令先后点到，第二次不覆盖轮首基准', async (t) => {
-  const root = makeRoot();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const ctx = makeCtx(root);
-  await initWorkspace(ctx, root);
-  apply(ctx, { supplement: true });
-
-  const session = { header: { origin: 'primary' } };
-  const agent = makeAgent(session);
-  emit(ctx, 'agent/created', { agent, source: 'startup' });
-  await tick();
-
-  const outside = join(homedir(), `.annals-pathstamp-twice-${process.pid}.txt`);
-  t.after(() => rmSync(outside, { force: true }));
-  rmSync(outside, { force: true });
-
-  const command = `node -e "require('fs').writeFileSync('${outside}','x')"`;
-  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
-  emitPreExecute(ctx, agent, 'pwsh', { command });
-  writeFileSync(outside, 'x\n', 'utf8');
-  // 第二条命令又点到同一个路径 —— 此刻文件已存在。
-  // 若这里重拍基准，就和轮尾那张一模一样了，改动会被抹掉。
-  emitPreExecute(ctx, agent, 'pwsh', { command });
-  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
-
-  assert.equal(agent.steers.length, 1, '首条命令的改动不能被第二条命令的基准覆盖掉');
-});
-
-test('点名路径没变、其他证据也没有 → 不催（这一路不制造误报）', async (t) => {
-  const root = makeRoot();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const ctx = makeCtx(root);
-  await initWorkspace(ctx, root);
-  apply(ctx, { supplement: true });
-
-  const session = { header: { origin: 'primary' } };
-  const agent = makeAgent(session);
-  emit(ctx, 'agent/created', { agent, source: 'startup' });
-  await tick();
-
-  // 一个真实存在且全程没动过的文件
-  const outside = join(homedir(), `.annals-pathstamp-still-${process.pid}.txt`);
-  t.after(() => rmSync(outside, { force: true }));
-  writeFileSync(outside, 'x\n', 'utf8');
-
-  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
-  // 只读它，不写：`Get-Content` 一个写关键词都没有，路径也确实没变
-  emitPreExecute(ctx, agent, 'pwsh', { command: `Get-Content ${outside}` });
-  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
-
-  assert.equal(agent.steers.length, 0);
-});
-
-test('宿主自己在持续写的目录不进点名集合', () => {
-  // 这些路径的共同点：DSH 自己每一步都在写，命令里点到它们不代表「我要写」。
-  // 会话记录是最要命的一条 —— 解压它取证的那一轮，必然被判「改过文件」。
-  const volatile = [
-    'C:\\Users\\tester\\.dsh\\sessions\\--D-AI-deepseek2--\\session.v4.jsonl.zstd',
-    'C:\\Users\\tester\\.dsh\\logs\\startup-2026-10-17.log',
-    'C:\\Users\\tester\\.dsh\\storages\\session-projection.json',
-    'C:\\Users\\tester\\.dsh\\attachments\\v1\\files\\ab\\abc.png',
-  ];
-  for (const path of volatile) {
-    assert.deepEqual(collectShellPaths(`Get-Content '${path}'`), [], path + ' 不该被点名');
-  }
-
-  // 宽到没有信息量的目标：变了也说不清是谁动的。
-  const broad = ['C:', 'D:', 'C:\\', homedir(), join(homedir(), '.dsh')];
-  for (const path of broad) {
-    assert.deepEqual(collectShellPaths(`Get-ChildItem '${path}'`), [], path + ' 不该被点名');
-  }
-
-  // 目录本身也算：`.dsh\sessions` 这层在会话增删时 mtime 会跳，
-  // 盯它同样归不了因（实测 session-clean 删过一条会话，父目录 mtime 就变了）。
-  for (const dir of [
-    join(homedir(), '.dsh', 'sessions'),
-    join(homedir(), '.dsh', 'logs'),
-    join(homedir(), '.dsh', 'storages'),
-    join(homedir(), '.dsh', 'attachments'),
-  ]) {
-    assert.deepEqual(collectShellPaths(`Get-ChildItem '${dir}'`), [], dir + ' 目录本身也不该被点名');
-  }
-
-  // 反向护栏：这次收紧不能把 f1d99d1 要覆盖的东西一起收掉。
-  const outside = join(homedir(), `.annals-pathstamp-scope-${process.pid}.txt`);
-  assert.deepEqual(
-    collectShellPaths(`node -e "require('fs').writeFileSync('${outside}','x')"`),
-    [outside],
-    '工作区外的具体文件仍要点名 —— 这是补盲区的唯一入口',
-  );
-  assert.deepEqual(
-    collectShellPaths(`Get-Content 'C:\\Users\\tester\\.dsh\\local-plugins\\dsh-annals\\lib\\index.js'`),
-    ['C:\\Users\\tester\\.dsh\\local-plugins\\dsh-annals\\lib\\index.js'],
-    '插件自己的源码不是宿主持续写的路径，不能顺手排除',
-  );
-});
-
-test('只读过会话记录、文件被别处追加 → 不催（这一路不制造误报）', async (t) => {
-  const root = makeRoot();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const ctx = makeCtx(root);
-  await initWorkspace(ctx, root);
-  apply(ctx, { supplement: true });
-
-  const session = { header: { origin: 'primary' } };
-  const agent = makeAgent(session);
-  emit(ctx, 'agent/created', { agent, source: 'startup' });
-  await tick();
-
-  // 造一个落在 `.dsh\sessions\` 下的文件，形态与真实会话记录一致。
-  // 不用真的会话目录：测试不该碰用户正在用的那一份。
-  const sessionsDir = join(homedir(), '.dsh', 'sessions');
-  mkdirSync(sessionsDir, { recursive: true });
-  const workDir = mkdtempSync(join(sessionsDir, 'dsh-annals-test-'));
-  t.after(() => rmSync(workDir, { recursive: true, force: true }));
-  const transcript = join(workDir, 'session.v4.jsonl.zstd');
-  writeFileSync(transcript, 'AAAA', 'utf8');
-
-  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
-  // 只读它：`Get-Content` 一个写关键词都没有。
-  emitPreExecute(ctx, agent, 'pwsh', { command: `Get-Content '${transcript}'` });
-  // 但 DSH 自己在这期间又追加了一段 —— 文件确实变了，只是不是我改的。
-  writeFileSync(transcript, 'AAAAaaaa', 'utf8');
-  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
-
-  assert.equal(agent.steers.length, 0, '宿主自己写的文件不该被算成「我改了工作区」');
 });
 
 // ---------------------------------------------------------------------------
@@ -2997,7 +2752,7 @@ test('旧自动发现提示不再出现：同一目录连续两轮变化只发�
 });
 
 // ---------------------------------------------------------------------------
-// 官方分层：服务缺失 / 晚到摘要 / pre-execute 补漏
+// 官方分层：服务缺失 / 晚到摘要
 // ---------------------------------------------------------------------------
 
 test('官方服务缺失：告警只一次，present 仍提醒，不退回自建快照', async (t) => {
@@ -3217,33 +2972,8 @@ test('官方清单仍尊重忽略清单：全忽略不催，混入普通文件�
 });
 
 // ---------------------------------------------------------------------------
-// 路径候选跨平台 + 当前实例环境文件观察
+// 当前实例环境文件观察
 // ---------------------------------------------------------------------------
-
-test('collectShellPaths：正斜杠盘符、MSYS 与 POSIX 绝对路径都能识别', () => {
-  assert.deepEqual(
-    collectShellPaths('Set-Content -Path D:/AI/out.txt -Value x'),
-    ['D:\\AI\\out.txt'],
-  );
-  assert.deepEqual(
-    collectShellPaths('Set-Content /c/Users/someone/file.txt x'),
-    ['C:\\Users\\someone\\file.txt'],
-  );
-  assert.deepEqual(
-    collectShellPaths('cat /home/someone/file.txt /tmp/gone.txt /var/tmp/gone.txt', 'linux'),
-    ['/home/someone/file.txt'],
-  );
-  assert.deepEqual(
-    collectShellPaths('cat ./relative.txt /tmp/gone.txt', 'linux'),
-    [],
-  );
-  // 临时目录的形近目录不能被前缀豁免
-  const near = `${tmpdir()}est`;
-  assert.deepEqual(
-    collectShellPaths(`Get-Content ${near}\\x.txt`),
-    [`${near}\\x.txt`],
-  );
-});
 
 function makeEnvFixture(t) {
   const base = mkdtempSync(join(tmpdir(), 'dsh-annals-env-fixture-'));
@@ -3425,8 +3155,8 @@ async function openEnvTurn(t, config) {
   return { ...fixture, root, ctx, session, agent };
 }
 
-test('supplement=true：profile 配置真的变了但没写日志 → 环境专用提醒一次', async (t) => {
-  const h = await openEnvTurn(t, { supplement: true });
+test('profile 配置真的变了但没写日志 → 环境专用提醒一次', async (t) => {
+  const h = await openEnvTurn(t, {});
   writeFileSync(join(h.profile, 'cordis.patch.yml'), '[]\n# turn changed\n', 'utf8');
   emit(h.ctx, 'agent/turn-stopping', { agent: h.agent, turn: 1 });
 
@@ -3435,8 +3165,8 @@ test('supplement=true：profile 配置真的变了但没写日志 → 环境专�
   assert.match(h.agent.steers[0].content[0].text, /有变化的环境路径（共 1 个）：\n  - `[^`]*cordis\.patch\.yml`/);
 });
 
-test('supplement=true：清单里的本地插件源码变了 → 环境提醒', async (t) => {
-  const h = await openEnvTurn(t, { supplement: true });
+test('清单里的本地插件源码变了 → 环境提醒', async (t) => {
+  const h = await openEnvTurn(t, {});
   writeFileSync(join(h.plugin, 'src', 'index.js'), 'export const version = 400;\n', 'utf8');
   emit(h.ctx, 'agent/turn-stopping', { agent: h.agent, turn: 1 });
 
@@ -3447,7 +3177,7 @@ test('supplement=true：清单里的本地插件源码变了 → 环境提醒', 
 });
 
 test('环境观察排除会话/缓存：只动 sessions、storages、node_modules、.git 不提醒', async (t) => {
-  const h = await openEnvTurn(t, { supplement: true });
+  const h = await openEnvTurn(t, {});
   mkdirSync(join(h.profile, 'sessions'), { recursive: true });
   writeFileSync(join(h.profile, 'sessions', 's.jsonl'), '{"x":1}\n', 'utf8');
   mkdirSync(join(h.profile, 'storages'), { recursive: true });
@@ -3459,17 +3189,15 @@ test('环境观察排除会话/缓存：只动 sessions、storages、node_module
   assert.equal(h.agent.steers.length, 0);
 });
 
-test('环境提醒两个开关：supplement 或 envReminder 关闭时不看环境、不提醒', async (t) => {
-  for (const config of [{ supplement: false }, { supplement: true, envReminder: false }]) {
-    const h = await openEnvTurn(t, config);
-    writeFileSync(join(h.profile, 'cordis.patch.yml'), '[]\n# should not remind\n', 'utf8');
-    emit(h.ctx, 'agent/turn-stopping', { agent: h.agent, turn: 1 });
-    assert.equal(h.agent.steers.length, 0, JSON.stringify(config));
-  }
+test('环境提醒开关：envReminder 关闭时不看环境、不提醒', async (t) => {
+  const h = await openEnvTurn(t, { envReminder: false });
+  writeFileSync(join(h.profile, 'cordis.patch.yml'), '[]\n# should not remind\n', 'utf8');
+  emit(h.ctx, 'agent/turn-stopping', { agent: h.agent, turn: 1 });
+  assert.equal(h.agent.steers.length, 0);
 });
 
 test('普通文件变更与环境变更同轮：一次提醒，普通文件文案优先', async (t) => {
-  const h = await openEnvTurn(t, { supplement: true });
+  const h = await openEnvTurn(t, {});
   writeFileSync(join(h.root, 'ordinary.txt'), 'ordinary\n', 'utf8');
   writeFileSync(join(h.profile, 'cordis.patch.yml'), '[]\n# env changed\n', 'utf8');
   emit(h.ctx, 'agent/turn-stopping', { agent: h.agent, turn: 1 });
@@ -3489,7 +3217,7 @@ test('环境提醒先发 + 官方摘要晚到：一轮仍只提醒一次，不�
     workspaceChanges: { summary: (_sessionId, seq) => summaries.get(seq) },
   });
   await initWorkspace(ctx, root);
-  apply(ctx, { supplement: true });
+  apply(ctx, {});
 
   const events = [];
   const session = {
@@ -3518,45 +3246,6 @@ test('环境提醒先发 + 官方摘要晚到：一轮仍只提醒一次，不�
   assert.match(agent.steers[0].content[0].text, /运行环境/);
 });
 
-test('路径补漏不依赖工具名：任意工具命令点名的外部文件真变了就提醒', async (t) => {
-  const root = makeRoot();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const ctx = makeCtx(root);
-  await initWorkspace(ctx, root);
-  apply(ctx, { supplement: true });
-
-  const session = { header: { origin: 'primary' } };
-  const agent = makeAgent(session);
-  emit(ctx, 'agent/created', { agent, source: 'startup' });
-  await tick();
-
-  const outside = join(homedir(), `.annals-pathstamp-anytool-${process.pid}.txt`);
-  t.after(() => rmSync(outside, { force: true }));
-  rmSync(outside, { force: true });
-
-  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
-  emitPreExecute(ctx, agent, 'ops_bash', { command: `node -e "require('fs').writeFileSync('${outside}','x')"` });
-  writeFileSync(outside, 'x\n', 'utf8');
-  emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
-  assert.equal(agent.steers.length, 1);
-  assert.match(agent.steers[0].content[0].text, /还没有写今天的日志/);
-
-  // 远端的 pre-execute 不是本机命令，路径候选不采（不能替远端写盘拍本地戳）。
-  const remote = join(homedir(), `.annals-pathstamp-remote-${process.pid}.txt`);
-  t.after(() => rmSync(remote, { force: true }));
-  rmSync(remote, { force: true });
-  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 2 } });
-  emit(ctx, 'tools/pre-execute', {
-    name: 'pwsh',
-    arguments: { command: `Set-Content ${remote} x` },
-    agent,
-    host: 'remote-host',
-  }, () => {});
-  writeFileSync(remote, 'x\n', 'utf8');
-  emit(ctx, 'agent/turn-stopping', { agent, turn: 2 });
-  assert.equal(agent.steers.length, 1, '远端 host 的 pre-execute 不参与本地路径戳');
-});
-
 // ---------------------------------------------------------------------------
 // 提醒文案：列线索，而不是让模型自己调查
 // ---------------------------------------------------------------------------
@@ -3572,13 +3261,11 @@ const REMINDER_TAIL = [
 test('提醒文案：三类模板带线索和用户定稿的公共尾部', () => {
   const files = buildReminderMessage('files', {
     official: { paths: ['src/a.js', 'docs/b.md'], total: 2, truncated: false },
-    pathCandidates: ['C:\\Users\\x\\Desktop\\report.pdf'],
     tools: new Map([['read', 3], ['write', 2]]),
   });
   assert.equal(files.summary, '检测到 2 个文件变化，尚未写今日日志');
   assert.ok(files.text.startsWith('本轮检测到工作区有文件变化，但还没有写今天的日志。\n\n线索（只是变化记录，不证明是哪个会话、哪个工具改的）：'));
   assert.ok(files.text.includes('- 官方文件清单（共 2 个）：\n  - `src/a.js`\n  - `docs/b.md`'));
-  assert.ok(files.text.includes('- 补漏候选路径（命令里点名、轮尾确认有变化，共 1 个）：\n  - `C:\\Users\\x\\Desktop\\report.pdf`'));
   assert.ok(files.text.includes('- 本轮调用过的工具（调用次数；不代表哪个工具改了什么）：`read`×3、`write`×2'));
   assert.ok(files.text.endsWith(REMINDER_TAIL));
   assert.doesNotMatch(files.text, /不要跳过|请现在处理/);
@@ -3630,25 +3317,7 @@ test('提醒文案：路径和工具名单超过 12 条只列前 12 个并写总
   assert.ok(cut.text.includes('官方文件清单（共 5 个，清单被截断（只返回 1 个路径））：'));
 });
 
-test('变化路径 diff：路径戳与环境快照都能列出具体路径，旧的布尔接口保留', (t) => {
-  const root = makeRoot();
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const a = join(root, 'a.txt');
-  const b = join(root, 'b.txt');
-  const c = join(root, 'c.txt');
-  writeFileSync(a, '1', 'utf8');
-  writeFileSync(b, '2', 'utf8');
-  const before = snapshotPathStamps([a, b]);
-  writeFileSync(a, 'longer', 'utf8');
-  unlinkSync(b);
-  writeFileSync(c, '3', 'utf8');
-  const after = snapshotPathStamps([a, c]);
-  const changed = pathStampsChangedPaths(before, after);
-  assert.ok(Array.isArray(changed));
-  assert.deepEqual([...changed].sort(), [a, b, c].sort());
-  assert.equal(pathStampsChangedSince(before, after), true);
-  assert.equal(pathStampsChangedPaths(undefined, after), undefined);
-
+test('变化路径 diff：环境快照能列出具体路径，旧的布尔接口保留', (t) => {
   const fixture = makeEnvFixture(t);
   const scope = resolveEnvScope(
     { DSH_HOME: fixture.home, DSH_PROFILE_DIR: fixture.profile },

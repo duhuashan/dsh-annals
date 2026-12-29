@@ -62,9 +62,9 @@ test('配置字段数：Config schema 与文档总数一致', () => {
   const end = idx.indexOf('\n});', start);
   const block = idx.slice(start, end + 4);
   const count = (block.match(/^\s{2}[a-zA-Z][a-zA-Z0-9]*:\s*z\b/gm) || []).length;
-  assert.equal(count, 16, `Config 实际有 ${count} 个字段，文档说十六个 —— 改了 schema 要同步`);
-  const docTotal = /十六个字段/.test(A + L + M) || /16\s*个字段/.test(A + L + M);
-  assert.ok(docTotal, '文档里找不到「十六个字段」的总数表述');
+  assert.equal(count, 15, `Config 实际有 ${count} 个字段，文档说十五个 —— 改了 schema 要同步`);
+  const docTotal = /十五个字段/.test(A + L + M) || /15\s*个字段/.test(A + L + M);
+  assert.ok(docTotal, '文档里找不到「十五个字段」的总数表述');
 });
 
 test('提醒基础层口径统一：官方变更清单 + present，不再出现旧「三条证据」', () => {
@@ -97,12 +97,17 @@ test('提醒文案约定：线索 + 基于本轮已有上下文的行动规则',
   assert.match(A, /不要再调用其他工具查证/, 'ARCHITECTURE 应写明提醒的行动规则');
 });
 
-test('高级补漏的当前文档只写路径戳与环境文件快照，不把命令关键词当现行判定', () => {
+test('环境文件观察的当前文档：只写环境快照与 envReminder，不残留旧补漏层', () => {
   assert.match(A, /env-surface/, 'ARCHITECTURE 应说明环境文件观察模块');
   assert.match(M, /当前(?: DSH)? 实例的环境文件/, 'README 应说明环境观察的当前实例范围');
   assert.ok(!/looksLikeShellWrite|isEnvMutation|shellSuspect|envWrite/.test(A + M),
     'README/ARCHITECTURE 仍残留旧命令关键词/状态名');
-  assert.ok(!/命令关键词（补漏）/.test(A + M), 'README/ARCHITECTURE 仍把命令关键词列为现行补漏来源');
+  for (const [name, txt] of [['ARCHITECTURE.md', A], ['LIMITATIONS.md', L], ['README.md', M]]) {
+    assert.ok(
+      !/supplement|pathStamps|pathStampsChangedPaths|snapshotPathStamps|collectShellPaths|PATH_STAMP_LIMIT|path-observer|高级补漏|补漏候选/.test(txt),
+      `${name} 仍残留已删除的补漏层`,
+    );
+  }
   assert.match(L, /当前实例的白名单，不是全 home 监控/, 'LIMITATIONS 应说明环境观察的范围边界');
 });
 

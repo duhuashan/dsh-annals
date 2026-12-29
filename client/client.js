@@ -72,13 +72,6 @@ window.__ModuleLoader__.load({
         description: '关掉后不注册技能、规矩、工具和提醒（已有日志数据不受影响）。其余选项在配置文件中维护。',
       },
       {
-        key: 'supplement',
-        default: false,
-        kind: 'boolean',
-        title: '高级补漏',
-        description: '默认关闭：只认 DSH 官方变更清单与 present 交付。开启后额外按「命令点名的绝对路径是否真的变了」补官方清单盲区，并比较当前实例的环境文件快照（当前 profile 配置/插件清单与本地插件源码）。',
-      },
-      {
         key: 'memo',
         default: false,
         kind: 'boolean',
@@ -105,7 +98,7 @@ window.__ModuleLoader__.load({
     ];
 
     const DEFAULTS = Object.fromEntries(FIELDS.map((field) => [field.key, field.default]));
-    const LOG_FIELDS = FIELDS.filter((field) => field.key === 'enabled' || field.key === 'supplement' || field.key === 'memo');
+    const LOG_FIELDS = FIELDS.filter((field) => field.key === 'enabled' || field.key === 'memo');
     const PERSONA_SWITCH_FIELD = FIELDS.find((field) => field.key === 'persona');
 
     /** 从界面隐藏、但仍可在配置文件中修改的字段（默认全为 true）。 */

@@ -10,7 +10,7 @@ dsh-annals/
 │   ├── index.js        · 薄入口 + barrel：inject/name/Config，re-export core/*
 │   ├── core/           · 叶子：paths/resources/prompts/messages/ids；机制与编排：impl（状态/写日志/工作区配置/忽略清单）、authoring（界面改删日志）、memo（备忘录文件读写与单文件提交）、detection（路径提取/日志路径识别）、env-surface（当前实例环境文件快照）、apply（薄编排）
 │   ├── tools/          · 五个工具各一文件：init/query/links/write/ignore
-│   ├── events/         · 每个事件监听一文件：agent-created/session-events/path-observer/reminder/dispose
+│   ├── events/         · 每个事件监听一文件：agent-created/session-events/tool-observer/reminder/dispose
 │   ├── query.js        · 检索算法，纯函数、不碰 ctx、可单测
 │   ├── links.js        · 双向链接：解析反引号引用、建索引、出链入链
 │   └── web/            · api.js（/annals/api 路由）、stats.js（概览统计）
@@ -52,7 +52,7 @@ dsh-annals/
 - `detection.js` 路径提取与日志路径识别；`session-mutes.js` 会话级暂停状态；`env-surface.js` 当前实例环境文件观察范围、快照与比较；`authoring.js` 界面改删的当天文本重建与生成器校验；`apply.js` 薄编排（skill / section / persona / Web API + 共享 deps）
 - `ids.js` 稳定条目 id 与 schema 版本（`idFor` / `SCHEMA_VERSION`）
 
-`tools/` 每个工具一个文件（init / query / links / write / ignore，各导出一个 `register*`）；`events/` 每个监听一个文件（agent-created / session-events / path-observer / reminder / dispose）。
+`tools/` 每个工具一个文件（init / query / links / write / ignore，各导出一个 `register*`）；`events/` 每个监听一个文件（agent-created / session-events / tool-observer / reminder / dispose）。
 
 ---
 
@@ -80,13 +80,13 @@ export const inject = ['skills', 'systemPrompt', 'tools', 'fs', 'shell', 'workin
 | 事件 | 什么时候 | 用来做什么 |
 |---|---|---|
 | `agent/created` | 新会话建立 | 判定工作区状态，`undecided` 时注入一次询问引导 |
-| `session/event` → `turn/start` | 每轮开始 | 拍轮首所有日期日志的 mtime 快照表；`supplement && envReminder` 时另拍当前实例环境文件快照；重置逐轮状态 |
+| `session/event` → `turn/start` | 每轮开始 | 拍轮首所有日期日志的 mtime 快照表；`envReminder` 时另拍当前实例环境文件快照；重置逐轮状态 |
 | `session/event` → `deliverables/presented` | `present` 成功交付后 | 记本轮有交付与去重后的文件路径（含 PTC 嵌套）；基础触发依据和提醒线索 |
 | `session/event` → `tool/call` | 工具**执行前** | 文件工具（write/edit 等）按路径形状记 `wroteLog`；不再观察 shell |
 | `session/event` → `workspace/changes` | 官方摘要追加到会话时 | 若本轮 turn-stopping 先跑且 pending 匹配，`queueMicrotask` 后重判提醒 |
 | `session/event` → `turn/end` | 轮次结束 | 清掉未触发的 pending 补偿锚点 |
-| `tools/pre-execute` | 工具调用准备阶段（waterfall） | 两个独立观察者：`tool-observer` 总在 `enabled && reminder` 时记本轮本机工具名次数与 callId（不作判定依据）；`path-observer` 仅 `supplement: true` 时从 `command/cmd/script` 收集点名绝对路径候选并拍基准。两者都必须 `return next()` |
-| `agent/turn-stopping` | 轮次即将收尾 | 读官方摘要 + present（+ 可选补漏）判「该提醒吗」，是则 `agent.steer()` 插一条消息 |
+| `tools/pre-execute` | 工具调用准备阶段（waterfall） | `tool-observer` 在 `enabled && reminder` 时记本轮本机工具名次数与 callId，给提醒文案提供线索；必须 `return next()` |
+| `agent/turn-stopping` | 轮次即将收尾 | 依次判文件事实（官方摘要 + present）→ 环境事实（`envReminder`），是则 `agent.steer()` 插一条消息，每轮至多一次 |
 | `session/disposed` | 会话销毁 | 清掉该会话的逐会话状态 |
 
 ### 为什么 `agent.steer()` 能当场生效
@@ -132,10 +132,9 @@ return hasGen ? 'enabled' : 'undecided';
 | `presented` | 本轮是否收到成功的 `present` 交付 | 基础触发依据；空文件列表或别的轮次不算 |
 | `presentedFiles` | 本轮 `present` 事件里的文件路径（去重） | 提醒线索；实时事件与轮尾快照兜底共用 |
 | `toolCounts` / `toolCallIds` | 本轮经过本机 `tools/pre-execute` 的工具名计数 / 已计数的 callId | 仅作提醒线索，不参与该不该提醒；含 PTC 嵌套，轮切清零 |
-| `pathStamps` | 命令串里点名过的路径 → 首次出现时戳 | 仅 `supplement`；**跨 `tools/pre-execute` 累积**，到轮尾才整体比对 |
-| `envSnapshot` / `envChanged` / `envChangedPaths` | 轮首当前实例环境文件快照 / 轮尾比对布尔缓存 / 同一次比对的变化路径 | 仅 `supplement && envReminder`；路径列表用作提醒线索，范围见 LIMITATIONS |
+| `envSnapshot` / `envChanged` / `envChangedPaths` | 轮首当前实例环境文件快照 / 轮尾比对布尔缓存 / 同一次比对的变化路径 | 仅 `envReminder`；路径列表用作提醒线索，范围见 LIMITATIONS |
 | `pendingTurn` / `pendingAgent` | 本轮 turn-stopping 时官方摘要尚未就绪 | 等 `workspace/changes` 到达后 microtask 重判；`turn/end`、下一轮或事件到达后清掉 |
-| `reminded` / `envReminded` | 文件/环境提醒已发过的轮次号 | 每轮最多一次；6a 文件提醒优先，环境提醒不会与它叠加 |
+| `reminded` / `envReminded` | 文件/环境提醒已发过的轮次号 | 每轮最多一次；文件事实优先，环境事实不会与它叠加 |
 
 `turn/start` 时如果发现 `state.workspace === undefined`（会话恢复、插件热重载后继续旧会话），会补判一次状态 —— 但**只判状态、不注入引导**，引导只在 `agent/created` 时问一次。
 
@@ -152,20 +151,20 @@ return hasGen ? 'enabled' : 'undecided';
 
 ---
 
-## 提醒引擎：官方变更清单为基础，补漏为选项
+## 提醒引擎：事实提醒（官方 + present + 环境）
 
 它回答两个问题：这轮有没有该提醒的文件变化？这轮写日志了吗？
 
-0.11 起不再自己拍整区快照。基础层只认宿主的两条结构化事实：官方 `workspaceChanges` 摘要本轮 `total > 0`，以及本轮成功的 `present`。`supplement: true` 才打开高级补漏。
+0.11 起不再自己拍整区快照。文件事实只认宿主的两条结构化事实：官方 `workspaceChanges` 摘要本轮 `total > 0`，以及本轮成功的 `present`。环境事实由 `envReminder`（默认开启）比较当前实例的环境文件快照，与文件事实分开计。
 
-### 基础层（默认）
+### 文件事实（默认）
 
 - **官方变更清单**：`officialChanges(ctx, session, turn)` 返回三态：
   - `available: false`：`ctx.get('workspaceChanges')` 不可用或没有 `summary`。基础文件提醒停用，`logger.warn` 每个插件实例只告警一次；不退回 annals 自建快照。
   - `available: true, recorded: false`：服务在但本轮还没有 `workspace/changes` 事件（或 summary 尚未就绪）。正常零变化是这个状态；若因为监听顺序晚到，记 `pendingTurn` / `pendingAgent` 等事件补偿。
   - `available: true, recorded: true`：采信 `summary.total`（`files` 只作路径明细，不按工作区内外过滤）。`total > 0` 即本轮有改动；`total > 0 && files.length === 0`（例如 `maxFiles` 截断）仍算改了。
 
-  官方的覆盖范围：git 工作区用临时 index 做轮首/轮尾快照，**仓库内**的改动无论来自文件工具、shell 还是第三方工具都看得到；**仓库外**只统计文件工具（`write` / `edit` / `apply_patch` / `str_replace_editor` 等）经过 `fs/*-intent` 的写入。纯 shell / 脚本在仓库外或 gitignored 文件上的写入通常看不到，这些属于高级补漏的动机。官方摘要的字段与限制以 DSH 自身源码/文档为准。
+  官方的覆盖范围：git 工作区用临时 index 做轮首/轮尾快照，**仓库内**的改动无论来自文件工具、shell 还是第三方工具都看得到；**仓库外**只统计文件工具（`write` / `edit` / `apply_patch` / `str_replace_editor` 等）经过 `fs/*-intent` 的写入。纯 shell / 脚本在仓库外或 gitignored 文件上的写入通常看不到，这是已知盲区。官方摘要的字段与限制以 DSH 自身源码/文档为准。
 
 - **`present` 交付**：`session/event` 收到 `deliverables/presented` 且 `files.length > 0`、轮次匹配就记 `presented` 和 `presentedFiles`；`present` 是 PTC 嵌套也会产生的持久事件。轮尾若实时状态没收到（插件在轮中途加载），再从 `session.snapshotEvents()` 查一次当前轮兜底并补记文件路径。
 - **忽略清单**：收尾时读 `<工作区>\日志\annals.json` 的 `ignoreDirs`。只有官方 `files` 完整（`files.length >= total`）且其中每个路径都在忽略目录里，才抵消 `total > 0`；`files` 被截断时证明不了全被忽略，仍提醒。这是 `annals_ignore` 在官方清单时代的实现方式。
@@ -175,7 +174,7 @@ return hasGen ? 'enabled' : 'undecided';
 
 `lib/core/reminder-prompt.js` 的 `buildReminderMessage(kind, facts)` 统一生成 `files` / `present` / `env` 三类提醒的 `text` 和 `summary`（给 `makeUserMessage` 的结构化摘要）。开头固定说明触发的变化事实，并强调线索不能证明是本会话或某个工具改的（环境文件由当前实例多个会话共享）。
 
-线索小节只输出已经拿到的数据：官方文件清单（含 `total`、截断说明）、补漏候选路径、本轮 `present` 的文件、有变化的环境路径、本轮调用过的工具次数；每类最多列 12 条，工具最多 12 种（按次数降序），没有记录时写「未记录到」。线索不会触发额外扫描，也不做「哪个工具改了哪个文件」的归因。
+线索小节只输出已经拿到的数据：官方文件清单（含 `total`、截断说明）、本轮 `present` 的文件、有变化的环境路径、本轮调用过的工具次数；每类最多列 12 条，工具最多 12 种（按次数降序），没有记录时写「未记录到」。线索不会触发额外扫描，也不做「哪个工具改了哪个文件」的归因。
 
 行动规则不再要求「现在处理，不要跳过」，而是明确「不要再调用其他工具查证，直接根据本轮已有上下文判断」：该记时，如果还没加载过 `annals` 技能才加载，然后只调用一次 `annals_write`；不该记时用一句话说明「不记：原因是…」。结尾固定声明由 `dsh-annals` 插件发出、每个轮次最多一次。
 
@@ -195,35 +194,6 @@ return hasGen ? 'enabled' : 'undecided';
 
 轮首（`turn/start`）给工作区内所有日期日志文件（按月与扁平两种布局，非日期文件忽略）拍 `日期 → {mtimeMs, size}` 表（`snapshotLogStamps`），轮尾重拍，用 `logWroteInRange(before, after, logDate, localDate())` 判断**落在 `[轮首日期, 轮尾当天]` 内的任一日期**有没有新建、改动或被删：有就算本轮写过。跨零点后写次日日志也能认出来；只改更早日期旧日志不算，不会冒充本轮写了日志。官方摘要的 `files` 里命中 `LOG_PATH_RE` 也算写过；`tool/call` 看到的 `write` 等结构化路径仍作 `state.wroteLog` 的补充，现在不作为「改没改文件」的证据。读取不改 mtime；写了又还原算动过。
 
-### 高级补漏（`supplement: true`，默认关闭）
-
-官方清单的盲区（仓库外 shell、gitignored、非 git 工作区等）可由这一层补一点，但它仍是补漏，不保证覆盖。它不再用命令文本猜「像不像写盘」或「像不像改环境」，只看两类文件事实：命令里点名的绝对路径有没有真的变；当前实例的少数环境文件有没有真的变。
-
-#### 点名路径：`tools/pre-execute` 收集候选，轮尾 stat 才投票
-
-**入口不是工具名白名单。** 它挂在共享 tools waterfall 上，顶层调用、PTC 内嵌调用和第三方工具（如 `ops_bash`）都经过；handler 签名 `(exec, next)`，最后必须 `return next()`。只有 `enabled && supplement && exec.host === undefined` 且 `exec.agent?.session` 存在时采集：
-
-- 参数取 `command ?? cmd ?? script`（字符串）；不看工具名。
-- 对 `collectShellPaths(command)` 抽出的绝对路径拍 `pathStamps`（同一路径只记第一次，轮切清空）；首见发生在命令执行前。
-- 任何异常都吞掉并只写 debug log，不阻断工具执行。
-
-判定：
-
-| 来源 | 看得见什么 | 盲区 |
-|---|---|---|
-| 官方清单 | 见基础层 | 仓库外 shell/脚本；`ignoreDirs` 截断时保守 |
-| present | 成功的交付事件，含工作区外 | 只有模型真的调 `present` 才有 |
-| 点名路径（补漏） | 命令里出现的绝对路径有没有变 | 命令参数里没有路径的脚本写（`python gen.py`、只传 `script_path`） |
-| 环境文件（补漏） | 当前实例的 profile 配置/清单与本地插件源码有没有变 | 范围外文件、纯内存/未落盘、其他实例 |
-
-`changedByFiles = 官方记录 total>0（经忽略清单抵消后） || pathChanges.length > 0`。`pathStampsChangedPaths()` 返回本轮真正变化的路径数组；空数组绝不能否决其他证据：它只说明盯的几处没变。变化路径同时作为文件提醒的「补漏候选路径」线索。没有官方清单时点名路径补漏照常工作，但基础文件提醒不会恢复自建快照。`supplement` 关闭时路径候选观察和环境快照都不采集；只读的工具次数线索仍由 `tool-observer` 记录。
-
-### 点名路径只投赞成票，且只记首次
-
-`pathStampsChangedPaths()` 返回空数组时直接丢掉，只有非空数组参与。同一路径在本轮先出现后不改、第二条再出现时首见基准不覆盖。`pathStamps` 存在 `state.pathStamps`，跨命令累积到轮尾，轮切清空。`Get-Content` 这类只读命令也会拍基准，但轮尾没变就没有变化路径，不会催。
-
-`collectShellPaths`（实现仍在 `lib/core/impl.js` 与 `lib/core/detection.js`）的候选支持 Windows `C:\` / `C:/` 正反斜杠、MSYS `/c/...` 与 POSIX 绝对路径；临时目录按边界过滤，盘符根、家目录/`.dsh` 这类过宽目标、`.dsh\sessions|logs|storages|attachments` 等宿主常写路径也豁免。每条命令最多 `PATH_STAMP_LIMIT = 32` 个；here-string 正文里的路径不算。原因与代价见 LIMITATIONS。
-
 ### 用户说「不用记」不再由插件猜
 
 2026-12-26 起删除了用户原话的固定词组匹配：用户原话不再参与提醒开关的机械判断。插件照常按文件事实评估并提醒，由加载了 `annals` 技能的模型按该轮上下文判断写不写；不该写时按提醒里的要求说明理由。想明确暂停一个会话，用会话标题栏的开关（见上）。
@@ -232,11 +202,11 @@ return hasGen ? 'enabled' : 'undecided';
 
 2026-12-25 起不再有「日志写了但 `_日志索引.md` 没重新生成」的提醒。`annals_write` 写日志时总会跑生成器校验；只有手工写日志才可能忘，不再值得为这个边缘场景保留一套 mtime 判定、粘性状态和文案。现在没有索引状态字段、索引提醒分支或对应测试；手工写日志后自己跑生成器。补写日志提醒（6a）与环境变更提醒（6a-env）仍各自每轮最多一次、互不叠加。
 
-### 环境变更单开一路（6a-env）
+### 环境事实（`envReminder`，默认开启）
 
 「装/卸插件、改 DSH 配置」这类写入常落在官方清单之外（`~/.dsh/profiles`、`$env:DSH_PROFILE_DIR`），2026-10-28 装 `dsh-archive-manager` 那次就漏过。旧版靠关键词猜 shell 命令；2026-12-25 起改为比较**当前运行实例的环境文件快照**。
 
-只在 `supplement && envReminder` 时生效。`turn/start` 用 `resolveEnvScope(process.env)`：
+只在 `envReminder` 时生效（默认开启）。`turn/start` 用 `resolveEnvScope(process.env)`：
 
 - DSH home 取非空 `DSH_HOME`，缺省 `~/.dsh`；profile 目录取 `DSH_PROFILE_DIR`，或由安全的单段 `DSH_PROFILE` 推导 `<home>/profiles/<name>`；没有 profile 的启动方式只观察 home 配置。
 - 固定文件：当前 profile 的 `cordis.patch.yml`、`package.json`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`、`compatibility.json`，以及 DSH home 下的 `cordis.patch.yml`。
@@ -466,7 +436,7 @@ await writeStateFile(ctx, cwd, 'enabled', policy);
 
 ### 官方摘要与忽略清单
 
-提醒主链不再由 annals 自己扫工作区。轮尾读 `日志/annals.json` 的 `ignoreDirs`：只有官方 `workspaceChanges.files` 完整（`files.length >= total`）且每个路径都落在忽略目录里，才不计本轮文件变化；`files` 被截断或列表为空时仍按 `total > 0` 提醒。`ignoreDirs` 不作用于高级补漏的路径戳或环境文件观察。
+提醒主链不再由 annals 自己扫工作区。轮尾读 `日志/annals.json` 的 `ignoreDirs`：只有官方 `workspaceChanges.files` 完整（`files.length >= total`）且每个路径都落在忽略目录里，才不计本轮文件变化；`files` 被截断或列表为空时仍按 `total > 0` 提醒。`ignoreDirs` 不作用于环境文件观察。
 
 ### `annals_ignore`
 
@@ -506,9 +476,9 @@ export function readFlag(config, field, fallback = true) {
 
 **不能直接读 `config.字段`** —— 那拿到的是对象，永远真值。
 
-### GUI 只渲染 6 个
+### GUI 只渲染 5 个
 
-`client/client.js` 的 `FIELDS` 有 `enabled`、`supplement`、`memo`、`persona`、`personaPreset`、`personaCustoms`。其余十个字段（`skill` / `section` / `reminder` / `envReminder` / `initTool` / `skipSubagents` / `disabledPresets` / `queryTool` / `linksTool` / `writeTool`）只能改 `cordis.patch.yml`。
+`client/client.js` 的 `FIELDS` 有 `enabled`、`memo`、`persona`、`personaPreset`、`personaCustoms`。其余十个字段（`skill` / `section` / `reminder` / `envReminder` / `initTool` / `skipSubagents` / `disabledPresets` / `queryTool` / `linksTool` / `writeTool`）只能改 `cordis.patch.yml`。
 
 这是有意的：日志设置页的开关与两个人设选择已经是日常会调的部分；`queryTool` / `linksTool` 等工具注册开关属于基础能力，补齐要靠 YAML。GUI 上摆太多开关，只会制造「关了也能用」的错觉。
 
@@ -600,11 +570,11 @@ export function readFlag(config, field, fallback = true) {
 - **工作区状态**：三态判定、老工作区兼容
 - **注册**：技能 / 规矩 / 工具注册形态、Config schema 形状
 - **引导注入**：`undecided` 时注入、已启用时不注入
-- **提醒**：官方摘要三态、服务缺失告警、摘要晚到（microtask 重判 / turn-end 清理）、忽略清单、`supplement` 补漏、`present` 实时/快照；新提醒文案的三类开头与逐字公共尾部、每类 12 条上限与截断、路径/环境/工具线索、PTC 工具计数与轮切清零；旧「不用记」短语不再静音、按 session 的暂停开关（提醒/写入/隔离/损坏）
+- **提醒**：官方摘要三态、服务缺失告警、摘要晚到（microtask 重判 / turn-end 清理）、忽略清单、`present` 实时/快照；三类提醒文案开头与逐字公共尾部、每类 12 条上限与截断、路径/环境/工具线索、PTC 工具计数与轮切清零；旧「不用记」短语不再静音、按 session 的暂停开关（提醒/写入/隔离/损坏）
 - **日志日期快照与区间判定**：`snapshotLogStamps` 两种布局、`logWroteInRange` 新增/改动/删除、区间外旧日志不算、跨零点写次日日志不误催、只改旧日志仍提醒
 - **工具**：`annals_init` 两个分支、`annals_query` 检索入口
 - **检索质量**：真机踩出来的回归
-- **路径提取与环境快照**：正反斜杠/MSYS/POSIX/形近临时根、点名的绝对路径首次拍基准、here-string 剥离、上限截断；`pathStampsChangedPaths` / `envSurfaceChangedPaths` 的变化数组；环境范围解析与 profile 缺失、`link:`/`file:` 插件目录发现、固定文件与源码树变化、噪声排除/超限、双开关、同轮文件与环境只提醒一次；`tools/pre-execute` 对任意工具名/远端 host 的处理
+- **环境快照**：`envSurfaceChangedPaths` 的变化数组；环境范围解析与 profile 缺失、`link:`/`file:` 插件目录发现、固定文件与源码树变化、噪声排除/超限、`envReminder` 开关、同轮文件与环境只提醒一次；`tools/pre-execute` 工具计数与远端 host 的处理
 - **自指误报**：只读工具调用不能算「工作区改过」
 - **工作区忽略清单**：目录名规范化、官方清单完整且全部落入忽略目录才抵消、清单截断或混入普通文件时保守提醒、`annals_ignore` 四个 action（`scan` / `list` / `add` / `remove`）、已移除动作报错、旧字段清理、初始化报告提示
 
