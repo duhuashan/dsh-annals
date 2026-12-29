@@ -398,7 +398,7 @@ test('Config：导出 Standard Schema，validate 填充默认值', () => {
   assert.equal(typeof defaults.value.persona.get, 'function', 'persona 应是引用对象');
   assert.equal(defaults.value.persona.get(), false, 'persona 默认应为 false');
   assert.equal(typeof defaults.value.nudge.get, 'function', 'nudge 应是引用对象');
-  assert.equal(defaults.value.nudge.get(), false, 'nudge 默认应为 false');
+  assert.equal(defaults.value.nudge.get(), true, 'nudge 默认应为 true');
   assert.equal(defaults.value.personaPreset.get(), 'standard', 'personaPreset 默认应为 standard');
   assert.deepEqual(defaults.value.personaCustoms.get(), [], 'personaCustoms 默认应为空数组');
 
@@ -2438,12 +2438,12 @@ test('命令行改了工作区里的文件（关键词认不出的写法）→ �
   assert.match(agent.steers[0].content[0].text, /还没有写今天的日志/);
 });
 
-test('默认：工作区外的 shell 写没有官方变化，不提醒', async (t) => {
+test('关掉 nudge：工作区外的 shell 写没有官方变化，不提醒', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root);
   await initWorkspace(ctx, root);
-  apply(ctx, {});
+  apply(ctx, { nudge: false });
 
   const session = { header: { origin: 'primary' } };
   const agent = makeAgent(session);
@@ -3437,8 +3437,8 @@ test('nudge：环境事实命中 → 只发环境提醒，不发自查提醒', a
   assert.doesNotMatch(text, /本轮调用过动手类工具/);
 });
 
-test('nudge：关闭时（默认）→ 不发自查提醒', async (t) => {
-  const h = await openNudgeTurn(t, {});
+test('nudge：关闭时 → 不发自查提醒', async (t) => {
+  const h = await openNudgeTurn(t, { nudge: false });
   emitPreExecute(h.ctx, h.agent, 'pwsh', { command: 'echo hi' }, { callId: 'nudge-off-1' });
   emit(h.ctx, 'agent/turn-stopping', { agent: h.agent, turn: 1 });
 

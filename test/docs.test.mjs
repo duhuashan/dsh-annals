@@ -89,8 +89,8 @@ test('提醒文案约定：线索 + 基于本轮已有上下文的行动规则',
   assert.match(R, /buildReminderMessage/, '提醒文案应由 buildReminderMessage 统一组装');
   assert.match(B, /buildReminderMessage\('env'/, '环境提醒应带已有环境路径线索');
   assert.match(B, /buildReminderMessage\('nudge'/, '自查提醒应带本轮工具调用线索');
-  assert.match(A, /自查提醒（`nudge`，默认关闭）/, 'ARCHITECTURE 应说明自查提醒 nudge');
-  assert.match(M, /`nudge` 默认关闭/, 'README 应说明 nudge 默认关闭');
+  assert.match(A, /自查提醒（`nudge`，默认开启）/, 'ARCHITECTURE 应说明自查提醒 nudge');
+  assert.match(M, /`nudge` 默认开启/, 'README 应说明 nudge 默认开启');
   assert.match(A, /tool-observer/, 'ARCHITECTURE 应说明工具调用次数线索');
   assert.match(A, /presentedFiles[\s\S]*toolCounts/, 'ARCHITECTURE 状态表应写清提醒线索字段');
   for (const [name, txt] of DOCS) {

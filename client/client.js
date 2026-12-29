@@ -79,6 +79,13 @@ window.__ModuleLoader__.load({
         description: '默认关闭。开启后 annals 视图多一个「备忘录」页签：随手记下此刻想到的，不提醒、不整理、不进入日志；数据存在各工作区 日志\\备忘录.md。',
       },
       {
+        key: 'nudge',
+        default: true,
+        kind: 'boolean',
+        title: '自查提醒',
+        description: '默认开启。本轮调用过动手类工具（改文件、跑命令等）却没写日志时，轻量提醒一句「有值得记的就写，没有就跳过」；纯聊天、只读查询不会触发。',
+      },
+      {
         key: 'persona',
         default: false,
         kind: 'boolean',
@@ -98,7 +105,7 @@ window.__ModuleLoader__.load({
     ];
 
     const DEFAULTS = Object.fromEntries(FIELDS.map((field) => [field.key, field.default]));
-    const LOG_FIELDS = FIELDS.filter((field) => field.key === 'enabled' || field.key === 'memo');
+    const LOG_FIELDS = FIELDS.filter((field) => field.key === 'enabled' || field.key === 'memo' || field.key === 'nudge');
     const PERSONA_SWITCH_FIELD = FIELDS.find((field) => field.key === 'persona');
 
     /** 从界面隐藏、但仍可在配置文件中修改的字段（默认全为 true）。 */

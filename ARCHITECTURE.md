@@ -155,7 +155,7 @@ return hasGen ? 'enabled' : 'undecided';
 
 它回答两个问题：这轮有没有该提醒的文件变化？这轮写日志了吗？
 
-0.11 起不再自己拍整区快照。事实提醒（默认）认宿主的两条结构化事实：官方 `workspaceChanges` 摘要本轮 `total > 0`，以及本轮成功的 `present`；环境事实由 `envReminder`（默认开启）比较当前实例的环境文件快照，并入事实臂但与文件事实分开计。自查提醒（`nudge`，默认关闭）只在本轮调用过动手类工具时，于收尾再请模型自查一次。三段顺序固定：文件 → 环境 → 自查，每轮至多一条 steer。
+0.11 起不再自己拍整区快照。事实提醒（默认）认宿主的两条结构化事实：官方 `workspaceChanges` 摘要本轮 `total > 0`，以及本轮成功的 `present`；环境事实由 `envReminder`（默认开启）比较当前实例的环境文件快照，并入事实臂但与文件事实分开计。自查提醒（`nudge`，默认开启）只在本轮调用过动手类工具时，于收尾再请模型自查一次。三段顺序固定：文件 → 环境 → 自查，每轮至多一条 steer。
 
 ### 文件事实（默认）
 
@@ -215,9 +215,9 @@ return hasGen ? 'enabled' : 'undecided';
 
 轮尾重拍并只比变化：`envSurfaceChangedPaths()` 返回固定文件自身或有关来源新增/删除/`mtimeMs`/`size` 改变的路径数组，存成 `envChanged` 与 `envChangedPaths`（缓存）。**不并入 `changedByFiles`**；同一轮文件提醒优先，环境提醒只在 `!wroteLog`、未提醒且 `envReminder` 开时发一次，专用文案并列出变化路径。发送时同时在 `reminded` 与 `envReminded` 记本轮，避免官方摘要晚到重判时叠加第二条。纯环境变更（文件提醒条件不成立）也能单独提醒。
 
-### 自查提醒（`nudge`，默认关闭）
+### 自查提醒（`nudge`，默认开启）
 
-`nudge: true` 时，轮尾在文件与环境事实之后再看一眼本轮工具调用：`sawAction` 为真（`state.toolCounts` 的键里至少有一个在动手类工具白名单里）、`!wroteLog`、且 `state.reminded` 没记过本轮，就用 `buildReminderMessage('nudge', { tools: state.toolCounts })` 发一条简短的自查提醒并记 `reminded`。白名单按实际工具名精确匹配：`bash`、`shell`、`pwsh`、`exec`、`run`、`terminal`、`terminal_send`、`cua`、`cua_run_code`、`edit`、`write`、`apply_patch`、`present`、`subagent`、`subagent_fork`、`send_message`；取不到 `toolCounts` 时 `sawAction=false`。它不依据文件事实，也不判断工具改了什么，只给「动了手却没落进官方清单」的轮次一次自查机会。不进 GUI，不做退避；每轮至多一条 steer，前面任一段发过提醒就不再发。
+`nudge` 开启（默认）时，轮尾在文件与环境事实之后再看一眼本轮工具调用：`sawAction` 为真（`state.toolCounts` 的键里至少有一个在动手类工具白名单里）、`!wroteLog`、且 `state.reminded` 没记过本轮，就用 `buildReminderMessage('nudge', { tools: state.toolCounts })` 发一条简短的自查提醒并记 `reminded`。白名单按实际工具名精确匹配：`bash`、`shell`、`pwsh`、`exec`、`run`、`terminal`、`terminal_send`、`cua`、`cua_run_code`、`edit`、`write`、`apply_patch`、`present`、`subagent`、`subagent_fork`、`send_message`；取不到 `toolCounts` 时 `sawAction=false`。它不依据文件事实，也不判断工具改了什么，只给「动了手却没落进官方清单」的轮次一次自查机会。可在设置页关闭，不做退避；每轮至多一条 steer，前面任一段发过提醒就不再发。
 
 ---
 
@@ -482,7 +482,7 @@ export function readFlag(config, field, fallback = true) {
 
 ### GUI 只渲染 5 个
 
-`client/client.js` 的 `FIELDS` 有 `enabled`、`memo`、`persona`、`personaPreset`、`personaCustoms`。其余十一个字段（`skill` / `section` / `reminder` / `envReminder` / `nudge` / `initTool` / `skipSubagents` / `disabledPresets` / `queryTool` / `linksTool` / `writeTool`）只能改 `cordis.patch.yml`。
+`client/client.js` 的 `FIELDS` 有 `enabled`、`memo`、`nudge`、`persona`、`personaPreset`、`personaCustoms`。其余十个字段（`skill` / `section` / `reminder` / `envReminder` / `initTool` / `skipSubagents` / `disabledPresets` / `queryTool` / `linksTool` / `writeTool`）只能改 `cordis.patch.yml`。
 
 这是有意的：日志设置页的开关与两个人设选择已经是日常会调的部分；`queryTool` / `linksTool` 等工具注册开关属于基础能力，补齐要靠 YAML。GUI 上摆太多开关，只会制造「关了也能用」的错觉。
 

@@ -101,7 +101,7 @@
 
 ### 10. 自查提醒（`nudge`）：只看工具名，不当作文件事实
 
-`nudge: true` 时才生效（默认关闭）。轮尾在文件与环境事实之后看 `state.toolCounts` 的键：至少有一个在动手类工具白名单里（`bash` / `shell` / `pwsh` / `exec` / `run` / `terminal` / `terminal_send` / `cua` / `cua_run_code` / `edit` / `write` / `apply_patch` / `present` / `subagent` / `subagent_fork` / `send_message`，按 `exec.name` 精确匹配；取不到 `toolCounts` 时 `sawAction=false`）、没写日志且本轮尚未提醒，就发一条 `nudge` 文案并记 `reminded`。同一轮顺序为文件 → 环境 → 自查，`reminded` 保证至多一条 steer；不做退避。它不检测任何文件，也不把工具和文件改动归因——只是给只看到工具调用、没看到官方文件变化的轮次一次自查机会；因此它不能补官方清单的盲区，只影响提醒频率。忽略清单不作用于它。
+`nudge` 开启（默认开启，可在设置页或配置关闭）时生效。轮尾在文件与环境事实之后看 `state.toolCounts` 的键：至少有一个在动手类工具白名单里（`bash` / `shell` / `pwsh` / `exec` / `run` / `terminal` / `terminal_send` / `cua` / `cua_run_code` / `edit` / `write` / `apply_patch` / `present` / `subagent` / `subagent_fork` / `send_message`，按 `exec.name` 精确匹配；取不到 `toolCounts` 时 `sawAction=false`）、没写日志且本轮尚未提醒，就发一条 `nudge` 文案并记 `reminded`。同一轮顺序为文件 → 环境 → 自查，`reminded` 保证至多一条 steer；不做退避。它不检测任何文件，也不把工具和文件改动归因——只是给只看到工具调用、没看到官方文件变化的轮次一次自查机会；因此它不能补官方清单的盲区，只影响提醒频率。忽略清单不作用于它。
 
 ---
 
@@ -143,7 +143,7 @@ loaded skill "annals" source must be a string
 
 插件在 `package.json` 声明 `dsh.client.platform: "web"` 并导出 `./client`，宿主把它编进浏览器入口图（`/plugins` 路由，`window.__DSH_BOOT__` 里能看到 `dsh-annals` 条目）。
 
-**非 web profile 没有这一页**，只能改 `cordis.patch.yml`。设置页分「日志设置」「人设」两个 tab，共露 `enabled`、`memo`、`persona`、`personaPreset`、`personaCustoms` 五个控件；其余十一个字段走 YAML（`nudge` 不在 GUI 里）。Web 端还在 `conversation.session.header.utilities` 注册一个 `annals-mute` 小本子按钮，只做「暂停/恢复当前 session」；它不占配置字段，也不进设置页。会话里的 annals 日志视图另有 **日志 / 检索 / 概览** 三页签，`memo` 开启时顶栏多一个「备忘录」页签（没有范围切换、不显示「＋ 写日志」）；日志和检索可切「本会话 / 全部」；v3 条目可在界面追加、改标题/正文/子项/项目键、删除。改写走 `POST /annals/api/entry`（`create` / `update` / `delete`）并沿用生成器校验与日志仓提交，`/annals/api/mute` 仍是独立的暂停开关。`editAvailable` 由 annals 总开关决定；关掉后界面编辑入口和 `/annals/api/entry` 都返回不可用，其余读路由保留。新建只在所选日期末尾追加；删条只支持 v3，补号与机器引用修复交给生成器，正文手写的「第 N 条」不改；`[session=]` 只对新条目生效，旧条目没有会话归属。
+**非 web profile 没有这一页**，只能改 `cordis.patch.yml`。设置页分「日志设置」「人设」两个 tab，共露 `enabled`、`memo`、`nudge`、`persona`、`personaPreset`、`personaCustoms` 六个控件；其余十个字段走 YAML。Web 端还在 `conversation.session.header.utilities` 注册一个 `annals-mute` 小本子按钮，只做「暂停/恢复当前 session」；它不占配置字段，也不进设置页。会话里的 annals 日志视图另有 **日志 / 检索 / 概览** 三页签，`memo` 开启时顶栏多一个「备忘录」页签（没有范围切换、不显示「＋ 写日志」）；日志和检索可切「本会话 / 全部」；v3 条目可在界面追加、改标题/正文/子项/项目键、删除。改写走 `POST /annals/api/entry`（`create` / `update` / `delete`）并沿用生成器校验与日志仓提交，`/annals/api/mute` 仍是独立的暂停开关。`editAvailable` 由 annals 总开关决定；关掉后界面编辑入口和 `/annals/api/entry` 都返回不可用，其余读路由保留。新建只在所选日期末尾追加；删条只支持 v3，补号与机器引用修复交给生成器，正文手写的「第 N 条」不改；`[session=]` 只对新条目生效，旧条目没有会话归属。
 
 ### 16. `annals_write` 只做机械那半
 
