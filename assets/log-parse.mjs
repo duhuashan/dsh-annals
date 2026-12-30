@@ -77,10 +77,10 @@ export const V3_ENTRY = /^(\d+)\.\s+(?:\[[a-z][a-z0-9-]*=[^\]]*\]\s*)+$/;
 // 多值元数据键：ref / supersedes / type（可重复出现，解析时同名聚合为列表）：
 //   ref        指向其它条目/文档的引用（可多个）
 //   supersedes 本条取代的旧条目 id（可多个）
-//   type       本条的三类事件（决策/避坑/交付，可多个；值域由 build-index 校验）
+//   type       本条的四类事件（发现/决策/避坑/交付，可多个；值域由 build-index 校验）
 // （tag/attach/related 已于 2026-12-09 移除：无消费端、易沦为自由文本噪声。）
 // 未知键过去被当「预留」静默吞掉，现在由 build-index 报 WARN（拼错的 `[tierr=]` 不再无声消失）。
-export const ENTRY_TYPES = Object.freeze(['决策', '避坑', '交付']);
+export const ENTRY_TYPES = Object.freeze(['发现', '决策', '避坑', '交付']);
 export const KNOWN_FIELD_KEYS = new Set([
 'time', 'tier', 'project', 'session', 'id', 'fmt',
 'ref', 'supersedes', 'type',

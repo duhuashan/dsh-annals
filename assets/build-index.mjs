@@ -283,7 +283,7 @@ const FAIL_V3 = [
   { code: 'E40', scope: 'v3', name: '连续空行', fix: '只许一个空行', test: /连续空行/ },
   { code: 'E43', scope: 'v3', name: '锚点修正写不回去', fix: '检查文件权限/路径，锚点自愈没能落盘', test: /锚点修正写不回去/ },
   { code: 'E44', scope: 'v3', name: '修复结果写不回去', fix: '检查文件权限/占用；索引仍按内存内容生成', test: /修复结果写不回去/ },
-  { code: 'E45', scope: 'v3', name: '类型不合法', fix: 'type 只认 决策 / 避坑 / 交付（可多个，每个值写一个 [type=…]）', test: /类型（type）「/ },
+  { code: 'E45', scope: 'v3', name: '类型不合法', fix: 'type 只认 发现 / 决策 / 避坑 / 交付（可多个，每个值写一个 [type=…]）', test: /类型（type）「/ },
 ];
 
 // ---- FAIL：仅解析存量 v2 条目时会触发（v3 自由正文不走这些）----
@@ -987,7 +987,7 @@ for (const fobj of files) {
       const fmtv = V3_ENTRY.test(line) && /\[fmt=v3\]/.test(line) ? 'v3' : '';
       for (const t of cf.type || []) {
         if (!ENTRY_TYPES.includes(t)) {
-          errors.push(`${file}:${i + 1} 第 ${num} 条的类型（type）「${t}」不合法（只认 决策 / 避坑 / 交付；可多选，每个值写一个 [type=…]）`);
+          errors.push(`${file}:${i + 1} 第 ${num} 条的类型（type）「${t}」不合法（只认 发现 / 决策 / 避坑 / 交付；可多选，每个值写一个 [type=…]）`);
         }
       }
       entries.push({ date: dateFromName, file, line: i + 1, num, title, time, tier, project, id, fmt: fmtv, ref: cf.ref || [], supersedes: cf.supersedes || [], type: cf.type || [] });

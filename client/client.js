@@ -1982,7 +1982,7 @@ window.__ModuleLoader__.load({
         }
         const cur = editor;
         if (cur.mode !== 'delete' && (!Array.isArray(cur.type) || cur.type.length === 0)) {
-          setEditor((prev) => ({ ...prev, error: '请至少选一个事件类型（决策 / 避坑 / 交付，可多选）' }));
+          setEditor((prev) => ({ ...prev, error: '请至少选一个事件类型（发现 / 决策 / 避坑 / 交付，可多选）' }));
           return;
         }
         if (cur.mode === 'delete' && cur.deleteWholeDay && !cur.confirmDeleteDay) {
@@ -2205,14 +2205,14 @@ window.__ModuleLoader__.load({
         lineHeight: 1.3,
         fontWeight: 600,
       };
-      const ENTRY_TYPE_OPTIONS = ['决策', '避坑', '交付'];
+      const ENTRY_TYPE_OPTIONS = ['发现', '决策', '避坑', '交付'];
       const typeBadgeStyle = (value) => ({
         ...badgeStyle,
         minWidth: 0,
         padding: '1px 6px',
         fontSize: 10,
         fontWeight: 500,
-        color: value === '决策' ? COLORS.accent : value === '避坑' ? COLORS.danger : COLORS.warn,
+        color: value === '发现' ? COLORS.dim : value === '决策' ? COLORS.accent : value === '避坑' ? COLORS.danger : COLORS.warn,
         borderColor: 'currentColor',
       });
       const typeBadges = (entry) => (Array.isArray(entry && entry.type) ? entry.type : [])

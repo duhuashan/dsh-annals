@@ -131,12 +131,12 @@ test('Web API create：type 必填，合法多值写入 [type=…]；非法值�
     assert.equal(readFileSync(file, 'utf8'), original, '被拒请求不能写文件');
   }
 
-  const ok = await post(handler, { ...base, type: ['决策', '避坑'] });
+  const ok = await post(handler, { ...base, type: ['发现', '决策'] });
   assert.equal(ok.code, 200, JSON.stringify(ok.json));
   assert.equal(ok.json.ok, true);
   const text = readFileSync(file, 'utf8');
-  assert.match(text, /\[fmt=v3\]\[type=决策\]\[type=避坑\]/);
-  assert.ok(!text.includes('[type=决策;避坑]'));
+  assert.match(text, /\[fmt=v3\]\[type=发现\]\[type=决策\]/);
+  assert.ok(!text.includes('[type=发现;决策]'));
 });
 
 test('Web API update：type 可选；给了就校验并保存，空数组合法性拒绝，老条目缺 type 不报错', async (t) => {
@@ -211,7 +211,7 @@ test('Web API 读取接口透传 type；缺 type 的老条目返回空数组', a
 
 test('client：新建无默认 type、编辑回填，表单校验与徽标接线存在', () => {
   const src = readFileSync(new URL('../client/client.js', import.meta.url), 'utf8');
-  assert.match(src, /const ENTRY_TYPE_OPTIONS = \['决策', '避坑', '交付'\]/);
+  assert.match(src, /const ENTRY_TYPE_OPTIONS = \['发现', '决策', '避坑', '交付'\]/);
   assert.match(src, /type: \[\], deleteWholeDay/);
   assert.match(src, /type: Array\.isArray\(entry\.type\) \? entry\.type\.slice\(\) : \[\]/);
   assert.match(src, /payload\.type = cur\.type/);

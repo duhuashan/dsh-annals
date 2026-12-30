@@ -164,13 +164,13 @@ test('composeEntryBlock：ref/supersedes 多值键写进条目头并可回读', 
 test('composeEntryBlock：type 多值键与 ref 同为重复方括号，可回读', () => {
   const block = composeEntryBlock({
     num: 4, date: DAY, time: '10:00:00', tier: 'A', title: '辛', body: '正文。',
-    type: ['决策', '避坑'],
+    type: ['发现', '决策', '避坑', '交付'],
   });
-  assert.ok(block.includes('[type=决策][type=避坑]'), block);
-  assert.ok(!block.includes('[type=决策;避坑]'), '不能自己发明分号拼接');
+  assert.ok(block.includes('[type=发现][type=决策][type=避坑][type=交付]'), block);
+  assert.ok(!block.includes('[type=发现;决策]'), '不能自己发明分号拼接');
   const { entries } = parseLog(block);
   assert.equal(entries.length, 1);
-  assert.deepEqual(entries[0].type, ['决策', '避坑']);
+  assert.deepEqual(entries[0].type, ['发现', '决策', '避坑', '交付']);
 });
 
 test('build-index：有 type（含多值）通过；老条目缺 type 也通过', () => {
@@ -180,6 +180,25 @@ test('build-index：有 type（含多值）通过；老条目缺 type 也通过'
       '',
       `1. [id=abcdef06][time=00:00:00][tier=A][fmt=v3]${fields}`,
       '   **无类型老条目也合法**',
+      '',
+      '   正文。',
+      '',
+    ].join('\n');
+    const ws = makeWs({ [`${DAY}.md`]: content });
+    const r = run(ws);
+    rmSync(ws.root, { recursive: true, force: true });
+    assert.equal(r.code, 0, `type=${fields || '(缺)'} 应通过：${r.out}`);
+    assert.doesNotMatch(r.out, /类型（type）/);
+  }
+});
+
+test('build-index：发现为新合法 type；只有旧三种类型或无 type 的老条目仍通过', () => {
+  for (const fields of ['[type=发现]', '[type=发现][type=决策][type=避坑][type=交付]', '[type=决策][type=避坑][type=交付]', '']) {
+    const content = [
+      `# ${DAY}`,
+      '',
+      `1. [id=abcdef09][time=00:00:00][tier=A][fmt=v3]${fields}`,
+      '   **老条目与新类型共存也合法**',
       '',
       '   正文。',
       '',

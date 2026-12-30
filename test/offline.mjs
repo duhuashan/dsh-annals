@@ -1390,7 +1390,7 @@ test('isRealDate / localTime：边界', () => {
   assert.match(localTime(new Date(2026, 0, 2, 9, 5, 7)), /^09:05:07$/);
 });
 
-test('annals_write：type 参数必填、枚举三类（可多选），描述写清三类含义', (t) => {
+test('annals_write：type 参数必填、枚举四类（可多选），描述写清四类含义', (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root);
@@ -1399,11 +1399,11 @@ test('annals_write：type 参数必填、枚举三类（可多选），描述写
   const type = tool.parameters.properties.type;
   assert.equal(type.type, 'array');
   assert.equal(type.items.type, 'string');
-  assert.deepEqual(type.items.enum, ['决策', '避坑', '交付']);
+  assert.deepEqual(type.items.enum, ['发现', '决策', '避坑', '交付']);
   assert.equal(type.minItems, 1);
   assert.ok(tool.parameters.required.includes('type'), 'type 应必填');
-  assert.match(type.description, /决策 = .*避坑 = .*交付 = /);
-  assert.match(type.description, /写之前必须先归入至少一类；三类都不像就不写（见 annals 技能 §1）/);
+  assert.match(type.description, /发现 = .*决策 = .*避坑 = .*交付 = /);
+  assert.match(type.description, /写之前必须先归入至少一类；四类都不像就不写（见 annals 技能 §1）/);
 });
 
 test('annals_write：缺 type / 类型非法 / 不是数组都友好拒绝且不落盘', async (t) => {
@@ -1416,19 +1416,19 @@ test('annals_write：缺 type / 类型非法 / 不是数组都友好拒绝且不
   const before = snapshotTestTree(root);
   await assert.rejects(
     () => tool.execute({ title: 'x', body: 'y' }, { agent }),
-    /type 必填.*可选值：决策 \/ 避坑 \/ 交付.*可多选/,
+    /type 必填.*可选值：发现 \/ 决策 \/ 避坑 \/ 交付.*可多选/,
   );
   await assert.rejects(
     () => tool.execute({ title: 'x', body: 'y', type: ['其他'] }, { agent }),
-    /type\[0\]「其他」不合法.*可选值：决策 \/ 避坑 \/ 交付.*可多选/,
+    /type\[0\]「其他」不合法.*可选值：发现 \/ 决策 \/ 避坑 \/ 交付.*可多选/,
   );
   await assert.rejects(
     () => tool.execute({ title: 'x', body: 'y', type: [] }, { agent }),
-    /type 必填.*可选值：决策 \/ 避坑 \/ 交付.*可多选/,
+    /type 必填.*可选值：发现 \/ 决策 \/ 避坑 \/ 交付.*可多选/,
   );
   await assert.rejects(
     () => tool.execute({ title: 'x', body: 'y', type: '决策' }, { agent }),
-    /type 必须是字符串数组.*可选值：决策 \/ 避坑 \/ 交付.*可多选/,
+    /type 必须是字符串数组.*可选值：发现 \/ 决策 \/ 避坑 \/ 交付.*可多选/,
   );
   assert.deepEqual(snapshotTestTree(root), before, '拒绝必须发生在写条目前，零副作用');
 });
@@ -1480,6 +1480,22 @@ test('annals_write：type 多值写入条目头（与 ref 同为重复方括号�
   const text = readFileSync(file, 'utf8');
   assert.ok(text.includes('[type=决策][type=避坑]'), 'type 应与 ref 一样重复方括号，不发明分号分隔');
   assert.ok(!text.includes('[type=决策;避坑]'), '不应写分号拼接的单字段');
+});
+
+test('annals_write：发现类型可写入 [type=发现]', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  apply(ctx, {});
+  const tool = ctx.registered.tools.find((x) => x.name === 'annals_write');
+  const report = await tool.execute(
+    { title: '观察到的现象', body: '先把现象记下来。', type: ['发现'], time: '00:00:03' },
+    { agent: makeAgent({ header: {} }) },
+  );
+  assert.match(report, /已写入/);
+  const file = join(root, '日志', localDate().slice(0, 7), `${localDate()}.md`);
+  const text = readFileSync(file, 'utf8');
+  assert.ok(text.includes('[type=发现]'), '发现应写入为 [type=发现]');
 });
 
 test('annals_write：commit:false 只写不提交', async (t) => {
@@ -3299,12 +3315,12 @@ test('环境提醒先发 + 官方摘要晚到：一轮仍只提醒一次，不�
 const REMINDER_TAIL = [
   '不要再调用其他工具查证，直接根据你已有的本轮上下文判断该不该写日志：',
   '- 该写：如果没有加载过 `annals` 技能，请加载，然后只调用一次 `annals_write` 写日志。',
-  '- 不该写：不要写日志，用一句话说明「不记：原因是…」。三类都不像、纯查询/中间产物、用户说不用记，都不该记。',
+  '- 不该写：不要写日志，用一句话说明「不记：原因是…」。四类都不像、纯查询/中间产物、用户说不用记，都不该记。',
   '',
-  '这条提醒由 `dsh-annals` 插件发出，每个轮次最多一次。写日志记得带 type（决策/避坑/交付，可多个）。',
+  '这条提醒由 `dsh-annals` 插件发出，每个轮次最多一次。写日志记得带 type（发现/决策/避坑/交付，可多个）。',
 ].join('\n');
 
-test('提醒文案：三类模板带线索和用户定稿的公共尾部', () => {
+test('提醒文案：四类模板带线索和用户定稿的公共尾部', () => {
   const files = buildReminderMessage('files', {
     official: { paths: ['src/a.js', 'docs/b.md'], total: 2, truncated: false },
     tools: new Map([['read', 3], ['write', 2]]),
@@ -3314,7 +3330,7 @@ test('提醒文案：三类模板带线索和用户定稿的公共尾部', () =>
   assert.ok(files.text.includes('- 官方文件清单（共 2 个）：\n  - `src/a.js`\n  - `docs/b.md`'));
   assert.ok(files.text.includes('- 本轮调用过的工具（调用次数；不代表哪个工具改了什么）：`read`×3、`write`×2'));
   assert.ok(files.text.endsWith(REMINDER_TAIL));
-  assert.ok(files.text.includes('写日志记得带 type（决策/避坑/交付，可多个）。'), '提醒尾部应提示 type');
+  assert.ok(files.text.includes('写日志记得带 type（发现/决策/避坑/交付，可多个）。'), '提醒尾部应提示 type');
   assert.doesNotMatch(files.text, /不要跳过|请现在处理/);
 
   const present = buildReminderMessage('present', {
@@ -3337,7 +3353,7 @@ test('提醒文案：三类模板带线索和用户定稿的公共尾部', () =>
 
   const nudge = buildReminderMessage('nudge', { tools: new Map([['pwsh', 2]]) });
   assert.equal(nudge.summary, '本轮有动手类工具调用，自查是否要写日志');
-  assert.ok(nudge.text.startsWith('本轮调用过动手类工具，但还没有写今天的日志。\n\n请根据本轮已有上下文自查：本轮有值得记的（按 annals 技能 §1 三类：决策 / 避坑 / 交付）就写一条，没有就跳过。'));
+  assert.ok(nudge.text.startsWith('本轮调用过动手类工具，但还没有写今天的日志。\n\n请根据本轮已有上下文自查：本轮有值得记的（按 annals 技能 §1 四类：发现 / 决策 / 避坑 / 交付）就写一条，没有就跳过。'));
   assert.ok(nudge.text.includes('`pwsh`×2'));
   assert.ok(nudge.text.endsWith(REMINDER_TAIL));
 
@@ -3457,7 +3473,7 @@ test('nudge：动手工具 + 无事实变化 + 未写日志 + 开 nudge → 恰�
   const message = h.agent.steers[0];
   const text = message.content[0].text;
   assert.ok(text.startsWith('本轮调用过动手类工具，但还没有写今天的日志。'));
-  assert.match(text, /有值得记的（按 annals 技能 §1 三类：决策 \/ 避坑 \/ 交付）就写一条，没有就跳过/);
+  assert.match(text, /有值得记的（按 annals 技能 §1 四类：发现 \/ 决策 \/ 避坑 \/ 交付）就写一条，没有就跳过/);
   assert.match(text, /`pwsh`×1/);
   assert.equal(message.source.summary, '本轮有动手类工具调用，自查是否要写日志');
 });
