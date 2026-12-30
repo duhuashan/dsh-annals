@@ -225,4 +225,7 @@ test('client：左栏类型圆环（24px、四角色环配色、仅日志左栏�
   const entrySeg = src.slice(src.indexOf('const entryBlock = (date, briefEntry) => {'), src.indexOf('const changeScope'));
   assert.match(entrySeg, /typeBadges\(e\)/, '右栏条目头仍用文字徽标');
   assert.match(src, /typeBadges\(detail\)/, '检索详情头仍用文字徽标');
+  const badgeFn = src.slice(src.indexOf('const typeBadgeStyle = (value) => ({'), src.indexOf('const typeBadges = (entry) =>'));
+  assert.ok(badgeFn.length > 0, '找到 typeBadgeStyle');
+  assert.match(badgeFn, /color: ringColors\[value\] \|\| COLORS\.warn/, '右栏类型徽标与左栏圆环共用同一套四色');
 });

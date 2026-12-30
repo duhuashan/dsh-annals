@@ -2345,7 +2345,8 @@ window.__ModuleLoader__.load({
         padding: '1px 6px',
         fontSize: 10,
         fontWeight: 500,
-        color: value === '发现' ? COLORS.dim : value === '决策' ? COLORS.accent : value === '避坑' ? COLORS.danger : COLORS.warn,
+        // 右栏条目头 / 检索详情头的类型文字徽标与左栏圆环共用同一套四色（随明暗主题取 ANNALS_TYPE_RING）。
+        color: ringColors[value] || COLORS.warn,
         borderColor: 'currentColor',
       });
       const typeBadges = (entry) => (Array.isArray(entry && entry.type) ? entry.type : [])
