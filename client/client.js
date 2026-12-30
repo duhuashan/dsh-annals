@@ -1006,6 +1006,8 @@ window.__ModuleLoader__.load({
     const SIDE_MAX = 640;
     const RIGHT_MIN = 420;
     const SIDE_KEY = 'dsh-annals.sideWidth';
+    // 左栏虚拟化：视口上下各多渲染这么高的天，滚动时窗口跟得上。
+    const LIST_OVERSCAN = 500;
     function readSideWidth() {
       try {
         const raw = window.localStorage.getItem(SIDE_KEY);
@@ -1602,7 +1604,29 @@ window.__ModuleLoader__.load({
       const [bodyKeys, setBodyKeys] = React.useState(() => new Set());
       const bodyKeysRef = React.useRef(bodyKeys);
       const rowRefs = React.useRef({});
+      // 左栏虚拟化：只渲染视口附近的天；高度先估算、渲染后实测缓存。
+      const [listRange, setListRange] = React.useState({ start: 0, end: 0 });
+      const [listTick, setListTick] = React.useState(0);
+      const listMetricsRef = React.useRef({ days: [], prefix: [0], total: 0 });
+      const dayHeightsRef = React.useRef(new Map());
+      const dayHeightWidthRef = React.useRef(0);
+      const listRafRef = React.useRef(0);
+      const pendingRevealRef = React.useRef('');
       const detailSeqRef = React.useRef(0);
+      // 按 scrollTop 和当前高度模型算出要渲染的日期区间 [start, end)。
+      const computeListRange = (st, vh) => {
+        const m = listMetricsRef.current;
+        const n = m.days.length;
+        if (!n) return { start: 0, end: 0 };
+        const top = Math.max(0, st - LIST_OVERSCAN);
+        const bottom = st + Math.max(200, vh || 0) + LIST_OVERSCAN;
+        let start = 0;
+        while (start < n && m.prefix[start + 1] <= top) start++;
+        let end = start;
+        while (end < n && m.prefix[end] < bottom) end++;
+        if (end <= start) end = Math.min(n, start + 1);
+        return { start, end };
+      };
 
       // 一次请求拿全日期表 + 每天条目标题；带 since= 让服务端在数据没变时早返回。
       // 有缓存时先用缓存渲染，后台校验，只有版本变了才替换 —— 不闪、不丢状态。
@@ -1759,13 +1783,18 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         writeSideWidth(sideWidth);
       }, [sideWidth]);
-      // 拖拽中组件被卸载时，复位挂在 body 上的全局样式并取消未执行的帧。
+      // 拖拽中组件被卸载时，复位根节点样式并取消未执行的帧。
       React.useEffect(() => () => {
-        document.body.style.userSelect = '';
-        document.body.style.cursor = '';
+        const root = rootRef.current;
+        if (root && root.style) {
+          root.style.userSelect = '';
+          root.style.cursor = '';
+        }
         const d = splitDragRef.current;
         if (d && d.raf) cancelAnimationFrame(d.raf);
         splitDragRef.current = null;
+        if (listRafRef.current) cancelAnimationFrame(listRafRef.current);
+        listRafRef.current = 0;
       }, []);
 
       const keyOf = (date, num) => String(date) + '#' + String(num);
@@ -1894,7 +1923,9 @@ window.__ModuleLoader__.load({
       }, [startDay]);
 
       // 视口附近才展开正文；块本身先用估算高度占位，展开时不会把下面的内容推乱。
+      // 拖动分界线期间暂停展开：中途换正文会让高度突变，又触发一次 React 更新。
       React.useEffect(() => {
+        if (splitDrag) return undefined;
         const el = streamRef.current;
         if (!el || typeof IntersectionObserver !== 'function') return undefined;
         const io = new IntersectionObserver(
@@ -1919,19 +1950,73 @@ window.__ModuleLoader__.load({
         );
         el.querySelectorAll('[data-annals-entry]').forEach((b) => io.observe(b));
         return () => io.disconnect();
-      }, [tree, entriesByDay, projF, startDay, windowDays, fullDays]);
+      }, [tree, entriesByDay, projF, startDay, windowDays, fullDays, splitDrag]);
 
       // 右栏滚到哪一天，左栏就把那一行带进视野（不然跳转完还得自己找）。
       React.useEffect(() => {
         if (!active) return;
-        const el = rowRefs.current[keyOf(active.date, active.num)];
+        const key = keyOf(active.date, active.num);
         const box = listRef.current;
-        if (!el || !box) return;
+        if (!box) return;
+        const el = rowRefs.current[key];
+        if (el) {
+          const r = el.getBoundingClientRect();
+          const b = box.getBoundingClientRect();
+          if (r.top < b.top + 8) box.scrollTop -= b.top + 8 - r.top;
+          else if (r.bottom > b.bottom - 8) box.scrollTop += r.bottom - b.bottom + 8;
+          return;
+        }
+        // 虚拟化后目标行可能还没渲染：按估算位置跳过去，渲染出来后再精确对齐。
+        const days = listMetricsRef.current.days || [];
+        const di = days.findIndex((d) => d.date === active.date);
+        if (di < 0) return;
+        const day = days[di];
+        const ei = day.entries.findIndex((e) => e.num === active.num);
+        if (ei < 0) return;
+        let y = (listMetricsRef.current.prefix[di] || 0) + 38;
+        for (let i = 0; i < ei; i++) y += estimateRowHeight(day.entries[i], listAvail);
+        pendingRevealRef.current = key;
+        box.scrollTop = Math.max(0, y - 8);
+      }, [active]);
+
+      // 跳转目标渲染出来后做一次精确对齐（估算位置可能有偏差）。
+      React.useLayoutEffect(() => {
+        const key = pendingRevealRef.current;
+        if (!key) return;
+        const box = listRef.current;
+        const el = rowRefs.current[key];
+        if (!box || !el) return;
+        pendingRevealRef.current = '';
         const r = el.getBoundingClientRect();
         const b = box.getBoundingClientRect();
         if (r.top < b.top + 8) box.scrollTop -= b.top + 8 - r.top;
         else if (r.bottom > b.bottom - 8) box.scrollTop += r.bottom - b.bottom + 8;
-      }, [active]);
+      });
+
+      // 数据 / 筛选变了，左栏实测高度作废（声明在测量 effect 之前，先清后量）。
+      React.useLayoutEffect(() => {
+        dayHeightsRef.current.clear();
+        setListTick((t) => t + 1);
+      }, [entriesByDay, projF, scope]);
+
+      // 渲染后实测已挂载的日期高度，并按当前 scrollTop 校正渲染窗口。
+      React.useLayoutEffect(() => {
+        if (splitDrag) return;
+        const box = listRef.current;
+        if (!box) return;
+        let changed = false;
+        box.querySelectorAll('[data-annals-day]').forEach((el) => {
+          const date = el.getAttribute('data-annals-day');
+          const h = Math.round(el.getBoundingClientRect().height);
+          if (h > 0 && dayHeightsRef.current.get(date) !== h) {
+            dayHeightsRef.current.set(date, h);
+            changed = true;
+          }
+        });
+        if (changed) setListTick((t) => t + 1);
+        const next = computeListRange(box.scrollTop, box.clientHeight);
+        setListRange((prev) => (prev.start === next.start && prev.end === next.end ? prev : next));
+      });
 
       /** 从 DOM 节点向上找所属条目块（data-annals-entry）。 */
       const nodeBlock = (node) => {
@@ -2352,6 +2437,37 @@ window.__ModuleLoader__.load({
         })
         .filter((d) => (entriesByDay === null ? true : d.entries.length > 0));
       daysRef.current = filteredDays;
+      // 左栏虚拟化的高度模型：标题按估算行数折行，渲染后以实测高度为准。
+      const estimateTitleLines = (title, availPx) => {
+        const perLine = Math.max(4, Math.floor(availPx / 14));
+        let w = 0;
+        for (const ch of String(title || '')) w += ch.charCodeAt(0) > 255 ? 1 : 0.55;
+        return Math.min(2, Math.max(1, Math.ceil(w / perLine)));
+      };
+      const estimateRowHeight = (e, availPx) => {
+        const lines = estimateTitleLines(e.title, availPx);
+        return 14 + Math.ceil(lines * 19.6) + (typeBadges(e).length ? 4 + 18 : 0);
+      };
+      const estimateDayHeight = (d, availPx) => {
+        let h = 38;
+        for (const e of d.entries) h += estimateRowHeight(e, availPx);
+        return h;
+      };
+      const listAvail = Math.max(120, sideWidth - 24 - 20);
+      if (dayHeightWidthRef.current !== sideWidth) {
+        // 宽度变了，之前量到的高度全部作废。
+        dayHeightWidthRef.current = sideWidth;
+        dayHeightsRef.current.clear();
+      }
+      const listHeights = filteredDays.map((d) => dayHeightsRef.current.get(d.date) || estimateDayHeight(d, listAvail));
+      const listPrefix = [0];
+      for (const h of listHeights) listPrefix.push(listPrefix[listPrefix.length - 1] + h);
+      listMetricsRef.current = { days: filteredDays, prefix: listPrefix, total: listPrefix[listPrefix.length - 1] };
+      const listStart = Math.min(listRange.start, Math.max(0, filteredDays.length - 1));
+      const listEnd = Math.min(filteredDays.length, Math.max(listStart + 1, listRange.end));
+      const listTopPad = listPrefix[listStart] || 0;
+      const listBottomPad = Math.max(0, (listPrefix[filteredDays.length] || 0) - (listPrefix[listEnd] || 0));
+
       const visibleDays = filteredDays.slice(startDay, startDay + windowDays);
       const visibleHits = (results || []).filter((hit) => (!tierF || hit.tier === tierF) && projectMatches(hit.project) && sessionMatches(hit));
 
@@ -2377,6 +2493,8 @@ window.__ModuleLoader__.load({
               borderBottom: '1px solid ' + COLORS.lineSoft,
               background: isActive ? COLORS.surfaceSoft : 'transparent',
               boxShadow: isActive ? 'inset 3px 0 0 ' + COLORS.accent : 'none',
+              contentVisibility: 'auto',
+              containIntrinsicSize: 'auto ' + Math.max(80, estHeight + 110) + 'px',
             },
           },
           h(
@@ -2443,7 +2561,7 @@ window.__ModuleLoader__.load({
         setListOpen(narrow && id === 'search');
       };
       const drawerSideStyle = {
-        position: 'absolute', left: 0, top: 0, bottom: 0, width: 'var(--annals-side-width)', maxWidth: '85%', zIndex: 20,
+        position: 'absolute', left: 0, top: 0, bottom: 0, width: sideWidth, maxWidth: '85%', zIndex: 20,
         borderRight: '1px solid ' + COLORS.line, background: COLORS.surfaceSoft,
         display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, boxSizing: 'border-box',
         boxShadow: '4px 0 16px rgba(0,0,0,.28)',
@@ -2463,8 +2581,11 @@ window.__ModuleLoader__.load({
         if (d.raf) cancelAnimationFrame(d.raf);
         setSplitDrag(false);
         if (typeof d.cur === 'number' && d.cur !== d.w) setSideWidth(d.cur);
-        document.body.style.userSelect = '';
-        document.body.style.cursor = '';
+        const root = rootRef.current;
+        if (root && root.style) {
+          root.style.userSelect = '';
+          root.style.cursor = '';
+        }
         if (ev && ev.currentTarget && typeof ev.currentTarget.releasePointerCapture === 'function') {
           try { ev.currentTarget.releasePointerCapture(ev.pointerId); } catch (e) { /* 已释放 */ }
         }
@@ -2485,20 +2606,34 @@ window.__ModuleLoader__.load({
             try { ev.currentTarget.setPointerCapture(ev.pointerId); } catch (e) { /* 不支持捕获也能拖 */ }
             splitDragRef.current = { id: ev.pointerId, x: ev.clientX, w: sideWidth, cur: sideWidth, raf: 0 };
             setSplitDrag(true);
-            document.body.style.userSelect = 'none';
-            document.body.style.cursor = 'col-resize';
+            const root = rootRef.current;
+            if (root && root.style) {
+              root.style.userSelect = 'none';
+              root.style.cursor = 'col-resize';
+            }
           },
           onPointerMove: (ev) => {
             const d = splitDragRef.current;
             if (!d || d.id !== ev.pointerId) return;
-            // 拖动中只改根节点上的 CSS 变量，不触发 React 整棵树重渲染；每帧最多应用一次。
+            // 拖动中不触发 React 渲染：每帧直接把新宽度写到两页的左列与分界线上。
             d.cur = clampSide(d.w + (ev.clientX - d.x));
             if (d.raf) return;
             d.raf = requestAnimationFrame(() => {
               d.raf = 0;
               if (splitDragRef.current !== d) return;
-              const el = rootRef.current;
-              if (el && el.style) el.style.setProperty('--annals-side-width', d.cur + 'px');
+              const root = rootRef.current;
+              if (!root || !root.querySelectorAll) return;
+              const px = d.cur + 'px';
+              root.querySelectorAll('[data-annals-left-col]').forEach((el) => {
+                if (el.style) {
+                  el.style.width = px;
+                  el.style.flexBasis = px;
+                }
+              });
+              root.querySelectorAll('[data-annals-splitter]').forEach((el) => {
+                if (el.style) el.style.left = (d.cur - 4) + 'px';
+                el.setAttribute('aria-valuenow', String(d.cur));
+              });
             });
           },
           onPointerUp: finishSplit,
@@ -2519,7 +2654,7 @@ window.__ModuleLoader__.load({
             ev.preventDefault();
             setSideWidth(clampSide(next));
           },
-          style: { position: 'absolute', top: 0, bottom: 0, left: 'calc(var(--annals-side-width) - 4px)', width: 8, zIndex: 6, cursor: 'col-resize', touchAction: 'none', outline: 'none' },
+          style: { position: 'absolute', top: 0, bottom: 0, left: sideWidth - 4, width: 8, zIndex: 6, cursor: 'col-resize', touchAction: 'none', outline: 'none' },
         },
         h('div', { style: { position: 'absolute', top: 0, bottom: 0, left: 3, width: 2, background: splitDrag || splitHover ? COLORS.accent : 'transparent', borderRadius: 1, pointerEvents: 'none' } }),
       );
@@ -2575,7 +2710,7 @@ window.__ModuleLoader__.load({
         return h(
           'div',
           { key: hit.date + '#' + hit.num, 'data-annals-search-hit': hit.date + '#' + hit.num, onClick: () => openDetail(hit),
-            style: { padding: '9px 8px', borderRadius: 8, cursor: 'pointer', background: selected ? COLORS.surfaceCard : 'transparent', boxShadow: selected ? 'inset 3px 0 0 ' + COLORS.accent : 'none', marginBottom: 1 } },
+            style: { padding: '9px 8px', borderRadius: 8, cursor: 'pointer', background: selected ? COLORS.surfaceCard : 'transparent', boxShadow: selected ? 'inset 3px 0 0 ' + COLORS.accent : 'none', marginBottom: 1, contentVisibility: 'auto', containIntrinsicSize: 'auto 76px' } },
           h('div', { style: rowTitleStyle, title: hit.title || '' }, hit.title || ''),
           h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, rowGap: 3, color: COLORS.dim, fontSize: 12, lineHeight: 1.5, marginTop: 3 } },
             h('span', { style: { whiteSpace: 'nowrap' } }, hit.date + ' · 第 ' + hit.num + ' 条' + (hit.session ? ' · 有会话' : '')),
@@ -2610,9 +2745,9 @@ window.__ModuleLoader__.load({
       })();
       const searchPane = h(
         'div',
-        { 'data-annals-search': '', style: { display: activeTab === 'search' ? 'flex' : 'none', flex: 1, minHeight: 0, overflow: 'hidden', position: 'relative' } },
+        { 'data-annals-search': '', style: { display: activeTab === 'search' ? 'flex' : 'none', flex: 1, minHeight: 0, overflow: 'hidden', position: 'relative', contain: 'layout paint' } },
         narrow && listOpen ? backdropEl : null,
-        h('div', { style: narrow ? { ...drawerSideStyle, display: listOpen ? 'flex' : 'none' } : { width: 'var(--annals-side-width)', flex: '0 0 var(--annals-side-width)', borderRight: '1px solid ' + COLORS.line, background: COLORS.surfaceSoft, display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, boxSizing: 'border-box' } },
+        h('div', { 'data-annals-left-col': '', style: narrow ? { ...drawerSideStyle, display: listOpen ? 'flex' : 'none' } : { width: sideWidth, flex: '0 0 ' + sideWidth + 'px', borderRight: '1px solid ' + COLORS.line, background: COLORS.surfaceSoft, display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, boxSizing: 'border-box', contain: 'layout paint' } },
           narrow ? drawerHead('搜索日志') : null,
           h('div', { style: { flex: 'none', padding: '16px 14px 12px', borderBottom: '1px solid ' + COLORS.lineSoft } },
             h('div', { style: { display: 'flex', gap: 6 } },
@@ -2638,7 +2773,7 @@ window.__ModuleLoader__.load({
               ),
             ),
           ),
-          h('div', { style: { flex: 1, minHeight: 0, overflowY: 'auto', padding: '4px 10px 14px' } },
+          h('div', { style: { flex: 1, minHeight: 0, overflowY: 'auto', padding: '4px 10px 14px', overflowAnchor: 'none', contain: 'layout paint' } },
             searchErr ? h('div', { style: { color: COLORS.danger, fontSize: 13, padding: '10px 6px' } }, searchErr) : null,
             q
               ? results === null || searchBusy
@@ -2650,7 +2785,7 @@ window.__ModuleLoader__.load({
           ),
         ),
         splitterEl,
-        h('div', { style: { flex: 1, minWidth: 0, minHeight: 0, overflow: 'auto', background: COLORS.canvas } }, detailSection),
+        h('div', { style: { flex: 1, minWidth: 0, minHeight: 0, overflow: 'auto', background: COLORS.canvas, contain: 'layout paint', overflowAnchor: 'none' } }, detailSection),
       );
       const editorInputStyle = { width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 8, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.label, fontSize: 14, lineHeight: 1.5, fontFamily: 'inherit', outline: 'none' };
       const editorFieldLabel = { display: 'block', marginBottom: 5, color: COLORS.dim, fontSize: 12 };
@@ -2751,18 +2886,19 @@ window.__ModuleLoader__.load({
 
       return h(
         'div',
-        { 'data-annals-view': '', 'data-annals-theme': colorScheme, ref: rootRef, style: { '--annals-side-width': sideWidth + 'px', position: 'relative', display: 'flex', flexDirection: 'column', height: viewH || '100%', minHeight: 0, overflow: 'hidden', isolation: 'isolate', background: COLORS.canvas, color: COLORS.label, fontFamily: ANNALS_FONT_SANS, colorScheme } },
+        { 'data-annals-view': '', 'data-annals-theme': colorScheme, ref: rootRef, style: { position: 'relative', display: 'flex', flexDirection: 'column', height: viewH || '100%', minHeight: 0, overflow: 'hidden', isolation: 'isolate', background: COLORS.canvas, color: COLORS.label, fontFamily: ANNALS_FONT_SANS, colorScheme } },
         topBar,
         h(
           'div',
-          { 'data-annals-log-pane': '', style: { display: activeTab === 'log' ? 'flex' : 'none', flex: 1, minHeight: 0, overflow: 'hidden', position: 'relative' } },
+          { 'data-annals-log-pane': '', style: { display: activeTab === 'log' ? 'flex' : 'none', flex: 1, minHeight: 0, overflow: 'hidden', position: 'relative', contain: 'layout paint' } },
         narrow && listOpen ? backdropEl : null,
         h(
           'div',
           {
+            'data-annals-left-col': '',
             style: narrow ? { ...drawerSideStyle, display: listOpen ? 'flex' : 'none' } : {
-              width: 'var(--annals-side-width)',
-              flex: '0 0 var(--annals-side-width)',
+              width: sideWidth,
+              flex: '0 0 ' + sideWidth + 'px',
               borderRight: '1px solid ' + COLORS.line,
               background: COLORS.surfaceSoft,
               display: 'flex',
@@ -2770,6 +2906,7 @@ window.__ModuleLoader__.load({
               minWidth: 0,
               minHeight: 0,
               boxSizing: 'border-box',
+              contain: 'layout paint',
             },
           },
           narrow ? drawerHead('日志列表') : null,
@@ -2812,10 +2949,20 @@ window.__ModuleLoader__.load({
               'data-annals-list': '',
               ref: listRef,
               onScroll: () => {
+                const box = listRef.current;
+                if (!box) return;
                 const ui = mem.ui || (mem.ui = {});
-                ui.scrollTop = listRef.current ? listRef.current.scrollTop : 0;
+                ui.scrollTop = box.scrollTop;
+                if (listRafRef.current) return;
+                listRafRef.current = requestAnimationFrame(() => {
+                  listRafRef.current = 0;
+                  const el = listRef.current;
+                  if (!el) return;
+                  const next = computeListRange(el.scrollTop, el.clientHeight);
+                  setListRange((prev) => (prev.start === next.start && prev.end === next.end ? prev : next));
+                });
               },
-              style: { flex: 1, minHeight: 0, overflowY: 'auto', padding: '2px 12px 12px' },
+              style: { flex: 1, minHeight: 0, overflowY: 'auto', padding: '2px 12px 12px', overflowAnchor: 'none', contain: 'layout paint' },
             },
             entriesByDay === null || loadingEntries
               ? h('div', { style: { color: COLORS.dim, fontSize: 13, padding: '4px 8px' } }, '加载条目中…')
@@ -2823,40 +2970,46 @@ window.__ModuleLoader__.load({
                   ? h('div', { style: { color: COLORS.danger, fontSize: 12, padding: '4px 8px' } }, '条目加载失败：' + dayErr)
                   : filteredDays.length === 0
                     ? h('div', { style: { color: COLORS.dim, fontSize: 13, padding: '4px 8px' } }, '没有匹配的日志')
-                    : filteredDays.map((d) =>
-                        h(
-                          'div',
-                          { key: d.date, 'data-annals-day': d.date },
+                    : [
+                        h('div', { key: 'list-top-pad', 'data-annals-list-top': '', style: { height: listTopPad, flex: 'none' } }),
+                        filteredDays.slice(listStart, listEnd).map((d) =>
                           h(
                             'div',
-                            { style: { display: 'flex', alignItems: 'center', gap: 8, margin: '18px 4px 6px', color: COLORS.dim, fontSize: 12, fontWeight: 500, letterSpacing: '1.2px' } },
-                            dayLabel(d.date),
-                            h('span', { style: { color: COLORS.dimSoft, fontSize: 12, fontWeight: 400, letterSpacing: 0 } }, d.entries.length + ' 条'),
-                          ),
-                          h(
-                            'div',
-                            { style: { marginLeft: 0, paddingLeft: 0 } },
-                            d.entries.map((e) =>
-                              h(
-                                'div',
-                                {
-                                  key: e.num,
-                                  'data-annals-row': d.date + '#' + e.num,
-                                  ref: (el) => {
-                                    if (el) rowRefs.current[d.date + '#' + e.num] = el;
+                            { key: d.date, 'data-annals-day': d.date },
+                            h(
+                              'div',
+                              { style: { display: 'flex', alignItems: 'center', gap: 8, margin: '18px 4px 6px', color: COLORS.dim, fontSize: 12, fontWeight: 500, letterSpacing: '1.2px' } },
+                              dayLabel(d.date),
+                              h('span', { style: { color: COLORS.dimSoft, fontSize: 12, fontWeight: 400, letterSpacing: 0 } }, d.entries.length + ' 条'),
+                            ),
+                            h(
+                              'div',
+                              { style: { marginLeft: 0, paddingLeft: 0 } },
+                              d.entries.map((e) =>
+                                h(
+                                  'div',
+                                  {
+                                    key: e.num,
+                                    'data-annals-row': d.date + '#' + e.num,
+                                    ref: (el) => {
+                                      const k = d.date + '#' + e.num;
+                                      if (el) rowRefs.current[k] = el;
+                                      else delete rowRefs.current[k];
+                                    },
+                                    style: rowStyle(active && active.date === d.date && active.num === e.num),
+                                    onClick: () => jumpTo(d.date, e.num),
                                   },
-                                  style: rowStyle(active && active.date === d.date && active.num === e.num),
-                                  onClick: () => jumpTo(d.date, e.num),
-                                },
-                                h('div', { style: rowTitleStyle, title: e.title || '' }, e.title || ''),
-                                typeBadges(e).length
-                                  ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4, rowGap: 3 } }, typeBadges(e))
-                                  : null,
+                                  h('div', { style: rowTitleStyle, title: e.title || '' }, e.title || ''),
+                                  typeBadges(e).length
+                                    ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4, rowGap: 3 } }, typeBadges(e))
+                                    : null,
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
+                        h('div', { key: 'list-bottom-pad', 'data-annals-list-bottom': '', style: { height: listBottomPad, flex: 'none' } }),
+                      ],
           ),
         ),
         splitterEl,
@@ -2866,7 +3019,7 @@ window.__ModuleLoader__.load({
             'data-annals-stream': '',
             ref: streamRef,
             onScroll: onStreamScroll,
-            style: { flex: 1, minWidth: 0, minHeight: 0, overflow: 'auto', position: 'relative', boxSizing: 'border-box', background: COLORS.canvas },
+            style: { flex: 1, minWidth: 0, minHeight: 0, overflow: 'auto', position: 'relative', boxSizing: 'border-box', background: COLORS.canvas, overflowAnchor: 'none', contain: 'layout paint' },
           },
           visibleDays.map((d) =>
             h(

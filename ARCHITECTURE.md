@@ -508,7 +508,7 @@ export function readFlag(config, field, fallback = true) {
 
 ## 日志视图的 Web 边界
 
-会话里的 annals View 默认有三个页签：**日志 / 检索 / 概览**；设置里打开 `memo` 后顶栏多一个 **备忘录** 页签（没有范围切换、不显示「＋ 写日志」；`tab` 状态在开关关掉后派生回落为 `log`）。日志和检索共用顶部的「本会话 / 全部」范围切换，默认「全部」；概览始终统计全库。日志页与检索页左栏共用同一宽度（`sideWidth`，默认 360，范围 260–640；容器宽 < `sideWidth` + 420 时切抽屉；宽度存 `localStorage['dsh-annals.sideWidth']`，可拖动分界调整、双击复位）。数据走 `/annals/api/*`，其中日志、树、摘要、搜索、概览、单条正文都是 GET；会改状态的有 `/annals/api/mute`（暂停开关）、`POST /annals/api/entry`（界面新建 / 编辑 / 删除日志）和 `POST /annals/api/memos`（备忘录新增 / 修改 / 删除）。
+会话里的 annals View 默认有三个页签：**日志 / 检索 / 概览**；设置里打开 `memo` 后顶栏多一个 **备忘录** 页签（没有范围切换、不显示「＋ 写日志」；`tab` 状态在开关关掉后派生回落为 `log`）。日志和检索共用顶部的「本会话 / 全部」范围切换，默认「全部」；概览始终统计全库。日志页与检索页左栏共用同一宽度（`sideWidth`，默认 360，范围 260–640；容器宽 < `sideWidth` + 420 时切抽屉；宽度存 `localStorage['dsh-annals.sideWidth']`，可拖动分界调整、双击复位）。左栏按天虚拟化（只渲染视口附近的天，高度先估算、渲染后实测缓存）；拖动分界时每帧只直接写两页左列与分界线的样式，不触发 React 渲染，松手才提交 `sideWidth`。数据走 `/annals/api/*`，其中日志、树、摘要、搜索、概览、单条正文都是 GET；会改状态的有 `/annals/api/mute`（暂停开关）、`POST /annals/api/entry`（界面新建 / 编辑 / 删除日志）和 `POST /annals/api/memos`（备忘录新增 / 修改 / 删除）。
 
 - `GET /annals/api/tree`、`day`、`stream`、`briefs`：日期表、单日条目、逐行正文流与日程摘要；条目带 `session` 和 `fmt`。`briefs` 另带 `sessionRoot`、`editAvailable`、`writeAvailable`、`memoAvailable`（`since` 命中的 unchanged 分支也带后三个可用性标志，开关热切换后不刷新日志也能拿到新值），客户端据此显示「本会话」、编辑按钮、「＋ 写日志」和备忘录页签。
 - `GET /annals/api/search?q=&sort=&limit=&scope=`：调用 `query.js` 的 `searchView`（给界面用的解析式全文检索，不走给模型用的 `annals_query` IDF 阈值）；`scope=self` 只保留根会话及其子代理的条目。每个命中带规范化 `snippet`：固定 120 字窗口，正文有查询词围绕最早出现位置开窗，只在标题命中时取正文开头，窗口外补省略号；空正文返回空串由客户端显示占位。
