@@ -1558,8 +1558,15 @@ window.__ModuleLoader__.load({
       const [tierF, setTierF] = React.useState(savedUi.tierF || '');
       const [projF, setProjF] = React.useState(savedUi.projF || '');
       const [viewH, setViewH] = React.useState(0);
+      const [viewW, setViewW] = React.useState(0);
+      const [listOpen, setListOpen] = React.useState(false);
       const [quotePos, setQuotePos] = React.useState(null);
       const [notice, setNotice] = React.useState('');
+      const memoOn = !!(tree && tree.memoAvailable === true);
+      // 开关关掉后即使缓存里记着上次停在备忘录，也回落到日志页签。
+      const activeTab = tab === 'memo' && !memoOn ? 'log' : tab;
+      // 窄栏（宿主右侧栏打开）走抽屉：日志页阈值 760 = 左列 340 + 右列最小 420；检索页 820 = 400 + 420。
+      const narrow = viewW > 0 && viewW < (activeTab === 'search' ? 820 : 760);
       const rootRef = React.useRef(null);
       const streamRef = React.useRef(null);
       const listRef = React.useRef(null);
@@ -1699,6 +1706,33 @@ window.__ModuleLoader__.load({
           window.removeEventListener('resize', apply);
         };
       }, [tree]);
+      // 量 View 容器宽度：宿主右侧栏开合用同一块空间，宽度变了要在两列与抽屉之间切换。
+      React.useEffect(() => {
+        const el = rootRef.current;
+        if (!el) return undefined;
+        const applyW = () => {
+          const w = el.clientWidth;
+          setViewW((prev) => (Math.abs(prev - w) < 1 ? prev : w));
+        };
+        applyW();
+        const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(applyW) : null;
+        if (ro) ro.observe(el);
+        window.addEventListener('resize', applyW);
+        return () => {
+          if (ro) ro.disconnect();
+          window.removeEventListener('resize', applyW);
+        };
+      }, [tree]);
+      // 回到宽栏就收起抽屉；抽屉开着时 Esc 关闭。
+      React.useEffect(() => {
+        if (!narrow && listOpen) setListOpen(false);
+      }, [narrow, listOpen]);
+      React.useEffect(() => {
+        if (!listOpen) return undefined;
+        const onKey = (ev) => { if (ev.key === 'Escape') setListOpen(false); };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+      }, [listOpen]);
 
       const keyOf = (date, num) => String(date) + '#' + String(num);
       const parseKey = (k) => {
@@ -1737,6 +1771,7 @@ window.__ModuleLoader__.load({
           if (windowDays < 8) setWindowDays(8);
         }
         ensureDays([date]);
+        if (narrow) setListOpen(false);
       };
       const doSearch = (text, sortOverride, scopeOverride) => {
         const term = String(text || '').trim();
@@ -1770,6 +1805,7 @@ window.__ModuleLoader__.load({
       };
       const openDetail = (hit) => {
         if (!hit) return;
+        if (narrow) setListOpen(false);
         setSelectedHit(hit);
         setDetail(null);
         setDetailErr('');
@@ -2151,6 +2187,8 @@ window.__ModuleLoader__.load({
         fontWeight: 500,
         fontFamily: 'inherit',
         cursor: 'pointer',
+        flex: 'none',
+        whiteSpace: 'nowrap',
       });
       const badgeStyle = {
         display: 'inline-flex',
@@ -2208,7 +2246,7 @@ window.__ModuleLoader__.load({
         alignItems: 'baseline',
         gap: 10,
         margin: 0,
-        padding: '14px 32px 10px',
+        padding: narrow ? '14px 18px 10px' : '14px 32px 10px',
         background: COLORS.canvas,
         borderBottom: '1px solid ' + COLORS.line,
         color: COLORS.label,
@@ -2276,7 +2314,7 @@ window.__ModuleLoader__.load({
             key,
             'data-annals-entry': key,
             style: {
-              padding: '24px 36px 26px',
+              padding: narrow ? '20px 18px 22px' : '24px 36px 26px',
               borderBottom: '1px solid ' + COLORS.lineSoft,
               background: isActive ? COLORS.surfaceSoft : 'transparent',
               boxShadow: isActive ? 'inset 3px 0 0 ' + COLORS.accent : 'none',
@@ -2284,12 +2322,12 @@ window.__ModuleLoader__.load({
           },
           h(
             'div',
-            { style: { display: 'flex', alignItems: 'center', gap: 9, color: COLORS.dim, fontSize: 13, lineHeight: 1.4, marginBottom: 10 } },
+            { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 9, rowGap: 6, color: COLORS.dim, fontSize: 13, lineHeight: 1.4, marginBottom: 10 } },
             h('span', { style: badgeStyle }, e.tier || '?'),
             typeBadges(e),
-            h('span', null, '第 ' + e.num + ' 条'),
-            e.time ? h('span', null, String(e.time)) : null,
-            e.project ? h('span', null, e.project) : null,
+            h('span', { style: { whiteSpace: 'nowrap' } }, '第 ' + e.num + ' 条'),
+            e.time ? h('span', { style: { whiteSpace: 'nowrap' } }, String(e.time)) : null,
+            e.project ? h('span', { style: { whiteSpace: 'nowrap', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' } }, e.project) : null,
             h(
               'div',
               { style: { marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 6, flex: 'none' } },
@@ -2320,7 +2358,7 @@ window.__ModuleLoader__.load({
               ),
             ),
           ),
-          h('div', { style: { fontFamily: ANNALS_FONT_SERIF, fontWeight: 400, marginBottom: 12, color: COLORS.label, fontSize: 30, lineHeight: 1.2, letterSpacing: '-0.4px' } }, e.title || ''),
+          h('div', { style: { fontFamily: ANNALS_FONT_SERIF, fontWeight: 400, marginBottom: 12, color: COLORS.label, fontSize: narrow ? 26 : 30, lineHeight: 1.2, letterSpacing: '-0.4px' } }, e.title || ''),
             showBody
               ? renderDetailLines(full)
               : h('div', {
@@ -2335,21 +2373,55 @@ window.__ModuleLoader__.load({
         setScope(next);
         if (q) doSearch(q, searchSort, next);
       };
-      const memoOn = !!(tree && tree.memoAvailable === true);
-      // 开关关掉后即使缓存里记着上次停在备忘录，也回落到日志页签。
-      const activeTab = tab === 'memo' && !memoOn ? 'log' : tab;
       const tabDefs = [['log', '日志'], ['search', '检索'], ['overview', '概览']];
       if (memoOn) tabDefs.push(['memo', '备忘录']);
       const scopeBtnStyle = (on) => ({
         padding: '6px 11px', border: 'none', background: on ? COLORS.surfaceCard : 'transparent',
         color: on ? COLORS.label : COLORS.dim, fontSize: 13, lineHeight: 1.4, fontFamily: 'inherit', cursor: 'pointer',
       });
+      // 切到检索页时窄栏自动拉开抽屉（否则屏幕上是空的详情占位）；其余页签一律收起。
+      const goTab = (id) => {
+        setTab(id);
+        setListOpen(narrow && id === 'search');
+      };
+      const drawerSideStyle = {
+        position: 'absolute', left: 0, top: 0, bottom: 0, width: 320, maxWidth: '85%', zIndex: 20,
+        borderRight: '1px solid ' + COLORS.line, background: COLORS.surfaceSoft,
+        display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, boxSizing: 'border-box',
+        boxShadow: '4px 0 16px rgba(0,0,0,.28)',
+      };
+      const backdropEl = h('div', {
+        'data-annals-drawer-backdrop': '',
+        onClick: () => setListOpen(false),
+        style: { position: 'absolute', inset: 0, zIndex: 15, background: 'rgba(0,0,0,.4)' },
+      });
+      const drawerHead = (title) => h(
+        'div',
+        { style: { flex: 'none', display: 'flex', alignItems: 'center', gap: 6, padding: '8px 10px', borderBottom: '1px solid ' + COLORS.line, color: COLORS.label, fontSize: 12, fontWeight: 600 } },
+        title,
+        h('span', { style: { marginLeft: 'auto' } }),
+        h('button', {
+          type: 'button', 'aria-label': '关闭' + title, onClick: () => setListOpen(false),
+          style: { padding: '2px 8px', borderRadius: 6, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.label, fontSize: 12, lineHeight: 1.4, fontFamily: 'inherit', cursor: 'pointer' },
+        }, '×'),
+      );
       const topBar = h(
         'div',
         { 'data-annals-tabs': '', style: { flex: 'none', display: 'flex', alignItems: 'center', gap: 3, padding: '10px 18px', background: COLORS.canvas, borderBottom: '1px solid ' + COLORS.line, boxSizing: 'border-box' } },
+        narrow && (activeTab === 'log' || activeTab === 'search')
+          ? h('button', {
+              type: 'button', 'data-annals-drawer-toggle': '', 'aria-expanded': listOpen ? 'true' : 'false',
+              onClick: () => setListOpen((v) => !v),
+              style: {
+                flex: 'none', marginRight: 6, padding: '6px 11px', borderRadius: 8,
+                border: '1px solid ' + COLORS.line, background: listOpen ? COLORS.surfaceCard : COLORS.canvas,
+                color: COLORS.label, fontSize: 13, lineHeight: 1.4, fontFamily: 'inherit', cursor: 'pointer',
+              },
+            }, activeTab === 'search' ? '☰ 搜索' : '☰ 列表')
+          : null,
         tabDefs.map(([id, label]) => h(
           'button',
-          { key: id, type: 'button', 'data-annals-tab': id, 'aria-pressed': activeTab === id, onClick: () => setTab(id),
+          { key: id, type: 'button', 'data-annals-tab': id, 'aria-pressed': activeTab === id, onClick: () => goTab(id),
             style: { padding: '7px 14px', borderRadius: 8, border: '1px solid transparent', background: activeTab === id ? COLORS.surfaceCard : 'transparent', color: activeTab === id ? COLORS.label : COLORS.dim, fontSize: 14, fontWeight: activeTab === id ? 600 : 400, fontFamily: 'inherit', cursor: 'pointer' } },
           label,
         )),
@@ -2367,7 +2439,7 @@ window.__ModuleLoader__.load({
             : null,
         ),
       );
-      const miniChipStyle = (on) => ({ padding: '5px 9px', borderRadius: 7, border: '1px solid transparent', background: on ? COLORS.surfaceCard : 'transparent', color: on ? COLORS.label : COLORS.dim, fontSize: 12, lineHeight: 1.4, fontFamily: 'inherit', cursor: 'pointer' });
+      const miniChipStyle = (on) => ({ flex: 'none', whiteSpace: 'nowrap', padding: '5px 9px', borderRadius: 7, border: '1px solid transparent', background: on ? COLORS.surfaceCard : 'transparent', color: on ? COLORS.label : COLORS.dim, fontSize: 12, lineHeight: 1.4, fontFamily: 'inherit', cursor: 'pointer' });
       const searchInputStyle = { flex: 1, minWidth: 0, boxSizing: 'border-box', padding: '9px 11px', borderRadius: 8, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.label, fontSize: 13, lineHeight: 1.4, fontFamily: 'inherit', outline: 'none' };
       const searchHits = visibleHits.map((hit) => {
         const selected = selectedHit && selectedHit.date === hit.date && selectedHit.num === hit.num;
@@ -2385,33 +2457,36 @@ window.__ModuleLoader__.load({
         );
       });
       const detailSection = (() => {
-        if (!selectedHit) return h('div', { style: { padding: '44px 40px', color: COLORS.dim, fontSize: 14 } }, '从左侧选一条日志查看全文。');
-        if (detailLoading) return h('div', { style: { padding: '44px 40px', color: COLORS.dim, fontSize: 14 } }, '正文加载中…');
-        if (detailErr) return h('div', { style: { padding: '44px 40px', color: COLORS.danger, fontSize: 14 } }, '读取失败：' + detailErr);
-        if (!detail) return h('div', { style: { padding: '44px 40px', color: COLORS.dim, fontSize: 14 } }, '等待正文…');
+        const emptyPad = narrow ? '24px 18px' : '44px 40px';
+        if (!selectedHit) return h('div', { style: { padding: emptyPad, color: COLORS.dim, fontSize: 14 } }, narrow ? '点上方「☰ 搜索」打开检索列表，选一条查看全文。' : '从左侧选一条日志查看全文。');
+        if (detailLoading) return h('div', { style: { padding: emptyPad, color: COLORS.dim, fontSize: 14 } }, '正文加载中…');
+        if (detailErr) return h('div', { style: { padding: emptyPad, color: COLORS.danger, fontSize: 14 } }, '读取失败：' + detailErr);
+        if (!detail) return h('div', { style: { padding: emptyPad, color: COLORS.dim, fontSize: 14 } }, '等待正文…');
         return h(
           'div',
-          { 'data-annals-search-detail': '', style: { padding: '28px 38px 52px', maxWidth: 1040 } },
-          h('div', { style: { display: 'flex', alignItems: 'center', gap: 9, color: COLORS.dim, fontSize: 13, marginBottom: 12 } },
+          { 'data-annals-search-detail': '', style: { padding: narrow ? '20px 18px 44px' : '28px 38px 52px', maxWidth: 1040 } },
+          h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 9, rowGap: 6, color: COLORS.dim, fontSize: 13, marginBottom: 12 } },
             h('span', { style: badgeStyle }, detail.tier || '?'),
             typeBadges(detail),
-            h('span', null, String(detail.date) + ' · 第 ' + detail.num + ' 条' + (detail.time ? ' · ' + detail.time : '')),
-            detail.project ? h('span', null, detail.project) : null,
-            h('div', { style: { marginLeft: 'auto', display: 'flex', gap: 6 } },
+            h('span', { style: { whiteSpace: 'nowrap' } }, String(detail.date) + ' · 第 ' + detail.num + ' 条' + (detail.time ? ' · ' + detail.time : '')),
+            detail.project ? h('span', { style: { whiteSpace: 'nowrap', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' } }, detail.project) : null,
+            h('div', { style: { marginLeft: 'auto', display: 'flex', gap: 6, flex: 'none' } },
               tree.editAvailable && detail.fmt === 'v3' ? h('button', { type: 'button', onClick: () => openEditEntry(detail, detail.date, 'edit'), style: { padding: '5px 10px', borderRadius: 7, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.label, fontSize: 12, fontFamily: 'inherit', cursor: 'pointer' } }, '编辑') : null,
               tree.editAvailable && detail.fmt === 'v3' ? h('button', { type: 'button', onClick: () => openEditEntry(detail, detail.date, 'delete'), style: { padding: '5px 10px', borderRadius: 7, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.danger, fontSize: 12, fontFamily: 'inherit', cursor: 'pointer' } }, '删除') : null,
               h('button', { type: 'button', onClick: () => quoteWholeEntry(detail), style: { padding: '5px 12px', borderRadius: 7, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.label, fontSize: 12, fontFamily: 'inherit', cursor: 'pointer' } }, '引用整条'),
             ),
           ),
-          h('div', { style: { fontFamily: ANNALS_FONT_SERIF, fontWeight: 400, marginBottom: 14, color: COLORS.label, fontSize: 30, lineHeight: 1.2, letterSpacing: '-0.4px' } }, detail.title || ''),
+          h('div', { style: { fontFamily: ANNALS_FONT_SERIF, fontWeight: 400, marginBottom: 14, color: COLORS.label, fontSize: narrow ? 26 : 30, lineHeight: 1.2, letterSpacing: '-0.4px' } }, detail.title || ''),
           renderDetailLines(detail),
           linksBlock(detail),
         );
       })();
       const searchPane = h(
         'div',
-        { 'data-annals-search': '', style: { display: activeTab === 'search' ? 'flex' : 'none', flex: 1, minHeight: 0, overflow: 'hidden' } },
-        h('div', { style: { width: 400, flex: '0 0 400px', borderRight: '1px solid ' + COLORS.line, background: COLORS.surfaceSoft, display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, boxSizing: 'border-box' } },
+        { 'data-annals-search': '', style: { display: activeTab === 'search' ? 'flex' : 'none', flex: 1, minHeight: 0, overflow: 'hidden', position: 'relative' } },
+        narrow && listOpen ? backdropEl : null,
+        h('div', { style: narrow ? { ...drawerSideStyle, display: listOpen ? 'flex' : 'none' } : { width: 400, flex: '0 0 400px', borderRight: '1px solid ' + COLORS.line, background: COLORS.surfaceSoft, display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, boxSizing: 'border-box' } },
+          narrow ? drawerHead('搜索日志') : null,
           h('div', { style: { flex: 'none', padding: '16px 14px 12px', borderBottom: '1px solid ' + COLORS.lineSoft } },
             h('div', { style: { display: 'flex', gap: 6 } },
               h('input', { value: searchText, placeholder: '搜日志…  "短语" -排除 A OR B', onChange: (ev) => setSearchText(ev.currentTarget.value), onKeyDown: (ev) => { if (ev.key === 'Enter') doSearch(ev.currentTarget.value, searchSort, scope); }, style: searchInputStyle }),
@@ -2425,7 +2500,7 @@ window.__ModuleLoader__.load({
             ),
             h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 7, flexWrap: 'wrap' } },
               tree.projects && tree.projects.length
-                ? h('select', { value: projF, onChange: (ev) => setProjF(ev.currentTarget.value), title: '按项目筛选', style: { padding: '5px 7px', borderRadius: 7, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.dim, fontSize: 12, fontFamily: 'inherit' } },
+                ? h('select', { value: projF, onChange: (ev) => setProjF(ev.currentTarget.value), title: '按项目筛选', style: { maxWidth: 140, padding: '5px 7px', borderRadius: 7, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.dim, fontSize: 12, fontFamily: 'inherit' } },
                     h('option', { value: '' }, '全部项目'), tree.projects.map((p) => { const value = p.key || '__none__'; return h('option', { key: value, value }, (p.key || '（无项目）') + ' (' + p.count + ')'); }),
                   )
                 : null,
@@ -2552,11 +2627,12 @@ window.__ModuleLoader__.load({
         topBar,
         h(
           'div',
-          { 'data-annals-log-pane': '', style: { display: activeTab === 'log' ? 'flex' : 'none', flex: 1, minHeight: 0, overflow: 'hidden' } },
+          { 'data-annals-log-pane': '', style: { display: activeTab === 'log' ? 'flex' : 'none', flex: 1, minHeight: 0, overflow: 'hidden', position: 'relative' } },
+        narrow && listOpen ? backdropEl : null,
         h(
           'div',
           {
-            style: {
+            style: narrow ? { ...drawerSideStyle, display: listOpen ? 'flex' : 'none' } : {
               width: 340,
               flex: '0 0 340px',
               borderRight: '1px solid ' + COLORS.line,
@@ -2568,6 +2644,7 @@ window.__ModuleLoader__.load({
               boxSizing: 'border-box',
             },
           },
+          narrow ? drawerHead('日志列表') : null,
           h(
             'div',
             { style: { flex: 'none', padding: '18px 16px 14px', borderBottom: '1px solid ' + COLORS.lineSoft } },
@@ -2576,13 +2653,13 @@ window.__ModuleLoader__.load({
               placeholder: '搜索日志…（回车去检索页）',
               onChange: (ev) => setSearchText(ev.currentTarget.value),
               onKeyDown: (ev) => {
-                if (ev.key === 'Enter') { doSearch(ev.currentTarget.value); setTab('search'); }
+                if (ev.key === 'Enter') { doSearch(ev.currentTarget.value); goTab('search'); }
               },
               style: { width: '100%', boxSizing: 'border-box', padding: '10px 14px', borderRadius: 8, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.label, fontSize: 14, lineHeight: 1.4, outline: 'none' },
             }),
             h(
               'div',
-              { style: { display: 'flex', alignItems: 'center', gap: 3, marginTop: 12 } },
+              { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 3, rowGap: 6, marginTop: 12 } },
               ['', 'A', 'B', 'C'].map((t) =>
                 h('button', { key: 'tier' + t, type: 'button', onClick: () => setTierF(t), style: chipStyle(tierF === t) }, t === '' ? '全档' : t),
               ),
@@ -2593,7 +2670,7 @@ window.__ModuleLoader__.load({
                       value: projF,
                       onChange: (ev) => setProjF(ev.currentTarget.value),
                       title: '按项目筛选',
-                      style: { marginLeft: 'auto', minWidth: 88, padding: '6px 10px', borderRadius: 8, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.dim, fontSize: 13, lineHeight: 1.4 },
+                      style: { marginLeft: 'auto', width: 88, flex: 'none', padding: '6px 10px', borderRadius: 8, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.dim, fontSize: 13, lineHeight: 1.4 },
                     },
                     h('option', { value: '' }, '项目 ▾'),
                     tree.projects.map((p) => {
@@ -2706,7 +2783,7 @@ window.__ModuleLoader__.load({
           ),
           h(
             'div',
-            { style: { padding: '18px 32px 48px', color: COLORS.dimSoft, fontSize: 12, borderTop: '1px solid ' + COLORS.lineSoft } },
+            { style: { padding: narrow ? '18px 18px 48px' : '18px 32px 48px', color: COLORS.dimSoft, fontSize: 12, borderTop: '1px solid ' + COLORS.lineSoft } },
             streamLoading
               ? '加载更多…'
               : startDay + visibleDays.length >= filteredDays.length
