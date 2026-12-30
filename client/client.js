@@ -1000,6 +1000,24 @@ window.__ModuleLoader__.load({
       return m;
     }
 
+    // 日志页 / 检索页共用的左栏宽度（px）：默认 360，可拖到 260–640；右栏至少留 420。
+    const SIDE_DEFAULT = 360;
+    const SIDE_MIN = 260;
+    const SIDE_MAX = 640;
+    const RIGHT_MIN = 420;
+    const SIDE_KEY = 'dsh-annals.sideWidth';
+    function readSideWidth() {
+      try {
+        const raw = window.localStorage.getItem(SIDE_KEY);
+        const v = Number(raw);
+        if (raw !== null && Number.isFinite(v) && v > 0) return Math.min(SIDE_MAX, Math.max(SIDE_MIN, Math.round(v)));
+      } catch (e) { /* 无 localStorage 时用默认宽度 */ }
+      return SIDE_DEFAULT;
+    }
+    function writeSideWidth(v) {
+      try { window.localStorage.setItem(SIDE_KEY, String(v)); } catch (e) { /* 存不了就只在本次会话生效 */ }
+    }
+
     /** 概览页：搬原 日志看板 的摘要、趋势、长度分布；统计范围为全库。 */
     function AnnalsOverview(props) {
       const c = props.c;
@@ -1560,13 +1578,17 @@ window.__ModuleLoader__.load({
       const [viewH, setViewH] = React.useState(0);
       const [viewW, setViewW] = React.useState(0);
       const [listOpen, setListOpen] = React.useState(false);
+      const [sideWidth, setSideWidth] = React.useState(() => readSideWidth());
+      const [splitHover, setSplitHover] = React.useState(false);
+      const [splitDrag, setSplitDrag] = React.useState(false);
+      const splitDragRef = React.useRef(null);
       const [quotePos, setQuotePos] = React.useState(null);
       const [notice, setNotice] = React.useState('');
       const memoOn = !!(tree && tree.memoAvailable === true);
       // 开关关掉后即使缓存里记着上次停在备忘录，也回落到日志页签。
       const activeTab = tab === 'memo' && !memoOn ? 'log' : tab;
-      // 窄栏（宿主右侧栏打开）走抽屉：日志页阈值 760 = 左列 340 + 右列最小 420；检索页 820 = 400 + 420。
-      const narrow = viewW > 0 && viewW < (activeTab === 'search' ? 820 : 760);
+      // 窄栏（宿主右侧栏打开）走抽屉：日志页与检索页共用同一阈值 = 左栏宽 + 右栏最小 420。
+      const narrow = viewW > 0 && viewW < sideWidth + RIGHT_MIN;
       const rootRef = React.useRef(null);
       const streamRef = React.useRef(null);
       const listRef = React.useRef(null);
@@ -1733,6 +1755,15 @@ window.__ModuleLoader__.load({
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
       }, [listOpen]);
+      // 左栏宽度写入 localStorage，刷新 / 换会话后保持。
+      React.useEffect(() => {
+        writeSideWidth(sideWidth);
+      }, [sideWidth]);
+      // 拖拽中组件被卸载时，复位挂在 body 上的全局样式。
+      React.useEffect(() => () => {
+        document.body.style.userSelect = '';
+        document.body.style.cursor = '';
+      }, []);
 
       const keyOf = (date, num) => String(date) + '#' + String(num);
       const parseKey = (k) => {
@@ -1885,7 +1916,7 @@ window.__ModuleLoader__.load({
         );
         el.querySelectorAll('[data-annals-entry]').forEach((b) => io.observe(b));
         return () => io.disconnect();
-      }, [tree, entriesByDay, tierF, projF, startDay, windowDays, fullDays]);
+      }, [tree, entriesByDay, projF, startDay, windowDays, fullDays]);
 
       // 右栏滚到哪一天，左栏就把那一行带进视野（不然跳转完还得自己找）。
       React.useEffect(() => {
@@ -2153,13 +2184,13 @@ window.__ModuleLoader__.load({
         const list = daysRef.current || [];
         if (!list.length) return;
         ensureDays(list.slice(startDay, startDay + windowDays).map((d) => d.date));
-      }, [tree, entriesByDay, tierF, projF, windowDays, startDay]);
+      }, [tree, entriesByDay, projF, windowDays, startDay]);
 
       // 筛选把天数改短时，窗口别越界。
       React.useEffect(() => {
         const total = (daysRef.current || []).length;
         if (total > 0 && startDay >= total) setStartDay(Math.max(0, total - windowDays));
-      }, [tree, entriesByDay, tierF, projF]);
+      }, [tree, entriesByDay, projF]);
 
       // 跳转请求：等目标块渲染出来再滚过去（数据没到就等下一次）。
       React.useEffect(() => {
@@ -2219,8 +2250,9 @@ window.__ModuleLoader__.load({
         .map((value) => h('span', { key: 'type-' + value, style: typeBadgeStyle(value) }, value));
       const rowStyle = (isActive) => ({
         display: 'flex',
-        alignItems: 'baseline',
-        gap: 8,
+        flexDirection: 'column',
+        alignItems: 'stretch',
+        gap: 4,
         padding: '7px 10px',
         cursor: 'pointer',
         borderRadius: 8,
@@ -2231,7 +2263,31 @@ window.__ModuleLoader__.load({
         lineHeight: 1.4,
         minWidth: 0,
       });
-      const rowTitleStyle = { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' };
+      // 列表与检索命中的标题最多两行，超出省略；悬停用 title 属性看全文。
+      const rowTitleStyle = {
+        minWidth: 0,
+        display: '-webkit-box',
+        WebkitBoxOrient: 'vertical',
+        WebkitLineClamp: 2,
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+        overflowWrap: 'anywhere',
+        whiteSpace: 'normal',
+        lineHeight: 1.4,
+      };
+      // 检索命中摘要：所有命中统一渲染，固定两行。
+      const excerptStyle = {
+        color: COLORS.body,
+        fontSize: 12,
+        lineHeight: 1.55,
+        marginTop: 4,
+        wordBreak: 'break-word',
+        display: '-webkit-box',
+        WebkitBoxOrient: 'vertical',
+        WebkitLineClamp: 2,
+        overflow: 'hidden',
+        textOverflow: 'ellipsis',
+      };
       const dayLabel = (date) => {
         const text = String(date || '');
         const m = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -2287,7 +2343,7 @@ window.__ModuleLoader__.load({
           return {
             ...d,
             entries: entries
-              .filter((e) => (!tierF || e.tier === tierF) && projectMatches(e.project) && sessionMatches(e))
+              .filter((e) => projectMatches(e.project) && sessionMatches(e))
               .sort((a, b) => b.num - a.num),
           };
         })
@@ -2323,7 +2379,6 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 9, rowGap: 6, color: COLORS.dim, fontSize: 13, lineHeight: 1.4, marginBottom: 10 } },
-            h('span', { style: badgeStyle }, e.tier || '?'),
             typeBadges(e),
             h('span', { style: { whiteSpace: 'nowrap' } }, '第 ' + e.num + ' 条'),
             e.time ? h('span', { style: { whiteSpace: 'nowrap' } }, String(e.time)) : null,
@@ -2385,7 +2440,7 @@ window.__ModuleLoader__.load({
         setListOpen(narrow && id === 'search');
       };
       const drawerSideStyle = {
-        position: 'absolute', left: 0, top: 0, bottom: 0, width: 320, maxWidth: '85%', zIndex: 20,
+        position: 'absolute', left: 0, top: 0, bottom: 0, width: sideWidth, maxWidth: '85%', zIndex: 20,
         borderRight: '1px solid ' + COLORS.line, background: COLORS.surfaceSoft,
         display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, boxSizing: 'border-box',
         boxShadow: '4px 0 16px rgba(0,0,0,.28)',
@@ -2395,6 +2450,65 @@ window.__ModuleLoader__.load({
         onClick: () => setListOpen(false),
         style: { position: 'absolute', inset: 0, zIndex: 15, background: 'rgba(0,0,0,.4)' },
       });
+      // 宽栏时左列与右列之间的可拖动分界：两页签共用 sideWidth。
+      const splitMax = viewW > 0 ? Math.min(SIDE_MAX, Math.max(SIDE_MIN, viewW - RIGHT_MIN)) : SIDE_MAX;
+      const clampSide = (v) => Math.min(splitMax, Math.max(SIDE_MIN, Math.round(v)));
+      const finishSplit = (ev) => {
+        if (!splitDragRef.current) return;
+        splitDragRef.current = null;
+        setSplitDrag(false);
+        document.body.style.userSelect = '';
+        document.body.style.cursor = '';
+        if (ev && ev.currentTarget && typeof ev.currentTarget.releasePointerCapture === 'function') {
+          try { ev.currentTarget.releasePointerCapture(ev.pointerId); } catch (e) { /* 已释放 */ }
+        }
+      };
+      const splitterEl = narrow ? null : h(
+        'div',
+        {
+          'data-annals-splitter': '',
+          role: 'separator',
+          'aria-orientation': 'vertical',
+          'aria-valuenow': sideWidth,
+          'aria-valuemin': SIDE_MIN,
+          'aria-valuemax': splitMax,
+          tabIndex: 0,
+          title: '拖动调整左栏宽度（双击复位）',
+          onPointerDown: (ev) => {
+            if (ev.button !== 0) return;
+            try { ev.currentTarget.setPointerCapture(ev.pointerId); } catch (e) { /* 不支持捕获也能拖 */ }
+            splitDragRef.current = { id: ev.pointerId, x: ev.clientX, w: sideWidth };
+            setSplitDrag(true);
+            document.body.style.userSelect = 'none';
+            document.body.style.cursor = 'col-resize';
+          },
+          onPointerMove: (ev) => {
+            const d = splitDragRef.current;
+            if (!d || d.id !== ev.pointerId) return;
+            setSideWidth(clampSide(d.w + (ev.clientX - d.x)));
+          },
+          onPointerUp: finishSplit,
+          onPointerCancel: finishSplit,
+          onLostPointerCapture: finishSplit,
+          onDoubleClick: () => setSideWidth(SIDE_DEFAULT),
+          onPointerEnter: () => setSplitHover(true),
+          onPointerLeave: () => setSplitHover(false),
+          onFocus: () => setSplitHover(true),
+          onBlur: () => setSplitHover(false),
+          onKeyDown: (ev) => {
+            let next = null;
+            if (ev.key === 'ArrowLeft') next = sideWidth - 16;
+            else if (ev.key === 'ArrowRight') next = sideWidth + 16;
+            else if (ev.key === 'Home') next = SIDE_MIN;
+            else if (ev.key === 'End') next = splitMax;
+            if (next === null) return;
+            ev.preventDefault();
+            setSideWidth(clampSide(next));
+          },
+          style: { position: 'absolute', top: 0, bottom: 0, left: sideWidth - 4, width: 8, zIndex: 6, cursor: 'col-resize', touchAction: 'none', outline: 'none' },
+        },
+        h('div', { style: { position: 'absolute', top: 0, bottom: 0, left: 3, width: 2, background: splitDrag || splitHover ? COLORS.accent : 'transparent', borderRadius: 1, pointerEvents: 'none' } }),
+      );
       const drawerHead = (title) => h(
         'div',
         { style: { flex: 'none', display: 'flex', alignItems: 'center', gap: 6, padding: '8px 10px', borderBottom: '1px solid ' + COLORS.line, color: COLORS.label, fontSize: 12, fontWeight: 600 } },
@@ -2443,17 +2557,17 @@ window.__ModuleLoader__.load({
       const searchInputStyle = { flex: 1, minWidth: 0, boxSizing: 'border-box', padding: '9px 11px', borderRadius: 8, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.label, fontSize: 13, lineHeight: 1.4, fontFamily: 'inherit', outline: 'none' };
       const searchHits = visibleHits.map((hit) => {
         const selected = selectedHit && selectedHit.date === hit.date && selectedHit.num === hit.num;
+        const excerpt = hit.snippet || '（无正文）';
         return h(
           'div',
           { key: hit.date + '#' + hit.num, 'data-annals-search-hit': hit.date + '#' + hit.num, onClick: () => openDetail(hit),
             style: { padding: '9px 8px', borderRadius: 8, cursor: 'pointer', background: selected ? COLORS.surfaceCard : 'transparent', boxShadow: selected ? 'inset 3px 0 0 ' + COLORS.accent : 'none', marginBottom: 1 } },
-          h('div', { style: { display: 'flex', alignItems: 'baseline', gap: 7, minWidth: 0 } },
-            h('span', { style: badgeStyle }, hit.tier || '?'),
+          h('div', { style: rowTitleStyle, title: hit.title || '' }, hit.title || ''),
+          h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, rowGap: 3, color: COLORS.dim, fontSize: 12, lineHeight: 1.5, marginTop: 3 } },
+            h('span', { style: { whiteSpace: 'nowrap' } }, hit.date + ' · 第 ' + hit.num + ' 条' + (hit.session ? ' · 有会话' : '')),
             typeBadges(hit),
-            h('span', { style: rowTitleStyle }, hit.title || ''),
           ),
-          h('div', { style: { color: COLORS.dim, fontSize: 12, lineHeight: 1.5, marginTop: 3, paddingLeft: 30 } }, hit.date + ' · 第 ' + hit.num + ' 条' + (hit.session ? ' · 有会话' : '')),
-          hit.snippet ? h('div', { style: { color: COLORS.body, fontSize: 12, lineHeight: 1.55, marginTop: 4, paddingLeft: 30, wordBreak: 'break-word' } }, hit.snippet) : null,
+          h('div', { style: { ...excerptStyle, color: hit.snippet ? COLORS.body : COLORS.dimSoft }, title: excerpt }, excerpt),
         );
       });
       const detailSection = (() => {
@@ -2466,7 +2580,6 @@ window.__ModuleLoader__.load({
           'div',
           { 'data-annals-search-detail': '', style: { padding: narrow ? '20px 18px 44px' : '28px 38px 52px', maxWidth: 1040 } },
           h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 9, rowGap: 6, color: COLORS.dim, fontSize: 13, marginBottom: 12 } },
-            h('span', { style: badgeStyle }, detail.tier || '?'),
             typeBadges(detail),
             h('span', { style: { whiteSpace: 'nowrap' } }, String(detail.date) + ' · 第 ' + detail.num + ' 条' + (detail.time ? ' · ' + detail.time : '')),
             detail.project ? h('span', { style: { whiteSpace: 'nowrap', maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' } }, detail.project) : null,
@@ -2485,7 +2598,7 @@ window.__ModuleLoader__.load({
         'div',
         { 'data-annals-search': '', style: { display: activeTab === 'search' ? 'flex' : 'none', flex: 1, minHeight: 0, overflow: 'hidden', position: 'relative' } },
         narrow && listOpen ? backdropEl : null,
-        h('div', { style: narrow ? { ...drawerSideStyle, display: listOpen ? 'flex' : 'none' } : { width: 400, flex: '0 0 400px', borderRight: '1px solid ' + COLORS.line, background: COLORS.surfaceSoft, display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, boxSizing: 'border-box' } },
+        h('div', { style: narrow ? { ...drawerSideStyle, display: listOpen ? 'flex' : 'none' } : { width: sideWidth, flex: '0 0 ' + sideWidth + 'px', borderRight: '1px solid ' + COLORS.line, background: COLORS.surfaceSoft, display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, boxSizing: 'border-box' } },
           narrow ? drawerHead('搜索日志') : null,
           h('div', { style: { flex: 'none', padding: '16px 14px 12px', borderBottom: '1px solid ' + COLORS.lineSoft } },
             h('div', { style: { display: 'flex', gap: 6 } },
@@ -2493,7 +2606,7 @@ window.__ModuleLoader__.load({
               h('button', { type: 'button', onClick: () => doSearch(searchText, searchSort, scope), style: { flex: 'none', padding: '8px 13px', borderRadius: 8, border: 'none', background: COLORS.accent, color: COLORS.onAccent, fontSize: 13, fontFamily: 'inherit', cursor: 'pointer' } }, '检索'),
             ),
             h('div', { style: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 9, flexWrap: 'wrap' } },
-              ['', 'A', 'B', 'C'].map((t) => h('button', { key: 'st' + t, type: 'button', onClick: () => setTierF(t), style: miniChipStyle(tierF === t) }, t === '' ? '全档' : t)),
+              [['', '全部', '不限档位'], ['A', '短', 'A 档：≤600 字'], ['B', '中', 'B 档：601–1500 字'], ['C', '长', 'C 档：>1500 字']].map(([t, label, tip]) => h('button', { key: 'st' + t, type: 'button', title: tip, 'aria-pressed': tierF === t, onClick: () => setTierF(t), style: miniChipStyle(tierF === t) }, label)),
               h('select', { value: searchSort, onChange: (ev) => { const v = ev.currentTarget.value; setSearchSort(v); if (q) doSearch(q, v, scope); }, title: '排序方式', style: { marginLeft: 'auto', padding: '5px 7px', borderRadius: 7, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.dim, fontSize: 12, fontFamily: 'inherit' } },
                 h('option', { value: 'relevance' }, '相关度'), h('option', { value: 'date' }, '时间'), h('option', { value: 'length' }, '长度'),
               ),
@@ -2522,6 +2635,7 @@ window.__ModuleLoader__.load({
               : h('div', { style: { color: COLORS.dim, fontSize: 13, padding: '10px 6px', lineHeight: 1.7 } }, '输入关键词后回车。引号包住是精确短语；-词 排除；A OR B 任一命中；其余词都要命中。'),
           ),
         ),
+        splitterEl,
         h('div', { style: { flex: 1, minWidth: 0, minHeight: 0, overflow: 'auto', background: COLORS.canvas } }, detailSection),
       );
       const editorInputStyle = { width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 8, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.label, fontSize: 14, lineHeight: 1.5, fontFamily: 'inherit', outline: 'none' };
@@ -2633,8 +2747,8 @@ window.__ModuleLoader__.load({
           'div',
           {
             style: narrow ? { ...drawerSideStyle, display: listOpen ? 'flex' : 'none' } : {
-              width: 340,
-              flex: '0 0 340px',
+              width: sideWidth,
+              flex: '0 0 ' + sideWidth + 'px',
               borderRight: '1px solid ' + COLORS.line,
               background: COLORS.surfaceSoft,
               display: 'flex',
@@ -2660,9 +2774,6 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 3, rowGap: 6, marginTop: 12 } },
-              ['', 'A', 'B', 'C'].map((t) =>
-                h('button', { key: 'tier' + t, type: 'button', onClick: () => setTierF(t), style: chipStyle(tierF === t) }, t === '' ? '全档' : t),
-              ),
               tree.projects && tree.projects.length
                 ? h(
                     'select',
@@ -2692,35 +2803,8 @@ window.__ModuleLoader__.load({
               },
               style: { flex: 1, minHeight: 0, overflowY: 'auto', padding: '2px 12px 12px' },
             },
-            false
-              ? h('div', { style: { fontWeight: 600, margin: '10px 4px 8px', color: COLORS.label, fontSize: 12 } }, '搜索「' + q + '」' + (results ? ' · ' + visibleHits.length + ' 条' : ''))
-              : null,
-            false
-              ? results === null
-                ? h('div', { style: { color: COLORS.dim, fontSize: 13, padding: '4px 8px' } }, '搜索中…')
-                : visibleHits.map((hit) =>
-                      h(
-                        'div',
-                        {
-                          key: hit.date + '#' + hit.num,
-                          ref: (el) => {
-                            if (el) rowRefs.current[hit.date + '#' + hit.num] = el;
-                          },
-                          style: rowStyle(active && active.num === hit.num && active.date === hit.date),
-                          onClick: () => jumpTo(hit.date, hit.num),
-                        },
-                      h('span', { style: badgeStyle }, hit.tier || '?'),
-                      typeBadges(hit),
-                      h(
-                        'div',
-                        { style: { minWidth: 0 } },
-                        h('div', { style: rowTitleStyle }, hit.title || ''),
-                        h('div', { style: { color: COLORS.dim, fontSize: 12, lineHeight: 1.5 } }, hit.date + ' · 第 ' + hit.num + ' 条' + (hit.snippet ? ' · ' + hit.snippet : '')),
-                      ),
-                    ),
-                  )
-              : entriesByDay === null || loadingEntries
-                ? h('div', { style: { color: COLORS.dim, fontSize: 13, padding: '4px 8px' } }, '加载条目中…')
+            entriesByDay === null || loadingEntries
+              ? h('div', { style: { color: COLORS.dim, fontSize: 13, padding: '4px 8px' } }, '加载条目中…')
                 : dayErr
                   ? h('div', { style: { color: COLORS.danger, fontSize: 12, padding: '4px 8px' } }, '条目加载失败：' + dayErr)
                   : filteredDays.length === 0
@@ -2750,9 +2834,10 @@ window.__ModuleLoader__.load({
                                   style: rowStyle(active && active.date === d.date && active.num === e.num),
                                   onClick: () => jumpTo(d.date, e.num),
                                 },
-                                h('span', { style: badgeStyle }, e.tier || '?'),
-                                typeBadges(e),
-                                h('span', { style: rowTitleStyle }, e.title || ''),
+                                h('div', { style: rowTitleStyle, title: e.title || '' }, e.title || ''),
+                                typeBadges(e).length
+                                  ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4, rowGap: 3 } }, typeBadges(e))
+                                  : null,
                               ),
                             ),
                           ),
@@ -2760,6 +2845,7 @@ window.__ModuleLoader__.load({
                       ),
           ),
         ),
+        splitterEl,
         h(
           'div',
           {

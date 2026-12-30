@@ -142,3 +142,43 @@ test('编辑器 onChange 不把 ev.currentTarget 留到 state updater 里读', (
   const bad = src.split('\n').filter((line) => /setEditor\(\(prev\)\s*=>/.test(line) && /currentTarget/.test(line));
   assert.deepEqual(bad, [], 'React 事件池释放后 currentTarget 为 null，会让整个 annals 视图崩掉');
 });
+
+test('searchView：规范化摘要——标题命中取正文开头，正文命中围绕命中，窗口固定', () => {
+  const entries = [
+    { date: '2026-12-01', num: 1, title: '只有标题有小鲸鱼', body: ['开头一段普通正文。'.repeat(20)], items: [], fence: [], chars: 50, session: '' },
+    { date: '2026-12-02', num: 1, title: '普通标题', body: ['前缀'.repeat(40) + '小鲸鱼' + '后缀'.repeat(40)], items: [], fence: [], chars: 90, session: '' },
+    { date: '2026-12-03', num: 1, title: '短正文', body: ['短正文里有小鲸鱼'], items: [], fence: [], chars: 10, session: '' },
+    { date: '2026-12-04', num: 1, title: '空正文也有小鲸鱼', body: [], items: [], fence: [], chars: 0, session: '' },
+  ];
+  const r = searchView(entries, '小鲸鱼');
+  assert.equal(r.total, 4);
+  const byTitle = (t) => r.hits.find((h) => h.title === t);
+
+  const titleOnly = byTitle('只有标题有小鲸鱼');
+  assert.ok(titleOnly.snippet.length > 0, '只在标题命中也要有摘要');
+  assert.ok(titleOnly.snippet.startsWith('开头一段普通正文。'), '标题命中取正文开头');
+  assert.ok(titleOnly.snippet.length <= 122, '固定 120 字窗口 + 省略号');
+
+  const bodyHit = byTitle('普通标题');
+  assert.ok(bodyHit.snippet.includes('小鲸鱼'), '正文命中摘要含查询词');
+  assert.ok(bodyHit.snippet.startsWith('…'), '窗口前有截断省略号');
+  assert.ok(bodyHit.snippet.length <= 122);
+
+  const short = byTitle('短正文');
+  assert.equal(short.snippet, '短正文里有小鲸鱼', '短正文不截断也不加省略号');
+  assert.equal(byTitle('空正文也有小鲸鱼').snippet, '', '空正文由界面显示占位');
+});
+
+test('client：检索/列表界面整理接线存在（去档位徽标、短中长筛选、两行标题、统一摘要、共享分栏）', () => {
+  const src = readFileSync(new URL('../client/client.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /badgeStyle \}/, '档位徽标样式不再出现在行/详情里（只留 typeBadgeStyle 展开）');
+  assert.match(src, /\['', '全部', '不限档位'\], \['A', '短', 'A 档：≤600 字'\], \['B', '中', 'B 档：601–1500 字'\], \['C', '长', 'C 档：>1500 字'\]/);
+  assert.doesNotMatch(src, /key: 'tier' \+ t/, '日志页不再有档位筛选');
+  assert.match(src, /WebkitLineClamp: 2/);
+  assert.match(src, /data-annals-splitter/);
+  assert.match(src, /SIDE_KEY = 'dsh-annals\.sideWidth'/);
+  assert.match(src, /const narrow = viewW > 0 && viewW < sideWidth \+ RIGHT_MIN/);
+  assert.ok((src.match(/width: sideWidth/g) || []).length >= 3, '检索左栏、日志左栏、抽屉都跟 sideWidth');
+  assert.doesNotMatch(src, /hit\.snippet \? h\(/, '摘要行不再按 snippet 有无条件渲染');
+  assert.match(src, /const excerpt = hit\.snippet \|\| '（无正文）'/);
+});
