@@ -1,5 +1,5 @@
-// 验证 build-index 的「锚点自愈」：id 重算、ref/supersedes 连坐改、路径引用转 id、幂等、
-// 以及 build-index 内联 idFor 与 lib/core/ids.js 同源、ID_SHAPE 与 ID_RE 同源。
+// build-index 不再重算 id / 不再连坐改引用：已有合法 id 冻结、路径头部引用转已存 id、
+// 缺 id 只告警、--no-fix 不写盘、ID_SHAPE 与 ID_RE 同源。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, copyFileSync, rmSync } from 'node:fs';
@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { idFor as libIdFor, ID_RE as libID_RE } from '../lib/core/ids.js';
+import { ID_RE as libID_RE } from '../lib/core/ids.js';
 import { ID_SHAPE } from '../assets/log-parse.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
@@ -30,16 +30,16 @@ const DATE = '2026-12-12';
 const T1 = '条目甲：正文';
 const T2 = '条目乙：正文';
 const T3 = '条目丙：正文';
-const id1 = libIdFor(DATE, 1, T1);
-const id2 = libIdFor(DATE, 2, T2);
-const id3 = libIdFor(DATE, 3, T3);
+const id1 = '00000000';
+const id2 = 'bbbbbbbb';
+const id3 = 'cccccccc';
 
 function entry(num, id, title, extra = '') {
   const pad = ' '.repeat(String(num).length + 2);
   return `${num}. [id=${id}][time=10:00:0${num}][tier=A][fmt=v3]${extra}\n\n${pad}**${title}**\n\n${pad}正文内容。`;
 }
 
-test('id 重算 + 连坐 ref + 路径引用转 id，且幂等', () => {
+test('id 永不重算、ref 不连坐；路径引用转已存 id，且幂等', () => {
   const { root, gen } = setup();
   try {
     const dir = join(root, '日志', '2026-12');
@@ -48,7 +48,7 @@ test('id 重算 + 连坐 ref + 路径引用转 id，且幂等', () => {
     const body = [
       `# ${DATE}`,
       '',
-      entry(1, '00000000', T1),
+      entry(1, id1, T1),
       '',
       entry(2, id2, T2, '[ref=00000000]'),
       '',
@@ -59,11 +59,9 @@ test('id 重算 + 连坐 ref + 路径引用转 id，且幂等', () => {
 
     const out1 = run(gen);
     const text = readFileSync(file, 'utf8');
-    assert.match(text, new RegExp(`\\[id=${id1}\\]`), 'E1 的 id 应重算为 idFor(date,num,title)');
-    assert.equal((text.match(new RegExp(`\\[ref=${id1}\\]`, 'g')) || []).length, 2, 'E2、E3 的引用都应换成 id1');
-    assert.doesNotMatch(text, /00000000/, '旧 id 不应残留');
-    assert.doesNotMatch(text, /第 1 条/, '「路径+第N条」引用应已转成 id');
-    assert.match(out1, /已自动修复/, '应报告自动修复');
+    assert.match(text, new RegExp(`\\[id=${id1}\\]`), '已有合法 id 必须原样保留，不随标题重算');
+    assert.equal((text.match(new RegExp(`\\[ref=${id1}\\]`, 'g')) || []).length, 2, 'id 引用保留、路径引用换成已存 id1');
+    assert.match(out1, /头部路径引用规范化/, '应报告路径引用规范化');
 
     const before = readFileSync(file, 'utf8');
     run(gen);
@@ -73,7 +71,7 @@ test('id 重算 + 连坐 ref + 路径引用转 id，且幂等', () => {
   }
 });
 
-test('非 id 形状的占位 id 也能内容寻址重算并连坐引用', () => {
+test('非 id 形状的占位 id 不再被内容寻址重算，只报 W06', () => {
   const { root, gen } = setup();
   try {
     const dir = join(root, '日志', '2026-12');
@@ -91,16 +89,16 @@ test('非 id 形状的占位 id 也能内容寻址重算并连坐引用', () => 
 
     const out = run(gen);
     const text = readFileSync(file, 'utf8');
-    assert.match(text, new RegExp(`\\[id=${id1}\\]`), '占位 id 应被内容寻址重算');
-    assert.equal((text.match(new RegExp(`\\[ref=${id1}\\]`, 'g')) || []).length, 1, 'ref 应连坐改');
-    assert.doesNotMatch(text, /PLACEHOLDER/, '占位符不应残留');
-    assert.match(out, /已自动修复/, '应报告自动修复');
+    assert.match(text, /\[id=PLACEHOLDER\]/, '工具不得自行重算或删掉占位 id');
+    assert.match(text, /\[ref=PLACEHOLDER\]/, '非指向已存条目的引用不被改写');
+    assert.match(out, /W06|形状不合法/, '应报 id 形状 W06');
+    assert.doesNotMatch(out, /内容寻址/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test('--no-fix 不跑锚点自愈：文件原样、不报已自动修复', () => {
+test('--no-fix 不跑任何自动修：文件原样、不改水位、不报已自动修复', () => {
   const { root, gen } = setup();
   try {
     const dir = join(root, '日志', '2026-12');
@@ -117,7 +115,7 @@ test('--no-fix 不跑锚点自愈：文件原样、不报已自动修复', () =>
   }
 });
 
-test('build-index 内联 idFor 与 lib/core/ids.js 同源、ID_SHAPE 与 ID_RE 同源', () => {
+test('ID_SHAPE 与 ID_RE 同源；build-index 保留已有 id', () => {
   assert.equal(ID_SHAPE.source, libID_RE.source, 'ID_SHAPE 与 ID_RE 必须同一正则');
   const { root, gen } = setup();
   try {
@@ -129,7 +127,7 @@ test('build-index 内联 idFor 与 lib/core/ids.js 同源、ID_SHAPE 与 ID_RE �
     );
     run(gen);
     const text = readFileSync(file, 'utf8');
-    assert.match(text, new RegExp(`\\[id=${libIdFor(DATE, 1, T1)}\\]`), 'build-index 的 idFor 应等于 lib 的 idFor');
+    assert.match(text, /\[id=aaaaaaaa\]/, '合法 8 位存量 id 必须原样保留');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

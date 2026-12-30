@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { idFor } from '../lib/core/ids.js';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const ASSETS = join(HERE, '..', 'assets');
@@ -26,10 +25,10 @@ const T1 = '条目甲：正文';
 const T2 = '更正第 1 条：把甲改成乙';
 const T3 = '条目丙：正文';
 const T4 = '更正前一条：再改一次';
-const id1 = idFor(DATE, 1, T1);
-const id2 = idFor(DATE, 2, T2);
-const id3 = idFor(DATE, 3, T3);
-const id4 = idFor(DATE, 4, T4);
+const id1 = 'aaaaaaaa';
+const id2 = 'bbbbbbbb';
+const id3 = 'cccccccc';
+const id4 = 'dddddddd';
 
 function entry(num, title, id) {
   const pad = ' '.repeat(String(num).length + 2);
@@ -73,7 +72,7 @@ test('更正第 99 条（目标不存在）→ 不补字段、不报错', () => 
     mkdirSync(dir, { recursive: true });
     const file = join(dir, `${DATE}.md`);
     const T9 = '更正第 99 条：目标不存在';
-    const body = [`# ${DATE}`, '', entry(1, T1, id1), '', entry(2, T9, idFor(DATE, 2, T9)), ''].join('\n');
+    const body = [`# ${DATE}`, '', entry(1, T1, id1), '', entry(2, T9, 'eeeeeeee'), ''].join('\n');
     writeFileSync(file, body.replace(/\n/g, '\r\n'), 'utf8');
     run(gen);
     const text = readFileSync(file, 'utf8');

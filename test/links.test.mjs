@@ -713,7 +713,7 @@ test('renderOutFile：只给路径清单，不贴原文', () => {
     { date: '2026-10-24', num: 3, title: '丙', links: [{ path: 'c.js', raw: '正文：c.js' }] },
   ];
   const text = renderOutFile(items);
-  assert.match(text, /全部 3 条：2 条有出链，共 3 处/);
+  assert.match(text, /全部 3 条：2 条有出链，共 3 处有效/);
   assert.match(text, /第 1 条「甲」→ 2 处：a\.mjs、b\.md/);
   assert.match(text, /第 3 条「丙」→ 1 处：c\.js/);
   // 紧凑的关键：原文行一次都不出现（否则一个 29 条的文件就是 4.7 万字符）

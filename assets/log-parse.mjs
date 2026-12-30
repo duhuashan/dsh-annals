@@ -59,8 +59,8 @@ export const PROJECT_FIELD = /\[project=([^\]]*)\]/;
 /** 词表键的归一化：去首尾空白、转小写、压掉内部空白。成员判定两边都用它。 */
 export const normVocabKey = (s) => String(s ?? '').trim().toLowerCase().replace(/\s+/g, '');
 
-// 稳定条目 id：`[id=xxxxxxxx]`，可选字段。内容寻址（`日期#编号#标题` 的哈希前 8 位），
-// 迁移时补一次、之后永不变；用于「引用永不指错」——编号重排/拆合都不影响已有引用。
+// 稳定条目 id：`[id=xxxxxxxx]`，可选字段。创建条目时一次性分配、之后永不变
+// （6–16 位小写十六进制，新分配固定 16 位；旧条目可无 id 或缺省用旧公式 id）。
 export const ID_FIELD = /\[id=([^\]]*)\]/;
 export const ID_SHAPE = /^[0-9a-f]{6,16}$/;
 

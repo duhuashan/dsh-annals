@@ -710,10 +710,12 @@ test('编号倒序说「比上一条小」，不出现负数', () => {
   assert.doesNotMatch(r.out, /缺 -/);
 });
 
-test('编号跳号仍然报缺几条', () => {
+test('编号跳号（删除留下的空洞）不再告警', () => {
   const ws = caseWs({ [`${DAY}.md`]: log(e(1, '**甲**', '一。'), e(4, '**乙**', '二。')) });
   const r = run(ws);
-  assert.match(r.out, /编号从 1 跳到 4（缺 2 条）/);
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.out, /编号从 .* 跳到/);
+  assert.doesNotMatch(r.out, /W10/);
 });
 
 // ── 位置校验 ────────────────────────────────────────────────

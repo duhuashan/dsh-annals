@@ -4,15 +4,14 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { idFor } from '../lib/core/ids.js';
 import { loadLogs, search, render, buildSupersededBy } from '../lib/query.js';
 import { indexWorkspaceFiles, indexLinks, renderOut, renderIn } from '../lib/links.js';
 
 const DATE = '2026-12-12';
 const T1 = '条目甲：正文';
 const T2 = '更正第 1 条：改甲';
-const id1 = idFor(DATE, 1, T1);
-const id2 = idFor(DATE, 2, T2);
+const id1 = 'aaaaaaaa';
+const id2 = 'bbbbbbbb';
 
 function setup() {
   const root = mkdtempSync(join(tmpdir(), 'annals-annot-'));

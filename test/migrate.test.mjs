@@ -3,13 +3,14 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { idFor, detectLayout, planMigration, applyMigration } from '../scripts/migrate-layout.js';
+import { allocateId, detectLayout, planMigration, applyMigration } from '../scripts/migrate-layout.js';
 
-test('idFor 稳定且 8 位十六进制，随输入变化', () => {
-  const a = idFor('2026-10-24', '17', '标题');
-  assert.equal(a, idFor('2026-10-24', '17', '标题'));
-  assert.match(a, /^[0-9a-f]{8}$/);
-  assert.notEqual(a, idFor('2026-10-24', '18', '标题'));
+test('allocateId 分配 64 位随机 hex，并跳过当前库已有 id', () => {
+  const bytes = [Buffer.from('0000000000000000', 'hex'), Buffer.from('ffffffffffffffff', 'hex')];
+  let i = 0;
+  const a = allocateId(new Set(['0000000000000000']), () => bytes[i++]);
+  assert.equal(a, 'ffffffffffffffff');
+  assert.equal(i, 2, '撞到已有 id 应重抽');
 });
 
 test('detectLayout 区分扁平与按月布局', () => {
@@ -44,7 +45,7 @@ test('planMigration dry-run：数字正确、补 id、改引用，且不写盘',
     assert.equal(readFileSync(file, 'utf8'), before);
     assert.equal(existsSync(join(logDir, '2026-10')), false);
     const ch = plan.filePlans[0].changes;
-    assert.ok(ch.some((c) => c.type === 'id' && /\[id=[0-9a-f]{8}\]/.test(c.after)), '应补 [id=]');
+    assert.ok(ch.some((c) => c.type === 'id' && /\[id=[0-9a-f]{16}\]/.test(c.after)), '应补 16 位 [id=]');
     assert.ok(ch.some((c) => c.type === 'ref' && c.after.includes('日志\\2026-10\\2026-10-23.md')), '应改写成按月路径');
   } finally {
     rmSync(d, { recursive: true, force: true });

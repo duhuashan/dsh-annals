@@ -33,7 +33,6 @@
 
 import { existsSync, readdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
-import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 // 词法定义只有一份，在 log-parse.mjs —— 检索、看板、一致性测试都读同一份。
 // 这里 import 而不是抄一遍：抄的那份改格式时不会喊，只会静默解析出 0 条。
@@ -75,18 +74,13 @@ const ALL = process.argv.includes('--all');
 const DO_FIX = !NO_FIX && !EXPLAIN;
 const FIX_SEMANTIC = DO_FIX && !process.argv.includes('--no-fix-semantic');
 
-// ---- 锚点自愈：id 与 [ref]/[supersedes] 的静默自动修复（默认开；--no-fix-semantic 关）----
-// 条目 id 是内容寻址（sha1(日期 NUL 编号 NUL 标题) 前 8 位），标题/编号变了 id 就该重算；
-// 重算后所有指向旧 id 的 [ref]/[supersedes] 必须连坐改成新 id，否则制造悬空引用。
-// 「路径+第N条」形态的引用，能唯一解析就换成目标条目 id。
-// 只在目标唯一确定时动手；撞车/解析不到留 WARN 不动 —— 猜了会改坏。
-// 与 lib/core/ids.js 的 idFor/ID_RE 逐字一致（新增测试断言两边算出同一个 id）。
+// ---- 头部引用规范化（默认开；--no-fix-semantic 关）----
+// 条目 id 创建时一次性随机分配、之后永不变，绝不按标题/条号重算，也不连坐改引用。
+// 「路径+第N条」形态的头部引用，能唯一解析就换成目标**已存** id；目标无 id 就保留。
+// 目标已被删除的悬空头部关系在解析完整个库后统一清理（正文永远不动）。
 const ID_RE = /^[0-9a-f]{6,16}$/;
 const isId = (v) => ID_RE.test(String(v ?? ''));
-const ID_NUL = String.fromCharCode(0);
-function idFor(date, num, title) {
-  return createHash('sha1').update(`${date}${ID_NUL}${num}${ID_NUL}${title}`).digest('hex').slice(0, 8);
-}
+const ENTRY_REF_RE = /(\d{4}-\d{2}-\d{2})\.md\s*第\s*(\d+)\s*条/;
 
 function normalizeAnchors(fileList) {
   const datas = [];
@@ -99,28 +93,13 @@ function normalizeAnchors(fileList) {
   for (const d of datas) {
     for (const e of d.entries) all.push({ date: d.date, num: e.num, title: e.title, id: e.id, ref: e.ref || [], supersedes: e.supersedes || [] });
   }
-  const computed = (x) => idFor(x.date, x.num, x.title);
-  const storedCount = new Map();
-  for (const x of all) if (x.id) storedCount.set(x.id, (storedCount.get(x.id) || 0) + 1);
-  const compCount = new Map();
-  for (const x of all) { const c = computed(x); compCount.set(c, (compCount.get(c) || 0) + 1); }
-  const rename = new Map();
-  for (const x of all) {
-    if (!x.id) continue;
-    const c = computed(x);
-    if (x.id === c) continue;
-    if ((storedCount.get(x.id) || 0) > 1) { warnings.push(`${x.date} 第 ${x.num} 条的 [id=${x.id}] 与其它条目重复，无法判定改哪条，未自动修`); continue; }
-    if ((compCount.get(c) || 0) > 1) { warnings.push(`${x.date} 第 ${x.num} 条重算得 id=${c} 与其它条目撞车，未自动修`); continue; }
-    rename.set(x.id, c);
-  }
-  const finalIdOf = (x) => rename.get(x.id) || x.id;
   const byDateNum = new Map();
   for (const x of all) byDateNum.set(`${x.date}#${x.num}`, x);
   const resolvePathRef = (v) => {
-    const mm = /(\d{4}-\d{2}-\d{2})\.md\s*第\s*(\d+)\s*条/.exec(v);
+    const mm = ENTRY_REF_RE.exec(v);
     if (!mm) return null;
     const t = byDateNum.get(`${mm[1]}#${Number(mm[2])}`);
-    return t ? (finalIdOf(t) || null) : null;
+    return t ? (isId(t.id) ? t.id : null) : null;
   };
   // 按标题补 [supersedes]：唯一真源是 supersedes 字段（折叠只读它）。
   // 标题「更正第 N 条」→ 本文件第 N 条；「更正前一条」→ num−1。
@@ -135,11 +114,10 @@ function normalizeAnchors(fileList) {
     else if (mPrev) tnum = x.num - 1;
     if (tnum === null || !(tnum > 0) || !(tnum < x.num)) continue;
     const t = byDateNum.get(`${x.date}#${tnum}`);
-    if (!t) continue;
-    const tid = rename.get(t.id) || idFor(t.date, t.num, t.title);
+    if (!t || !isId(t.id)) continue;
+    const tid = t.id;
     addSupersedes.set(`${x.date}#${x.num}`, tid);
   }
-  for (const [o, n] of rename) fixes.push(`[id=${o}]→[id=${n}]（内容寻址重算，已连坐改引用）`);
   for (const d of datas) {
     const lf = d.raw.replace(/\r\n?/g, '\n');
     const rows = lf.split('\n');
@@ -148,11 +126,8 @@ function normalizeAnchors(fileList) {
     let hits = 0;
     for (let i = 0; i < rows.length; i++) {
       const before = rows[i];
-      rows[i] = before.replace(/\[(id|ref|supersedes)=([^\]]*)\]/g, (whole, key, val) => {
-        // 先认重算登记表：占位符等非 id 形状的旧值也在这里连坐改。
-        if (rename.has(val)) return `[${key}=${rename.get(val)}]`;
+      rows[i] = before.replace(/\[(ref|supersedes)=([^\]]*)\]/g, (whole, key, val) => {
         if (isId(val)) return whole;
-        if (key === 'id') return whole;
         const r = resolvePathRef(val);
         return r ? `[${key}=${r}]` : whole;
       });
@@ -167,7 +142,7 @@ function normalizeAnchors(fileList) {
     const outText = rows.join('\n').replace(/\n/g, '\r\n');
     try {
       writeFileSync(join(LOG_DIR, d.rel), outText, 'utf8');
-      fixes.push(`${d.rel}: 锚点自动修正 ${hits} 处`);
+      fixes.push(`${d.rel}: 头部路径引用规范化 ${hits} 处`);
     } catch (err) {
       errors.push(`${d.rel}: 锚点修正写不回去 —— ${err.code || err.name}`);
     }
@@ -318,11 +293,11 @@ const WARN_V3 = [
   { code: 'W05', scope: 'v3', name: '项目键不在词表', fix: '按新键放行；如需归并见 _项目词表.md', test: /不在当前词表/ },
   { code: 'W06', scope: 'v3', name: 'id 形状', fix: 'id 用 6-16 位小写十六进制', test: /形状不合法（应为 6-16/ },
   { code: 'W07', scope: 'v3', name: '未知方括号字段', fix: '已知 time/tier/project/session/id/fmt/ref/supersedes/type，拼错的改对或删', test: /未知方括号字段/ },
-  { code: 'W08', scope: 'v3', name: '编号重复', fix: '编号按 1、2、3 连续', test: /重复（上一条也是/ },
+  { code: 'W08', scope: 'v3', name: '编号重复', fix: '编号不得重复；删除后的空洞可保留，但不得复用', test: /重复（上一条也是/ },
   { code: 'W09', scope: 'v3', name: '编号倒序', fix: '编号往后排', test: /比上一条 .* 小（这里应是/ },
-  { code: 'W10', scope: 'v3', name: '编号跳号', fix: '补上或让编号连续', test: /跳到/ },
   { code: 'W12', scope: 'v3', name: '围栏未闭合', fix: '补上闭合的 ```', test: /代码围栏没有闭合/ },
-  { code: 'W13', scope: 'v3', name: '悬空引用', fix: 'ref/supersedes 指向不存在的 id，改对或删', test: /指向的 id 在本库不存在/ },
+  { code: 'W13', scope: 'v3', name: '悬空引用', fix: 'ref/supersedes 指向不存在的条目；默认修复会清理，--no-fix 只警告', test: /悬空引用/ },
+  { code: 'W14', scope: 'v3', name: 'id 重复', fix: 'id 创建后不可变；人工核对哪条改 id，工具不自动改', test: /在本库重复/ },
 ];
 
 // ---- WARN：仅存量 v2（概览行机制已取消，只在旧文件里出现）----
@@ -644,8 +619,8 @@ if (baseCase === 'B') {
   }
 }
 
-// 锚点自愈先跑一遍：改 id/ref 需要全库视角（要把所有指向旧 id 的引用一起改），
-// 在逐文件解析之前把磁盘上的锚点修好，主流程再按修好的内容校验。
+// 头部路径引用先跑一遍：把 [ref]/[supersedes] 里的「路径+第N条」换成目标已存 id，
+// 并按标题补 supersedes。id 永不重算；悬空头部关系在整库解析完后统一清理。
 // 它属于语义自动修，必须受门控：--no-fix / --explain 只看不写。
 if (FIX_SEMANTIC) normalizeAnchors(files);
 
@@ -972,14 +947,11 @@ for (const fobj of files) {
       kinds[i] = 'entry';
       curEntry = { num, line: i, w, bodyCount: 0, bodyLine: -1, sawItem: false };
 
-      // 三种情形分开说。原来只有一句「从 X 跳到 Y（缺 N 条）」，遇重复编号会算出
-      // 「缺 -1 条」、遇倒序算出「缺 -2 条」—— 负数，说不通，也就没人会去修。
+      // 条号只增不减、允许删除留下的空洞（空洞永不复用），所以只报重复与倒序。
       if (num === lastNum) {
         warnings.push(`${file}:${i + 1} 编号 ${num} 重复（上一条也是 ${num}）`);
       } else if (num < lastNum) {
         warnings.push(`${file}:${i + 1} 编号 ${num} 比上一条 ${lastNum} 小（这里应是 ${lastNum + 1}）`);
-      } else if (num !== lastNum + 1) {
-        warnings.push(`${file}:${i + 1} 编号从 ${lastNum} 跳到 ${num}（缺 ${num - lastNum - 1} 条）`);
       }
       lastNum = Math.max(lastNum, num);
       lastEntryLine = i;
@@ -1286,21 +1258,146 @@ for (const fobj of files) {
   }
 }
 
-// 悬空关系：ref/supersedes 里的 id 指向本库不存在的条目。只 WARN 不 FAIL（旧条目可无 [id=]）。
+// 悬空头部关系：ref/supersedes 指向已删除/不存在的条目。
+// 默认只清理**条目头字段**（全库解析完整且无任何错误时才动手）；正文一个字都不改，
+// 正文里的失效引用由 links.js 标记。--no-fix / --no-fix-semantic / --explain 只警告不写。
 {
   const idSet = new Set(entries.map((e) => e.id).filter(Boolean));
+  const byDateNum = new Map(entries.map((e) => [`${e.date}#${e.num}`, e]));
+  const classifyRef = (key, v) => {
+    if (isId(v)) return { kind: 'id', dangling: !idSet.has(v) };
+    const mm = ENTRY_REF_RE.exec(v);
+    if (mm) {
+      const d = `${mm[1]}#${Number(mm[2])}`;
+      return { kind: 'path', dangling: !byDateNum.has(d) };
+    }
+    return null; // 文档路径/其它值不按条目标识判悬空
+  };
+
+  if (FIX_SEMANTIC && errors.length === 0) {
+    const byFile = new Map();
+    for (const e of entries) {
+      if (!byFile.has(e.file)) byFile.set(e.file, []);
+      byFile.get(e.file).push(e);
+    }
+    for (const [file, list] of byFile) {
+      let raw;
+      try {
+        raw = readFileSync(join(LOG_DIR, file), 'utf8');
+      } catch (err) {
+        errors.push(`${file}: 清理头部悬空引用前读不出来 —— ${err.code || err.name}`);
+        continue;
+      }
+      const rows = raw.replace(/\r+\n/g, '\n').split('\n').map((l) => l.replace(/\r$/, ''));
+      const pending = [];
+      for (const e of list) {
+        const drop = new Map();
+        const removed = [];
+        const keepRef = [];
+        const keepSup = [];
+        for (const key of ['ref', 'supersedes']) {
+          const keep = key === 'ref' ? keepRef : keepSup;
+          const ds = new Set();
+          for (const v of e[key] || []) {
+            const r = classifyRef(key, v);
+            if (r && r.dangling) {
+              ds.add(v);
+              removed.push(`[${key}=${v}]`);
+            } else {
+              keep.push(v);
+            }
+          }
+          if (ds.size > 0) drop.set(key, ds);
+        }
+        if (removed.length === 0) continue;
+        const idx = e.line - 1;
+        if (idx < 0 || idx >= rows.length) {
+          errors.push(`${file}:${e.line} 清理头部悬空引用找不到原行`);
+          continue;
+        }
+        const before = rows[idx];
+        for (const [key, ds] of drop) {
+          const re = new RegExp(`\\[${key}=([^\\]]*)\\]`, 'g');
+          rows[idx] = rows[idx].replace(re, (whole, val) => (ds.has(val) ? '' : whole));
+        }
+        if (rows[idx] === before) {
+          errors.push(`${file}:${e.line} 清理头部悬空引用未能定位字段`);
+          continue;
+        }
+        pending.push({ e, keepRef, keepSup, removed });
+      }
+      if (pending.length === 0) continue;
+      try {
+        writeFileSync(join(LOG_DIR, file), rows.join('\n').replace(/\n/g, '\r\n'), 'utf8');
+      } catch (err) {
+        errors.push(`${file}: 清理头部悬空引用写不回去 —— ${err.code || err.name}`);
+        continue;
+      }
+      for (const p of pending) {
+        p.e.ref = p.keepRef;
+        p.e.supersedes = p.keepSup;
+        fixes.push(`${file}:${p.e.line} 第 ${p.e.num} 条清理头部悬空引用 ${p.removed.join('、')}`);
+      }
+    }
+  }
+
   const seenDangle = new Set();
   for (const e of entries) {
     for (const key of ['ref', 'supersedes']) {
       for (const v of e[key] || []) {
-        if (!/^[0-9a-f]{6,16}$/.test(v)) continue;
-        if (idSet.has(v)) continue;
+        const r = classifyRef(key, v);
+        if (!r || !r.dangling) continue;
         const dk = `${e.file}:${e.line}:${key}:${v}`;
         if (seenDangle.has(dk)) continue;
         seenDangle.add(dk);
-        warnings.push(`${e.file}:${e.line} 第 ${e.num} 条的 [${key}=${v}] 指向的 id 在本库不存在（悬空引用）`);
+        if (r.kind === 'id') {
+          warnings.push(`${e.file}:${e.line} 第 ${e.num} 条的 [${key}=${v}] 指向的 id 在本库不存在（悬空引用）`);
+        } else {
+          warnings.push(`${e.file}:${e.line} 第 ${e.num} 条的 [${key}=${v}] 指向的条目在本库不存在（悬空引用）`);
+        }
       }
     }
+  }
+
+  const firstById = new Map();
+  for (const e of entries) {
+    if (!e.id) continue;
+    if (firstById.has(e.id)) {
+      const f = firstById.get(e.id);
+      warnings.push(`${e.file}:${e.line} 第 ${e.num} 条的 [id=${e.id}] 在本库重复（首次出现于 ${f.file}:${f.line} 第 ${f.num} 条）`);
+    } else {
+      firstById.set(e.id, e);
+    }
+  }
+}
+
+// 条号水位：默认修复模式且本次全库无错误时，把每日 next 抬到至少 max(现有编号)+1。
+// 只增不减；--no-fix / --explain 不写（--no-fix-semantic 仍做机械的号码登记）。
+if (DO_FIX && errors.length === 0) {
+  try {
+    const seqPath = join(LOG_DIR, '.annals-seq.json');
+    const raw = existsSync(seqPath) ? readFileSync(seqPath, 'utf8') : null;
+    let parsed = { version: 1, days: {} };
+    try {
+      const obj = raw === null ? parsed : JSON.parse(raw);
+      if (obj && typeof obj === 'object' && obj.days && typeof obj.days === 'object') {
+        const days = {};
+        for (const date of Object.keys(obj.days).sort()) {
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+          const next = Number(obj.days[date]?.next);
+          if (Number.isInteger(next) && next >= 1) days[date] = { next };
+        }
+        parsed = { version: 1, days };
+      }
+    } catch { parsed = { version: 1, days: {} }; }
+    for (const e of entries) {
+      const cur = Number(parsed.days[e.date]?.next ?? 1);
+      if (e.num + 1 > cur) parsed.days[e.date] = { next: e.num + 1 };
+    }
+    const out = JSON.stringify(parsed, null, 2) + String.fromCharCode(10);
+    if (raw !== out) writeFileSync(seqPath, out, 'utf8');
+  } catch (err) {
+    errors.push(`.annals-seq.json: 读写条号水位失败 —— ${err.code || err.name}`);
   }
 }
 

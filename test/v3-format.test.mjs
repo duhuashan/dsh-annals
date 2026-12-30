@@ -12,7 +12,6 @@ import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { parseLog } from '../assets/log-parse.mjs';
 import { composeEntryBlock } from '../lib/index.js';
-import { idFor } from '../lib/core/ids.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPT = join(HERE, '..', 'assets', 'build-index.mjs');
@@ -134,7 +133,7 @@ test('parseLog 读取 v3：标题取下一行、正文计入字数', () => {
 
 test('composeEntryBlock 产出 v3：标题独立成行、正文无「正文：」，可被 parseLog 回读', () => {
   const block = composeEntryBlock({
-    num: 1, date: DAY, time: '08:00:00', tier: 'A', title: '己', body: '自由正文。', items: ['一', '二'],
+    num: 1, id: '1111111111111111', date: DAY, time: '08:00:00', tier: 'A', title: '己', body: '自由正文。', items: ['一', '二'],
   });
   assert.ok(block.includes('[fmt=v3]'), block);
   assert.ok(!block.includes('正文：'), block);
@@ -150,7 +149,7 @@ test('composeEntryBlock 产出 v3：标题独立成行、正文无「正文：�
 
 test('composeEntryBlock：ref/supersedes 多值键写进条目头并可回读', () => {
   const block = composeEntryBlock({
-    num: 3, date: DAY, time: '09:00:00', tier: 'A', title: '庚', body: '正文。',
+    num: 3, id: '3333333333333333', date: DAY, time: '09:00:00', tier: 'A', title: '庚', body: '正文。',
     ref: ['aaaa0001', 'bbbb0002'], supersedes: ['cccc0003'],
   });
   assert.ok(block.includes('[ref=aaaa0001]'), block);
@@ -163,7 +162,7 @@ test('composeEntryBlock：ref/supersedes 多值键写进条目头并可回读', 
 
 test('composeEntryBlock：type 多值键与 ref 同为重复方括号，可回读', () => {
   const block = composeEntryBlock({
-    num: 4, date: DAY, time: '10:00:00', tier: 'A', title: '辛', body: '正文。',
+    num: 4, id: '4444444444444444', date: DAY, time: '10:00:00', tier: 'A', title: '辛', body: '正文。',
     type: ['发现', '决策', '避坑', '交付'],
   });
   assert.ok(block.includes('[type=发现][type=决策][type=避坑][type=交付]'), block);

@@ -90,7 +90,7 @@ test('writeLogEntry：读-改-写之间文件被改过 → 拒旧底稿、重读
       if (fired || !abs.endsWith(`${today}.md`)) return;
       fired = true;
       const head = String(r.content ?? '').replace(/\r\n/g, '\n').replace(/\n+$/, '');
-      const block = composeEntryBlock({ num: 2, time: '01:30:00', tier: 'A', date: today, title: '外部并发条目', body: '另一会话写入。' });
+      const block = composeEntryBlock({ num: 2, id: '22222222', time: '01:30:00', tier: 'A', date: today, title: '外部并发条目', body: '另一会话写入。' });
       const next = `${head}\n\n${block}\n`;
       r.content = next; r.version += 1; writeFileSync(abs, next, 'utf8');
     });
