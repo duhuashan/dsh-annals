@@ -196,3 +196,33 @@ test('client：检索/列表界面整理接线存在（去档位徽标、短中�
   assert.doesNotMatch(src, /hit\.snippet \? h\(/, '摘要行不再按 snippet 有无条件渲染');
   assert.match(src, /const excerpt = hit\.snippet \|\| '（无正文）'/);
 });
+
+test('client：左栏类型圆环（24px、四角色环配色、仅日志左栏与检索命中行）', () => {
+  const src = readFileSync(new URL('../client/client.js', import.meta.url), 'utf8');
+  assert.ok(src.includes("dark: { '发现': '#55BFD6', '决策': '#BB7AE0', '避坑': '#E0685C', '交付': '#8FC56F', track: 'rgba(255,255,255,.16)' }"), '深色四色与轨道色');
+  assert.ok(src.includes("light: { '发现': '#2E9FB7', '决策': '#925BD6', '避坑': '#D4554B', '交付': '#6BA54A', track: 'rgba(0,0,0,.16)' }"), '浅色同色相深一档');
+  assert.ok(src.includes("['发现', 'M 12.63 3.02 A 9 9 0 0 1 20.98 11.37']"), '发现=右上弧');
+  assert.ok(src.includes("['决策', 'M 20.98 12.63 A 9 9 0 0 1 12.63 20.98']"), '决策=右下弧');
+  assert.ok(src.includes("['避坑', 'M 11.37 20.98 A 9 9 0 0 1 3.02 12.63']"), '避坑=左下弧');
+  assert.ok(src.includes("['交付', 'M 3.02 11.37 A 9 9 0 0 1 11.37 3.02']"), '交付=左上弧');
+  assert.ok(src.includes("const ringColors = ANNALS_TYPE_RING[colorScheme === 'light' ? 'light' : 'dark'];"), '圆环跟随宿主明暗取色');
+  const ringFn = src.slice(src.indexOf('const typeRing = (entry) => {'), src.indexOf('const rowStyle = (isActive) => ({'));
+  assert.ok(ringFn.length > 0, '找到 typeRing 定义');
+  assert.match(ringFn, /width: 24, height: 24/, '圆环 24px');
+  assert.match(ringFn, /fontSize: 11/, '圆心条号 11px');
+  assert.match(ringFn, /stroke: values\.includes\(type\) \? ringColors\[type\] : ringColors\.track/, '有该 type 亮对应段，否则轨道色');
+  assert.ok(ringFn.includes('data-annals-type-ring'), '圆环带可查询标记');
+  assert.ok(ringFn.includes("'第 ' + numText + ' 条 · 类型：' + (values.length ? values.join('、') : '无')"), '悬停/无障碍文字含条号与类型');
+  const logRow = src.slice(src.indexOf("'data-annals-row'"), src.indexOf("'list-bottom-pad'"));
+  assert.match(logRow, /typeRing\(e\)/, '日志左栏标题行前放圆环');
+  assert.doesNotMatch(logRow, /typeBadges\(e\)/, '日志左栏不再有标题下的类型文字徽标');
+  const hitSeg = src.slice(src.indexOf('const searchHits = visibleHits.map'), src.indexOf('const detailSection ='));
+  assert.match(hitSeg, /typeRing\(hit\)/, '检索命中行标题前放圆环');
+  assert.doesNotMatch(hitSeg, /typeBadges\(hit\)/, '检索命中行不再有文字徽标');
+  assert.doesNotMatch(hitSeg, /第 ' \+ hit\.num \+ ' 条/, '条号进圆环后 meta 不再重复写第 N 条');
+  assert.match(hitSeg, /hit\.date \+ \(hit\.session \? ' · 有会话' : ''\)/, 'meta 行只留日期与会话标记');
+  assert.match(hitSeg, /paddingLeft: 32/, 'meta 与摘要按圆环宽度缩进');
+  const entrySeg = src.slice(src.indexOf('const entryBlock = (date, briefEntry) => {'), src.indexOf('const changeScope'));
+  assert.match(entrySeg, /typeBadges\(e\)/, '右栏条目头仍用文字徽标');
+  assert.match(src, /typeBadges\(detail\)/, '检索详情头仍用文字徽标');
+});

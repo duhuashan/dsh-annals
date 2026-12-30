@@ -145,6 +145,19 @@ window.__ModuleLoader__.load({
         danger: '#e58b8b', warn: '#e0b24c',
       },
     };
+    // 左栏四段类型圆环的取色（草图 v015）：深/浅主题各一套，浅色用同色相深一档。
+    // 四色在色相环上近似四等分（5°/98°/191°/278°），相邻段间隔约 90°。
+    const ANNALS_TYPE_RING = {
+      dark: { '发现': '#55BFD6', '决策': '#BB7AE0', '避坑': '#E0685C', '交付': '#8FC56F', track: 'rgba(255,255,255,.16)' },
+      light: { '发现': '#2E9FB7', '决策': '#925BD6', '避坑': '#D4554B', '交付': '#6BA54A', track: 'rgba(0,0,0,.16)' },
+    };
+    // 四段弧（viewBox 24、r=9、每段留约 8° 缺口）：发现右上、决策右下、避坑左下、交付左上。
+    const ANNALS_RING_SEGMENTS = [
+      ['发现', 'M 12.63 3.02 A 9 9 0 0 1 20.98 11.37'],
+      ['决策', 'M 20.98 12.63 A 9 9 0 0 1 12.63 20.98'],
+      ['避坑', 'M 11.37 20.98 A 9 9 0 0 1 3.02 12.63'],
+      ['交付', 'M 3.02 11.37 A 9 9 0 0 1 11.37 3.02'],
+    ];
     const ANNALS_FONT_SERIF = '"Copernicus","Tiempos Headline","Noto Serif SC",Georgia,"Songti SC",serif';
     const ANNALS_FONT_SANS = '"StyreneB","Inter","Noto Sans SC","Microsoft YaHei",sans-serif';
 
@@ -1539,6 +1552,7 @@ window.__ModuleLoader__.load({
         ? props.useTheme((s) => (s && s.active ? s.active.colorScheme : 'dark'))
         : 'dark';
       const COLORS = ANNALS_PALETTES[colorScheme === 'light' ? 'light' : 'dark'];
+      const ringColors = ANNALS_TYPE_RING[colorScheme === 'light' ? 'light' : 'dark'];
       const sid = props && props.sessionId ? String(props.sessionId) : '';
       // session 作用域的 slot 会注入 inputActions（官方引用入口）；不在会话里时为 undefined。
       const inputActions = props && props.inputActions ? props.inputActions : null;
@@ -2336,11 +2350,51 @@ window.__ModuleLoader__.load({
       });
       const typeBadges = (entry) => (Array.isArray(entry && entry.type) ? entry.type : [])
         .map((value) => h('span', { key: 'type-' + value, style: typeBadgeStyle(value) }, value));
+      // 左栏条目行 / 检索命中行标题前的四段类型圆环：24px，圆心写当天条号。
+      // 有哪个 type 就亮哪几段；没 type 的老日志四段全暗，圆心数字照常。
+      const typeRing = (entry) => {
+        const values = Array.isArray(entry && entry.type) ? entry.type : [];
+        const numText = entry && entry.num != null ? String(entry.num) : '?';
+        const label = '第 ' + numText + ' 条 · 类型：' + (values.length ? values.join('、') : '无');
+        return h(
+          'span',
+          {
+            'data-annals-type-ring': '',
+            role: 'img',
+            'aria-label': label,
+            title: label,
+            style: { position: 'relative', display: 'inline-block', width: 24, height: 24, flex: 'none', marginTop: -2.2 },
+          },
+          h(
+            'svg',
+            { viewBox: '0 0 24 24', width: 24, height: 24, 'aria-hidden': 'true', style: { display: 'block', width: '100%', height: '100%' } },
+            ANNALS_RING_SEGMENTS.map(([type, d]) => h('path', {
+              key: 'ring-' + type,
+              d,
+              fill: 'none',
+              stroke: values.includes(type) ? ringColors[type] : ringColors.track,
+              strokeWidth: 3.2,
+              strokeLinecap: 'butt',
+            })),
+          ),
+          h(
+            'span',
+            {
+              'aria-hidden': 'true',
+              style: {
+                position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                fontStyle: 'normal', fontWeight: 600, fontSize: 11, lineHeight: 1, color: COLORS.label,
+                fontVariantNumeric: 'tabular-nums', letterSpacing: '-0.3px',
+              },
+            },
+            numText,
+          ),
+        );
+      };
       const rowStyle = (isActive) => ({
         display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'stretch',
-        gap: 4,
+        alignItems: 'flex-start',
+        gap: 8,
         padding: '7px 10px',
         cursor: 'pointer',
         borderRadius: 8,
@@ -2353,6 +2407,7 @@ window.__ModuleLoader__.load({
       });
       // 列表与检索命中的标题最多两行，超出省略；悬停用 title 属性看全文。
       const rowTitleStyle = {
+        flex: 1,
         minWidth: 0,
         display: '-webkit-box',
         WebkitBoxOrient: 'vertical',
@@ -2446,14 +2501,16 @@ window.__ModuleLoader__.load({
       };
       const estimateRowHeight = (e, availPx) => {
         const lines = estimateTitleLines(e.title, availPx);
-        return 14 + Math.ceil(lines * 19.6) + (typeBadges(e).length ? 4 + 18 : 0);
+        // 标题行前有 24px 圆环（marginTop -2.2）：单行时它比一行字高 2.2px，两行时由文字行高决定。
+        return 14 + Math.max(Math.ceil(lines * 19.6), 21.8);
       };
       const estimateDayHeight = (d, availPx) => {
         let h = 38;
         for (const e of d.entries) h += estimateRowHeight(e, availPx);
         return h;
       };
-      const listAvail = Math.max(120, sideWidth - 24 - 20);
+      // 左栏每行：列表内边距 24 + 行内边距 20 + 圆环 24 + 间距 8 = 76px 非文字宽度。
+      const listAvail = Math.max(120, sideWidth - 24 - 20 - 24 - 8);
       if (dayHeightWidthRef.current !== sideWidth) {
         // 宽度变了，之前量到的高度全部作废。
         dayHeightWidthRef.current = sideWidth;
@@ -2711,12 +2768,14 @@ window.__ModuleLoader__.load({
           'div',
           { key: hit.date + '#' + hit.num, 'data-annals-search-hit': hit.date + '#' + hit.num, onClick: () => openDetail(hit),
             style: { padding: '9px 8px', borderRadius: 8, cursor: 'pointer', background: selected ? COLORS.surfaceCard : 'transparent', boxShadow: selected ? 'inset 3px 0 0 ' + COLORS.accent : 'none', marginBottom: 1, contentVisibility: 'auto', containIntrinsicSize: 'auto 76px' } },
-          h('div', { style: rowTitleStyle, title: hit.title || '' }, hit.title || ''),
-          h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, rowGap: 3, color: COLORS.dim, fontSize: 12, lineHeight: 1.5, marginTop: 3 } },
-            h('span', { style: { whiteSpace: 'nowrap' } }, hit.date + ' · 第 ' + hit.num + ' 条' + (hit.session ? ' · 有会话' : '')),
-            typeBadges(hit),
+          h('div', { style: { display: 'flex', alignItems: 'flex-start', gap: 8 } },
+            typeRing(hit),
+            h('div', { style: rowTitleStyle, title: hit.title || '' }, hit.title || ''),
           ),
-          h('div', { style: { ...excerptStyle, color: hit.snippet ? COLORS.body : COLORS.dimSoft }, title: excerpt }, excerpt),
+          h('div', { style: { color: COLORS.dim, fontSize: 12, lineHeight: 1.5, marginTop: 3, paddingLeft: 32, whiteSpace: 'nowrap' } },
+            hit.date + (hit.session ? ' · 有会话' : ''),
+          ),
+          h('div', { style: { ...excerptStyle, color: hit.snippet ? COLORS.body : COLORS.dimSoft, paddingLeft: 32 }, title: excerpt }, excerpt),
         );
       });
       const detailSection = (() => {
@@ -2999,10 +3058,8 @@ window.__ModuleLoader__.load({
                                     style: rowStyle(active && active.date === d.date && active.num === e.num),
                                     onClick: () => jumpTo(d.date, e.num),
                                   },
+                                  typeRing(e),
                                   h('div', { style: rowTitleStyle, title: e.title || '' }, e.title || ''),
-                                  typeBadges(e).length
-                                    ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4, rowGap: 3 } }, typeBadges(e))
-                                    : null,
                                 ),
                               ),
                             ),
