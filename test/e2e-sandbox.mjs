@@ -213,7 +213,7 @@ check('created 清单不含 _文档架构.md', !created.includes('_文档架构.
   check('annals_write 报告成功', /已写入/.test(report), report.split('\n')[0]);
   check(
     'annals_write 追加为第 2 条且档位自动算对',
-    /2\. \[id=[0-9a-f]{8}\] \[time=01:02:03\]\[tier=A\]\[fmt=v3\]\[session=e2e-session\]\r?\n\r?\n\s+\*\*写入工具条目\*\*/.test(text),
+    /2\. \[id=[0-9a-f]{16}\] \[time=01:02:03\]\[tier=A\]\[fmt=v3\]\[session=e2e-session\]\r?\n\r?\n\s+\*\*写入工具条目\*\*/.test(text),
     '',
   );
   check('annals_write 正文段缩进正确', text.includes('   端到端写入验证。'));
@@ -242,7 +242,7 @@ check('created 清单不含 _文档架构.md', !created.includes('_文档架构.
   await writeLogEntry(ctx, root, { id: 'e2e-session' }, { title: '第三条待补号', body: '待补号正文', time: '02:00:00' });
   await deleteLogEntry(ctx, root, { id: 'e2e-session' }, { date: today, num: 2 });
   const afterDelete = parseLog(readFileSync(logPath, 'utf8')).entries;
-  check('deleteLogEntry：删掉第 2 条后当天后面的条目补号为 2', afterDelete.length === 2 && afterDelete[0].num === 1 && afterDelete[1].num === 2 && afterDelete[1].title === '第三条待补号');
+  check('deleteLogEntry：删掉第 2 条后后续条目不补号（保留 1、3），并写入水位', afterDelete.length === 2 && afterDelete[0].num === 1 && afterDelete[1].num === 3 && afterDelete[1].title === '第三条待补号' && JSON.parse(readFileSync(join(root, '日志', '.annals-seq.json'), 'utf8')).days[today].next === 4);
 
   const report = await writeLogEntry(ctx, root, { id: 'e2e-session' }, {
     date: '2026-11-01',
