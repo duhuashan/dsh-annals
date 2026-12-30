@@ -52,6 +52,11 @@ function makeEnv(root) {
     async writeText(target, content, expected, _signal, policy) {
       writes.push({ path: target.path, content, expected, hasPolicy: policy !== undefined });
       if (typeof state.onWrite === 'function') return state.onWrite(target, content, expected);
+      if (expected?.kind === 'createIfAbsent' && existsSync(target.path)) {
+        const err = new Error('already created');
+        err.code = 'FS_NOT_OBSERVED';
+        throw err;
+      }
       if (expected && expected.kind === 'replaceIfVersion' && expected.version !== versionOf(target.path)) {
         const err = new Error('stale');
         err.code = 'FS_STALE_VERSION';
@@ -160,7 +165,7 @@ test('备忘录增改删：CRLF 落盘、时间不变、只提交该文件、删
   assert.equal(existsSync(file), true);
   const raw = readFileSync(file, 'utf8');
   assert.equal(raw, '# 备忘录\r\n\r\n## 2026-12-28 09:30:00\r\n\r\n第一条\r\n第二行\r\n');
-  assert.equal(env.writes[0].expected, undefined, '首次创建不带 replaceIfVersion');
+  assert.deepEqual(env.writes[0].expected, { kind: 'createIfAbsent' }, '首次创建不能覆盖并发创建的文件');
 
   // 同一秒再记一条：时间递增到下一秒；走 replaceIfVersion
   const second = await createMemo(ctx, root, undefined, { text: '第二条' }, { now: AT(2026, 12, 28, 9, 30, 0) });

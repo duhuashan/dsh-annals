@@ -40,6 +40,11 @@ function makeCtx(root) {
       return readFileSync(target.path, 'utf8');
     },
     async writeText(target, content, expected) {
+      if (expected?.kind === 'createIfAbsent' && existsSync(target.path)) {
+        const err = new Error('already created');
+        err.code = 'FS_NOT_OBSERVED';
+        throw err;
+      }
       if (expected && expected.kind === 'replaceIfVersion' && expected.version !== versionOf(target.path)) {
         const err = new Error('stale');
         err.code = 'FS_STALE_VERSION';
@@ -225,6 +230,44 @@ test('/annals/api/memos：create → GET 倒序 → update 保时间 → delete�
   r = await call(handler, 'POST', '/annals/api/memos', { session: 's-known', action: 'delete', time: secondTime });
   assert.equal(r.code, 400);
   assert.match(r.json.error, /找不到这条备忘/);
+});
+
+test('/annals/api/memos：并发首次新建不能静默覆盖已保存的备忘', { timeout: 5000 }, async (t) => {
+  const root = tmpWorkspace(t);
+  const { ctx } = makeCtx(root);
+  const file = join(root, '日志', MEMO_FILE);
+  const stat = ctx.fs.stat;
+  let absentReads = 0;
+  let release;
+  const bothObservedAbsent = new Promise((resolve) => { release = resolve; });
+  // 强制两次请求在首次落盘前都观察到文件不存在，消除竞态测试的时序随机性。
+  ctx.fs.stat = async (target) => {
+    const result = await stat(target);
+    if (target.path === file && result === undefined) {
+      if (++absentReads === 2) release();
+      await bothObservedAbsent;
+    }
+    return result;
+  };
+  const handler = mount(root, { ctx, workspaceForSession: () => root });
+  const create = (session, text) => call(handler, 'POST', '/annals/api/memos', { session, action: 'create', text });
+  const texts = ['会话 A 的备忘', '会话 B 的备忘'];
+  const results = await Promise.all([create('s-a', texts[0]), create('s-b', texts[1])]);
+  const success = results.findIndex((r) => r.code === 200);
+  const failure = results.findIndex((r) => r.code === 400);
+  const saved = await call(handler, 'GET', '/annals/api/memos?session=s-a');
+  assert.deepEqual(results.map((r) => r.code).sort(), [200, 400],
+    `不能两次都报成功但只保留一条：${JSON.stringify(saved.json.entries)}`);
+  assert.match(results[failure].json.error, /被改动过，请刷新/);
+  assert.deepEqual(saved.json.entries.map((e) => e.text), [texts[success]]);
+
+  // 冲突请求保留原草稿，刷新后重试应追加而非覆盖。
+  const retry = await create(failure === 0 ? 's-a' : 's-b', texts[failure]);
+  assert.equal(retry.code, 200);
+  assert.deepEqual(retry.json.entries.map((e) => e.text).sort(), [...texts].sort());
+  const persisted = await call(handler, 'GET', '/annals/api/memos?session=s-a');
+  assert.equal(persisted.code, 200);
+  assert.deepEqual(persisted.json.entries.map((e) => e.text).sort(), [...texts].sort());
 });
 
 test('/annals/api/memos：文件损坏时 GET 500、POST 400 且不覆盖原文', async (t) => {
