@@ -229,3 +229,13 @@ test('client：左栏类型圆环（24px、四角色环配色、仅日志左栏�
   assert.ok(badgeFn.length > 0, '找到 typeBadgeStyle');
   assert.match(badgeFn, /color: ringColors\[value\] \|\| COLORS\.warn/, '右栏类型徽标与左栏圆环共用同一套四色');
 });
+
+test('client：切换会话范围后新露出的条目会重新接入正文展开与补拉（scope 进依赖）', () => {
+  const src = readFileSync(new URL('../client/client.js', import.meta.url), 'utf8');
+  const ioSeg = src.slice(src.indexOf('// 视口附近才展开正文'), src.indexOf('// 右栏滚到哪一天'));
+  assert.match(ioSeg, /\[tree, entriesByDay, projF, startDay, windowDays, fullDays, scope, splitDrag\]/, 'IntersectionObserver 依赖含 scope：否则「本会话→全部」新出现的非本会话块永远不被观察，正文空白');
+  const ensureSeg = src.slice(src.indexOf('// 窗口内的天补齐全量条目'), src.indexOf('// 筛选把天数改短时'));
+  assert.match(ensureSeg, /\[tree, entriesByDay, projF, windowDays, startDay, scope\]/, '补拉全量条目依赖含 scope');
+  const clampSeg = src.slice(src.indexOf('// 筛选把天数改短时'), src.indexOf('// 跳转请求：等目标块渲染出来再滚过去'));
+  assert.match(clampSeg, /\[tree, entriesByDay, projF, scope\]/, '窗口越界收敛依赖含 scope');
+});

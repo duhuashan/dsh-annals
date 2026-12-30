@@ -1964,7 +1964,7 @@ window.__ModuleLoader__.load({
         );
         el.querySelectorAll('[data-annals-entry]').forEach((b) => io.observe(b));
         return () => io.disconnect();
-      }, [tree, entriesByDay, projF, startDay, windowDays, fullDays, splitDrag]);
+      }, [tree, entriesByDay, projF, startDay, windowDays, fullDays, scope, splitDrag]);
 
       // 右栏滚到哪一天，左栏就把那一行带进视野（不然跳转完还得自己找）。
       React.useEffect(() => {
@@ -2286,13 +2286,13 @@ window.__ModuleLoader__.load({
         const list = daysRef.current || [];
         if (!list.length) return;
         ensureDays(list.slice(startDay, startDay + windowDays).map((d) => d.date));
-      }, [tree, entriesByDay, projF, windowDays, startDay]);
+      }, [tree, entriesByDay, projF, windowDays, startDay, scope]);
 
       // 筛选把天数改短时，窗口别越界。
       React.useEffect(() => {
         const total = (daysRef.current || []).length;
         if (total > 0 && startDay >= total) setStartDay(Math.max(0, total - windowDays));
-      }, [tree, entriesByDay, projF]);
+      }, [tree, entriesByDay, projF, scope]);
 
       // 跳转请求：等目标块渲染出来再滚过去（数据没到就等下一次）。
       React.useEffect(() => {
