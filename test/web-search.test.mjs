@@ -178,7 +178,12 @@ test('client：检索/列表界面整理接线存在（去档位徽标、短中�
   assert.match(src, /data-annals-splitter/);
   assert.match(src, /SIDE_KEY = 'dsh-annals\.sideWidth'/);
   assert.match(src, /const narrow = viewW > 0 && viewW < sideWidth \+ RIGHT_MIN/);
-  assert.ok((src.match(/width: sideWidth/g) || []).length >= 3, '检索左栏、日志左栏、抽屉都跟 sideWidth');
+  assert.ok((src.match(/var\(--annals-side-width\)/g) || []).length >= 5, '检索左栏、日志左栏、抽屉、分界线都跟根节点 CSS 变量走');
+  const dragMove = src.slice(src.indexOf('onPointerMove: (ev) => {'), src.indexOf('onPointerUp: finishSplit'));
+  assert.ok(dragMove.length > 0, '找到分界线的 onPointerMove 处理段');
+  assert.doesNotMatch(dragMove, /setSideWidth\(/, '拖动中不能逐次 setState：整棵视图重渲染会卡');
+  assert.match(dragMove, /requestAnimationFrame/, '拖动更新按帧合并');
+  assert.match(dragMove, /setProperty\('--annals-side-width'/, '拖动中直接改根节点 CSS 变量');
   assert.doesNotMatch(src, /hit\.snippet \? h\(/, '摘要行不再按 snippet 有无条件渲染');
   assert.match(src, /const excerpt = hit\.snippet \|\| '（无正文）'/);
 });

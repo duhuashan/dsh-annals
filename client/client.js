@@ -1759,10 +1759,13 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         writeSideWidth(sideWidth);
       }, [sideWidth]);
-      // 拖拽中组件被卸载时，复位挂在 body 上的全局样式。
+      // 拖拽中组件被卸载时，复位挂在 body 上的全局样式并取消未执行的帧。
       React.useEffect(() => () => {
         document.body.style.userSelect = '';
         document.body.style.cursor = '';
+        const d = splitDragRef.current;
+        if (d && d.raf) cancelAnimationFrame(d.raf);
+        splitDragRef.current = null;
       }, []);
 
       const keyOf = (date, num) => String(date) + '#' + String(num);
@@ -2440,7 +2443,7 @@ window.__ModuleLoader__.load({
         setListOpen(narrow && id === 'search');
       };
       const drawerSideStyle = {
-        position: 'absolute', left: 0, top: 0, bottom: 0, width: sideWidth, maxWidth: '85%', zIndex: 20,
+        position: 'absolute', left: 0, top: 0, bottom: 0, width: 'var(--annals-side-width)', maxWidth: '85%', zIndex: 20,
         borderRight: '1px solid ' + COLORS.line, background: COLORS.surfaceSoft,
         display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, boxSizing: 'border-box',
         boxShadow: '4px 0 16px rgba(0,0,0,.28)',
@@ -2454,9 +2457,12 @@ window.__ModuleLoader__.load({
       const splitMax = viewW > 0 ? Math.min(SIDE_MAX, Math.max(SIDE_MIN, viewW - RIGHT_MIN)) : SIDE_MAX;
       const clampSide = (v) => Math.min(splitMax, Math.max(SIDE_MIN, Math.round(v)));
       const finishSplit = (ev) => {
-        if (!splitDragRef.current) return;
+        const d = splitDragRef.current;
+        if (!d) return;
         splitDragRef.current = null;
+        if (d.raf) cancelAnimationFrame(d.raf);
         setSplitDrag(false);
+        if (typeof d.cur === 'number' && d.cur !== d.w) setSideWidth(d.cur);
         document.body.style.userSelect = '';
         document.body.style.cursor = '';
         if (ev && ev.currentTarget && typeof ev.currentTarget.releasePointerCapture === 'function') {
@@ -2477,7 +2483,7 @@ window.__ModuleLoader__.load({
           onPointerDown: (ev) => {
             if (ev.button !== 0) return;
             try { ev.currentTarget.setPointerCapture(ev.pointerId); } catch (e) { /* 不支持捕获也能拖 */ }
-            splitDragRef.current = { id: ev.pointerId, x: ev.clientX, w: sideWidth };
+            splitDragRef.current = { id: ev.pointerId, x: ev.clientX, w: sideWidth, cur: sideWidth, raf: 0 };
             setSplitDrag(true);
             document.body.style.userSelect = 'none';
             document.body.style.cursor = 'col-resize';
@@ -2485,7 +2491,15 @@ window.__ModuleLoader__.load({
           onPointerMove: (ev) => {
             const d = splitDragRef.current;
             if (!d || d.id !== ev.pointerId) return;
-            setSideWidth(clampSide(d.w + (ev.clientX - d.x)));
+            // 拖动中只改根节点上的 CSS 变量，不触发 React 整棵树重渲染；每帧最多应用一次。
+            d.cur = clampSide(d.w + (ev.clientX - d.x));
+            if (d.raf) return;
+            d.raf = requestAnimationFrame(() => {
+              d.raf = 0;
+              if (splitDragRef.current !== d) return;
+              const el = rootRef.current;
+              if (el && el.style) el.style.setProperty('--annals-side-width', d.cur + 'px');
+            });
           },
           onPointerUp: finishSplit,
           onPointerCancel: finishSplit,
@@ -2505,7 +2519,7 @@ window.__ModuleLoader__.load({
             ev.preventDefault();
             setSideWidth(clampSide(next));
           },
-          style: { position: 'absolute', top: 0, bottom: 0, left: sideWidth - 4, width: 8, zIndex: 6, cursor: 'col-resize', touchAction: 'none', outline: 'none' },
+          style: { position: 'absolute', top: 0, bottom: 0, left: 'calc(var(--annals-side-width) - 4px)', width: 8, zIndex: 6, cursor: 'col-resize', touchAction: 'none', outline: 'none' },
         },
         h('div', { style: { position: 'absolute', top: 0, bottom: 0, left: 3, width: 2, background: splitDrag || splitHover ? COLORS.accent : 'transparent', borderRadius: 1, pointerEvents: 'none' } }),
       );
@@ -2598,7 +2612,7 @@ window.__ModuleLoader__.load({
         'div',
         { 'data-annals-search': '', style: { display: activeTab === 'search' ? 'flex' : 'none', flex: 1, minHeight: 0, overflow: 'hidden', position: 'relative' } },
         narrow && listOpen ? backdropEl : null,
-        h('div', { style: narrow ? { ...drawerSideStyle, display: listOpen ? 'flex' : 'none' } : { width: sideWidth, flex: '0 0 ' + sideWidth + 'px', borderRight: '1px solid ' + COLORS.line, background: COLORS.surfaceSoft, display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, boxSizing: 'border-box' } },
+        h('div', { style: narrow ? { ...drawerSideStyle, display: listOpen ? 'flex' : 'none' } : { width: 'var(--annals-side-width)', flex: '0 0 var(--annals-side-width)', borderRight: '1px solid ' + COLORS.line, background: COLORS.surfaceSoft, display: 'flex', flexDirection: 'column', minWidth: 0, minHeight: 0, boxSizing: 'border-box' } },
           narrow ? drawerHead('搜索日志') : null,
           h('div', { style: { flex: 'none', padding: '16px 14px 12px', borderBottom: '1px solid ' + COLORS.lineSoft } },
             h('div', { style: { display: 'flex', gap: 6 } },
@@ -2737,7 +2751,7 @@ window.__ModuleLoader__.load({
 
       return h(
         'div',
-        { 'data-annals-view': '', 'data-annals-theme': colorScheme, ref: rootRef, style: { position: 'relative', display: 'flex', flexDirection: 'column', height: viewH || '100%', minHeight: 0, overflow: 'hidden', isolation: 'isolate', background: COLORS.canvas, color: COLORS.label, fontFamily: ANNALS_FONT_SANS, colorScheme } },
+        { 'data-annals-view': '', 'data-annals-theme': colorScheme, ref: rootRef, style: { '--annals-side-width': sideWidth + 'px', position: 'relative', display: 'flex', flexDirection: 'column', height: viewH || '100%', minHeight: 0, overflow: 'hidden', isolation: 'isolate', background: COLORS.canvas, color: COLORS.label, fontFamily: ANNALS_FONT_SANS, colorScheme } },
         topBar,
         h(
           'div',
@@ -2747,8 +2761,8 @@ window.__ModuleLoader__.load({
           'div',
           {
             style: narrow ? { ...drawerSideStyle, display: listOpen ? 'flex' : 'none' } : {
-              width: sideWidth,
-              flex: '0 0 ' + sideWidth + 'px',
+              width: 'var(--annals-side-width)',
+              flex: '0 0 var(--annals-side-width)',
               borderRight: '1px solid ' + COLORS.line,
               background: COLORS.surfaceSoft,
               display: 'flex',
