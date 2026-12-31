@@ -1260,7 +1260,7 @@ for (const fobj of files) {
 
 // 悬空头部关系：ref/supersedes 指向已删除/不存在的条目。
 // 默认只清理**条目头字段**（全库解析完整且无任何错误时才动手）；正文一个字都不改，
-// 正文里的失效引用由 links.js 标记。--no-fix / --no-fix-semantic / --explain 只警告不写。
+// 也不做失效标记。--no-fix / --no-fix-semantic / --explain 只警告不写。
 {
   const idSet = new Set(entries.map((e) => e.id).filter(Boolean));
   const byDateNum = new Map(entries.map((e) => [`${e.date}#${e.num}`, e]));
