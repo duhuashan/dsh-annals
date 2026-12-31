@@ -103,3 +103,24 @@ test('ensureAssetsFresh：用户改过的系统资产先备份再刷新，不丢
     rmSync(cwd, { recursive: true, force: true });
   }
 });
+
+test('ensureAssetsFresh：刷新写盘失败 → 返回 error 而不是静默 refreshed:false', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'annals-assets-fail-'));
+  try {
+    mkdirSync(join(cwd, '日志', '_生成器'), { recursive: true });
+    writeFileSync(join(cwd, '日志', '.annals-version.json'), JSON.stringify({ schema: SCHEMA_VERSION, generator: 'old' }, null, 2));
+    writeFileSync(join(cwd, '日志', '_生成器', 'build-index.mjs'), 'OLD BUILD');
+    const ctx = stubCtx();
+    const origWrite = ctx.fs.writeText;
+    ctx.fs.writeText = async (abs, content) => {
+      if (String(abs).includes('build-index.mjs')) throw new Error('disk full');
+      return origWrite(abs, content);
+    };
+
+    const r = await ensureAssetsFresh(ctx, cwd, undefined);
+    assert.equal(r.refreshed, false);
+    assert.match(r.error, /disk full/, '失败必须带 error 交给调用方失败关闭');
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});

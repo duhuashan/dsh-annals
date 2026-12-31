@@ -4009,3 +4009,51 @@ test('该不该写的判据只在常驻系统提示里；技能正文不重复',
   assert.doesNotMatch(skill, /四类事件/, '技能正文不再重复四类事件');
   assert.doesNotMatch(skill, /该不该写/, '技能正文连指针都不留');
 });
+
+test('资产刷新失败：写入/修改/删除都拒绝，日志文件原样不动', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  await initWorkspace(ctx, root);
+  apply(ctx, {});
+
+  const date = '2026-12-12';
+  const dir = join(root, '日志', '2026-12');
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, `${date}.md`);
+  const original = [
+    `# ${date}`,
+    '',
+    '1. [id=0123456789abcdef] [time=09:00:00][tier=A][fmt=v3][type=发现]',
+    '',
+    '   **已有条目**',
+    '',
+    '   原正文',
+    '',
+  ].join('\r\n');
+  writeFileSync(file, original, 'utf8');
+
+  // 模拟旧戳触发刷新，然后让任何写盘失败。
+  const stampPath = join(root, '日志', '.annals-version.json');
+  const stamp = JSON.parse(readFileSync(stampPath, 'utf8'));
+  stamp.generator = '0.11.0-old';
+  writeFileSync(stampPath, JSON.stringify(stamp, null, 2), 'utf8');
+  ctx.fs.writeText = async () => { throw new Error('disk full'); };
+
+  const session = { id: 'session-assets-fail', header: {} };
+  const agent = makeAgent(session);
+  const tool = ctx.registered.tools.find((x) => x.name === 'annals_write');
+  await assert.rejects(
+    () => tool.execute({ date, time: '10:00:00', title: '新条目', body: '新正文', type: ['发现'] }, { agent }),
+    /刷新日志系统资产失败.*disk full.*本次未写入/,
+  );
+  await assert.rejects(
+    () => updateLogEntry(ctx, root, session, { date, num: 1, title: '改标题' }),
+    /刷新日志系统资产失败.*disk full.*本次未修改/,
+  );
+  await assert.rejects(
+    () => deleteLogEntry(ctx, root, session, { date, num: 1, deleteWholeDay: true }),
+    /刷新日志系统资产失败.*disk full.*本次未删除/,
+  );
+  assert.equal(readFileSync(file, 'utf8'), original, '三条路径都必须在改动前中止');
+});
