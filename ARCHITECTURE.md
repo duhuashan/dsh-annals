@@ -9,10 +9,9 @@ dsh-annals/
 ├── lib/
 │   ├── index.js        · 薄入口 + barrel：inject/name/Config，re-export core/*
 │   ├── core/           · 叶子：paths/resources/prompts/messages/ids；机制与编排：impl（状态/写日志/工作区配置/忽略清单）、authoring（界面改删日志）、memo（备忘录文件读写与单文件提交）、detection（文件工具/日志路径识别）、env-surface（当前实例环境文件快照）、apply（薄编排）
-│   ├── tools/          · 六个工具各一文件：init/query/read/links/write/ignore
+│   ├── tools/          · 五个工具各一文件：init/query/read/write/ignore
 │   ├── events/         · 每个事件监听一文件：agent-created/session-events/tool-observer/reminder/dispose
 │   ├── query.js        · 检索算法，纯函数、不碰 ctx、可单测
-│   ├── links.js        · 双向链接：解析反引号引用、建索引、出链入链
 │   └── web/            · api.js（/annals/api 路由）、stats.js（概览统计）
 ├── scripts/            · 一次性/维护 CLI（不参与 runtime）
 │   ├── upgrade-0.9.mjs        · 0.8.1→0.9.0 一键：先布局迁移再条目迁移，默认 dry-run
@@ -32,7 +31,6 @@ dsh-annals/
 ├── test/
 │   ├── offline.mjs      · 离线用例套件（数量以 pnpm test 为准）
 │   ├── build-index.test.mjs  · 生成器端到端用例
-│   ├── links.test.mjs        · 双向链接用例
 │   ├── version.test.mjs      · 版本号与打包清单一致性用例
 │   ├── e2e-sandbox.mjs       · 真实磁盘端到端脚本（自己 console.log、自己设退出码）
 │   └── e2e-sandbox.test.mjs  · 上者的 node:test 包装器（断言退出码 + 清理临时目录）
@@ -40,7 +38,7 @@ dsh-annals/
 └── package.json
 ```
 
-`lib/index.js` 原先是一个大单文件（技能注册、常驻规矩、小鲸鱼人设、六个工具、引导注入、提醒引擎全挤在里面）。现在按职能拆开：`lib/index.js` 只留 `inject`/`name`/`Config` 等宿主契约并 `export *` 再导出，外部 import 的路径与符号名保持不变；实现沉到 `core/`（叶子：paths/resources/prompts/messages；机制：impl/detection；编排：apply）、`tools/`（每个工具一个文件）、`events/`（每个事件监听一个文件）。收益是「加/删一个工具或事件只碰一个文件」；代价是 import 变多，所以各文件头部导入不追求精简。历史上曾有意保持单文件（拆了要在 import 间跳来跳去），2026-12 重构改判：职责已多到单文件的维护成本反过来超过跳转成本。
+`lib/index.js` 原先是一个大单文件（技能注册、常驻规矩、小鲸鱼人设、五个工具、引导注入、提醒引擎全挤在里面）。现在按职能拆开：`lib/index.js` 只留 `inject`/`name`/`Config` 等宿主契约并 `export *` 再导出，外部 import 的路径与符号名保持不变；实现沉到 `core/`（叶子：paths/resources/prompts/messages；机制：impl/detection；编排：apply）、`tools/`（每个工具一个文件）、`events/`（每个事件监听一个文件）。收益是「加/删一个工具或事件只碰一个文件」；代价是 import 变多，所以各文件头部导入不追求精简。历史上曾有意保持单文件（拆了要在 import 间跳来跳去），2026-12 重构改判：职责已多到单文件的维护成本反过来超过跳转成本。
 
 > 注：2026-12 重构后，本文一律用**模块 + 符号名**定位，不再标行号（行号随改动必腐）。`docs.test` 会拦住再写出「文件路径:行号」这类引用。
 
@@ -50,9 +48,9 @@ dsh-annals/
 - `impl.js` 工作区状态、写日志、目录扫描、工作区配置与忽略清单（`classifyWorkspace` / `initWorkspace` / `bootstrapWorkspace` / `writeLogEntry` 等）
 - `memo.js` 备忘录（`日志\备忘录.md`）：`parseMemoText` / `serializeMemoText` 纯函数读写同一格式，坏时间/重复时间/空条目/标题前杂物都抛 `备忘录文件格式错误` 整份拒绝；`createMemo` / `updateMemo` / `deleteMemo` 走 `ctx.fs`（写文件带 `replaceIfVersion`，遇到 `FS_STALE_VERSION` 提示刷新），`commitMemoFile` 只 `git add -- 备忘录.md` + `git commit -F - -- 备忘录.md`（独立日志仓工作目录为 `日志/`，主仓模式为工作区根、路径 `日志/备忘录.md`），提交失败不回滚已落盘内容；不跑索引生成器
 - `detection.js` 文件工具与日志路径识别；`session-mutes.js` 会话级暂停状态；`env-surface.js` 当前实例环境文件观察范围、快照与比较；`authoring.js` 界面改删的当天文本重建与生成器校验；`apply.js` 薄编排（skill / section / persona / Web API + 共享 deps）
-- `ids.js` 稳定条目 id 分配器（`allocateId`：64 位 CSPRNG → 16 位小写 hex）与 schema 版本（`SCHEMA_VERSION`）；`seq.js` 是条号水位 `.annals-seq.json` 的纯数据工具（只增不减，不是墓碑、不参与链接解析）
+- `ids.js` 稳定条目 id 分配器（`allocateId`：64 位 CSPRNG → 16 位小写 hex）与 schema 版本（`SCHEMA_VERSION`）；`seq.js` 是条号水位 `.annals-seq.json` 的纯数据工具（只增不减，不是墓碑）
 
-`tools/` 每个工具一个文件（init / query / links / write / ignore，各导出一个 `register*`）；`events/` 每个监听一个文件（agent-created / session-events / tool-observer / reminder / dispose）。
+`tools/` 每个工具一个文件（init / query / read / write / ignore，各导出一个 `register*`）；`events/` 每个监听一个文件（agent-created / session-events / tool-observer / reminder / dispose）。
 
 ---
 
@@ -70,7 +68,7 @@ export const inject = ['skills', 'systemPrompt', 'tools', 'fs', 'shell', 'workin
 |---|---|---|
 | `ctx.skills.register()` | 注册 `annals` 技能 | **必须带 `source`**，否则加载时抛 `loaded skill "annals" source must be a string` |
 | `ctx.systemPrompt.section()` | 注入常驻规矩，`order: 150`；`persona: true` 时按 `personaPreset` 选标准/精简/自定义文本，另注入人设 section，`order: 100` | 不依赖技能加载；每轮都在系统提示里 |
-| `ctx.tools.register()` | 注册 `annals_init` / `annals_query` / `annals_read` / `annals_links` / `annals_ignore` / `annals_write`；项目键一次性回填改走 `scripts/apply-project-keys.mjs`（不再是工具） | 描述文字是「装门」的一半 —— 模型只在读到它时才知道有这个工具 |
+| `ctx.tools.register()` | 注册 `annals_init` / `annals_query` / `annals_read` / `annals_ignore` / `annals_write`；项目键一次性回填改走 `scripts/apply-project-keys.mjs`（不再是工具） | 描述文字是「装门」的一半 —— 模型只在读到它时才知道有这个工具 |
 | `ctx.fs.*` | 读写文件、判存在 | 直调时**必须传沙箱策略**，否则退回 `workspace-write` + 进程 cwd |
 | `ctx.shell.resolve()/execute()` | 跑 `git init` | 同样必须传会话策略 |
 | `ctx.workingDirectory.get(session)` | 拿工作区根 | 拿不到时抛错，所有调用点都包了 try |
@@ -145,7 +143,7 @@ return hasGen ? 'enabled' : 'undecided';
 两个入口在读取真实状态：
 
 - `evaluateReminder` 开头解析出 cwd 后先查 `isSessionMuted(cwd, session.id)`，命中即返回：文件提醒、`present`、环境提醒和自查提醒都不再往下走。
-- `annals_write.execute` 在拿 cwd 后、`writeLogEntry` 前检查；命中则抛错，不写文件、不跑生成器。`annals_query` / `annals_links` / `annals_init` 以及提醒里的只读工作都不受它影响。
+- `annals_write.execute` 在拿 cwd 后、`writeLogEntry` 前检查；命中则抛错，不写文件、不跑生成器。`annals_query` / `annals_read` / `annals_init` 以及提醒里的只读工作都不受它影响。
 
 工具表与系统提示不按开关动态增删，避免 `annals_write` 从 schema 里消失导致前缀缓存失效；`skipSubagents` 仍按原逻辑先跳过子代理。按钮和 HTTP 路由见下面的 Web API 段。
 
@@ -292,9 +290,9 @@ for (const part of raw.split(/[\s,，、;；|]+/)) {
 
 ### 片段取用
 
-`SNIPPET_AHEAD = 90` / `SNIPPET_BEHIND = 150`，合计约 240 字符。
+`WINDOW_AHEAD = 120` / `WINDOW_BEHIND = 200`，窗口总宽 320 字符。
 
-围绕**最短的命中查询 token** 在正文、子项、代码围栏里的首次出现位置开窗；同长时取 `tokens` 里靠前的那个，找不到任何 token 时返回空串。最短词（尤其是 bigram 查询里的二、三字词）通常比「日志」「文件」这类通用词更有辨识度。
+在正文、子项、代码围栏拼接文本里收集所有查询 token 的出现位置，用覆盖最大化滑动窗口选出一段不超过 320 字符的跨度：优先覆盖更多不同的查询 token，并列时取跨度更小、起点更早的；再以命中跨度为锚向前后扩展到窗口宽度，优先保留前 120 / 后 200 的上下文，最后压空白并加省略号。
 
 ### `normalizeUserText`
 
@@ -310,68 +308,16 @@ for (const part of raw.split(/[\s,，、;；|]+/)) {
 
 ---
 
-## 双向链接
+## 检索与读取
 
-全在 `lib/links.js`。
-
-### `annals_query`、`annals_read` 与 `annals_links` 的分工
+### `annals_query` 与 `annals_read` 的分工
 
 | | 按什么找 | 用在什么时候 |
 |---|---|---|
 | `annals_query` | **内容** —— 忘了一件事在哪 | 做一件「感觉做过」的事之前 |
-| `annals_read` | **id 展开** —— 命中后要完整正文、子项、代码块与关系 | `annals_query` 拿到 id 后 |
-| `annals_links` | **关系** —— 知道是哪一条 | 改文件前想知道以前哪些条目碰过它 |
+| `annals_read` | **id 展开** —— 命中后的完整正文、子项、代码块与关系 | `annals_query` 拿到 id 后 |
 
-两者不重叠，选错的代价是拿到一堆不相干的结果。
-
-### `target` 的三种写法
-
-```
-annals_links({ target: "日志\2026-10-23.md" })              // 整个文件
-annals_links({ target: "日志\2026-10-23.md 第 10 条" })      // 只这一条
-annals_links({ target: "tools\check-refs.mjs" })            // 任意工作区文件，必须写全路径
-```
-
-裸日期（`2026-10-23.md`）自动补成 `日志\` 前缀 —— 这个形态在工作区里唯一，猜错概率为零。其他文件必须写全路径：全库有四个 `说明.md`，只报文件名等于让工具替你猜。
-
-### 出链的识别：反引号 + 扩展名白名单
-
-每处引用必须写成**反引号包裹的路径**：`` `tools\check-refs.mjs` `` 算引用，裸写的路径不算。
-
-**为什么靠扩展名白名单而不是「有没有反斜杠」**：实测 5115 处剥完非空的反引号内容里，只有 1292 处带扩展名 —— 其余全是 `git status`（命令）、`wroteLog`（标识符）、`#待办`（标签）、`现象：`（小标题）。靠反斜杠分不开，靠扩展名一步到位。
-
-```js
-const EXT = /\.(jsonl|json|md|mjs|cjs|js|ts|ps1|psm1|cmd|bat|txt|ya?ml|toml|py|html|css|svg|png|jpe?g|zip|7z|exe|log|sh)$/i;
-```
-
-长的必须排在短的前面，否则 `xyz.jsonl` 会先匹配到 `.json` 并把 `l` 留在外面。
-
-**占位符不算引用**：`YYYY`、`XXXX`、`<工作区>`、`C:\...\lib\index.js` 这类（实测 16 处）指向不了任何确定文件。
-
-### 三条设计取舍
-
-1. **入链只扫日志**。引用来源固定是 `日志\*.md`，不遍历其他文档 —— 日志是**只增不改**的，而工作区文档会变；让一个会变的集合当引用来源，反查结果会随时间漂移。
-2. **出链只认反引号里的路径**。理由见上。
-3. **日志之间互相引用也要写「第 N 条」**。只写文件名，条目级入链永远查不到它 —— 工具会把「全库还有多少处只写了文件名」打在末尾提醒你。
-
-### 排序与不猜
-
-- **出链里日志排在普通文件前面** —— 日志引用是「还能继续往下追」的活链接，文件引用到此为止。
-- **入链里精确写了条目号的排前面**，范围引用（`第 38–56 条`）次之，只写文件名的最后。
-- **裸名不猜**。引用里只写 `说明.md` 而全库有四个同名时，标出「指向不明」并列候选，**不计入命中数** —— 宁可少算一处，也不悄悄把四个文件的引用混在一起（那个 bug 曾让一个查询的数量从 20 条悄悄变成 33 条，且不报错）。
-- **裸名不猜上限 `SUSPECT_SHOW_MAX = 8`**。只在**没有正经命中**时才逐条列疑似条目，最多 8 条；有正经命中时只报总数。防的是把真正的 1 条淹在 14 条历史裸引用里。
-
-### 路径归一化
-
-```js
-export function normalizePath(p) {
-  s = s.replace(/\//g, '\\').replace(/\\+$/, '').replace(/^\.\\/, '');
-}
-```
-
-**不统一抹掉 `..\`** —— 日志里写 `..\` 是有信息量的（指向工作区外），抹掉反而会把它错误归到工作区内的同名文件上。
-
-`asLogPath` 只认本工作区的日志文件（`日志\YYYY-MM-DD.md`、`YYYY-MM-DD.md`、`.\日志\...`），**不认** `D:\其他工作区\日志\2026-10-21.md` —— 那是别的工作区的同名文件，归过来会让入链凭空多几条。
+两者不重叠：`annals_query` 的结果已折叠 引用 / 被引用 / 被取代 关系，`annals_read` 用 id 拉完整条目与全部关系。旧的文件级双向链接反查已移除。
 
 ---
 
@@ -445,12 +391,12 @@ await writeStateFile(ctx, cwd, 'enabled', policy);
 
 ## 配置系统
 
-### 十七个字段与 `.volatile()`
+### 十六个字段与 `.volatile()`
 
 ```js
 export const Config = z.object({
   enabled: z.boolean().default(true).volatile(),
-  // … 其余 16 个
+  // … 其余 15 个
 });
 ```
 
@@ -471,9 +417,9 @@ export function readFlag(config, field, fallback = true) {
 
 ### GUI 只渲染 6 个
 
-`client/client.js` 的 `FIELDS` 有 `enabled`、`memo`、`nudge`、`persona`、`personaPreset`、`personaCustoms`。其余十一个字段（`skill` / `section` / `reminder` / `envReminder` / `initTool` / `skipSubagents` / `disabledPresets` / `queryTool` / `readTool` / `linksTool` / `writeTool`）只能改 `cordis.patch.yml`。
+`client/client.js` 的 `FIELDS` 有 `enabled`、`memo`、`nudge`、`persona`、`personaPreset`、`personaCustoms`。其余十个字段（`skill` / `section` / `reminder` / `envReminder` / `initTool` / `skipSubagents` / `disabledPresets` / `queryTool` / `readTool` / `writeTool`）只能改 `cordis.patch.yml`。
 
-这是有意的：日志设置页的开关与两个人设选择已经是日常会调的部分；`queryTool` / `readTool` / `linksTool` 等工具注册开关属于基础能力，补齐要靠 YAML。GUI 上摆太多开关，只会制造「关了也能用」的错觉。
+这是有意的：日志设置页的开关与两个人设选择已经是日常会调的部分；`queryTool` / `readTool` 等工具注册开关属于基础能力，补齐要靠 YAML。GUI 上摆太多开关，只会制造「关了也能用」的错觉。
 
 ### 设置页：单入口 + 页内 tab
 
@@ -505,7 +451,7 @@ export function readFlag(config, field, fallback = true) {
 - `POST /annals/api/entry`（JSON `{ action, session, ... }`）：`create` 走 `writeLogEntry`（允许历史缺文件日期与多行正文），`update` / `delete` 走 `authoring.js`；删除当天唯一一条时还需 `deleteWholeDay: true`。路由不接受客户端传 cwd，仍按 session 解析工作区；`editAvailable` 为假时返回 409。
 - `GET /annals/api/memos?session=` 返回 `{ entries }`（倒序），`POST /annals/api/memos`（JSON `{ action: create|update|delete, session, text|time, text }`）走 `core/memo.js`。它固定读写工作区的 `日志\备忘录.md`，只认能解析到工作区的 session，不接受 cwd 参数；`memoAvailable` 为假时 GET/POST 都返回 409 且不碰文件；文件不存在时 GET 返回空列表且不创建。文件格式：`# 备忘录` 标题、每条 `## YYYY-MM-DD HH:mm:ss` + 空行 + 正文，条目间空行，CRLF。同秒撞时间用 `nextMemoTime` 递增。内容长度上限 20000 字符；body 里出现 `## YYYY-MM-DD HH:mm:ss` 形状的行会被拒绝写入，以免破坏文件分隔。备忘录不注册工具、不注入提示、不进日志解析/索引/检索/概览，也不受 `enabled` 总开关之外的任何 AI 侧能力影响；与 `enabled` 互不株连。
 
-界面新建只在所选日期末尾追加，不中插；新建与编辑都要选至少一个 `type`（发现/决策/避坑/交付，可多选）。更新/删除只支持 v3 条目，只能改**标题、正文、子项、项目键、事件类型（`type`）**；写入时刻、档位、ref/supersedes 归系统；**id 在创建时一次性分配，编辑/删除永不改**。`updateDayText` / `deleteDayText` 重建当天文本时保留其余条目的编号、缩进、id 原样（删除不补号、不重编号）。`updateLogEntry` / `deleteLogEntry` 开头先刷新系统资产（避免旧版 0.11.0 生成器把 id 重算回公式值）；删除前把该日水位抬到 `max(现有最大号, 被删号)+1` 并落盘，再删正文；生成器只清理头部指向已删条目的 `ref` / `supersedes`，不再重算 id 或改正文。正文中手写的「第 N 条」不动，旧引用保留原文并在 `links.js` 中标失效。普通条目不弹确认框。**删除当天最后一条**会连续确认两次，确认后 `deleteLogEntry` 以 `deleteWholeDay: true` 调 `ctx.fs.deleteFile` 移除整份当天日志文件（不会留下空文件）；水位不回退；生成器非 0 时把原文写回；成功后走 `commitLogChanges`，可撤销历史在日志仓 git 里。
+界面新建只在所选日期末尾追加，不中插；新建与编辑都要选至少一个 `type`（发现/决策/避坑/交付，可多选）。更新/删除只支持 v3 条目，只能改**标题、正文、子项、项目键、事件类型（`type`）**；写入时刻、档位、ref/supersedes 归系统；**id 在创建时一次性分配，编辑/删除永不改**。`updateDayText` / `deleteDayText` 重建当天文本时保留其余条目的编号、缩进、id 原样（删除不补号、不重编号）。`updateLogEntry` / `deleteLogEntry` 开头先刷新系统资产（避免旧版 0.11.0 生成器把 id 重算回公式值）；删除前把该日水位抬到 `max(现有最大号, 被删号)+1` 并落盘，再删正文；生成器只清理头部指向已删条目的 `ref` / `supersedes`，不再重算 id 或改正文。正文中手写的「第 N 条」不动，旧引用保留原文、不做失效标记。普通条目不弹确认框。**删除当天最后一条**会连续确认两次，确认后 `deleteLogEntry` 以 `deleteWholeDay: true` 调 `ctx.fs.deleteFile` 移除整份当天日志文件（不会留下空文件）；水位不回退；生成器非 0 时把原文写回；成功后走 `commitLogChanges`，可撤销历史在日志仓 git 里。
 
 会话归属：新条目的 `[session=]` 由 `impl.js` 的 `rootSessionIdOf` 生成；它沿 `header.origin === 'subagent'` 的 `parentSession` 追到根会话。子代理写日志时记在根会话名下；升级前的旧条目没有该字段，界面显示为未归属，只在「全部」里出现。
 
@@ -532,7 +478,6 @@ export function readFlag(config, field, fallback = true) {
 |---|---|
 | `test/offline.mjs` | 插件本体（分节见下） |
 | `test/build-index.test.mjs` | 生成器端到端（真实临时目录 + 真实子进程） |
-| `test/links.test.mjs` | 双向链接（纯函数 + 临时工作区夹具） |
 | `test/version.test.mjs` | 版本号一致性与打包清单（见下） |
 | `test/e2e-sandbox.test.mjs` | 包装 `e2e-sandbox.mjs`：真实磁盘初始化全流程 |
 | `test/docs.test.mjs` | 文档一致性：工具数、字段数、交叉引用锚点、证据口径、提醒文案约定、提交范围与资产备份承诺 |
@@ -621,12 +566,11 @@ export const BLANK_OK = new Set(['date→entry', 'entry→body', 'body→item', 
 - 正文：`日志\YYYY-MM\YYYY-MM-DD.md`（按月子目录）；解析与索引双读扁平 `日志\YYYY-MM-DD.md` 与按月两种。
 - 写入侧（`annals_write`/`annals_init`）一律写按月布局（**严写**）；仅当同一日期的旧扁平文件已存在时沿用该文件，避免同一天拆成两份。读取/检索侧继续双读扁平与按月（**宽查**）。
 - 系统件：`日志\_生成器\build-index.mjs`、`日志\_生成器\log-parse.mjs`；导航件 `日志\_日志索引.md`、`日志\_项目词表.md` 留在日志目录根。生成器自识别：SELF_DIR 名为 `_生成器` 且父目录为 `日志` 时 LOG_DIR 取其父。
-- 版本戳 `日志\.annals-version.json`（存在即 v2）。`isV2Workspace/logFileRel/logFileAbs/generatorRelF/generatorRelB`（`lib/core/paths.js`）据此切换读写；`loadLogs`（lib/query.js）递归双读；`asLogPath`（lib/links.js）接受扁平与按月两种日志路径。
+- 版本戳 `日志\.annals-version.json`（存在即 v2）。`isV2Workspace/logFileRel/logFileAbs/generatorRelF/generatorRelB`（`lib/core/paths.js`）据此切换读写；`loadLogs`（lib/query.js）递归双读，兼容扁平与按月两种日志路径。
 - 迁移：`scripts/migrate-layout.js`（planMigration 只读 / applyMigration 事务回滚）+ `scripts/annals-migrate.mjs`（默认 dry-run，`--apply` 落盘；路径变长致档位超限时最小档位调和，其余 FAIL 整体回滚）。
 - v2→v3 条目迁移（2026-12 结构层收尾）：`scripts/migrate-v2-to-v3.mjs`，零依赖、正则内冻、默认 dry-run、默认不备份（`--backup` 才备份；git 仓靠 git 撤销）、幂等。把 v2 条目改成 `[fmt=v3]`+标题独立行+去「正文：」前缀，按 v3 口径重算档位（只降不升）。runtime 仍双读，本脚本是「想彻底收敛到 v3」的可选工具，不跑也照常读 v2。
 - 0.8.1→0.9.0 一键：`scripts/upgrade-0.9.mjs` 顺序调 `scripts/migrate-layout.js`（布局）再 spawn `scripts/migrate-v2-to-v3.mjs`（条目），默认 dry-run、`--apply` 落盘，两段各自幂等。`package.json` 的 `files` 已含 `scripts`，迁移脚本随包发布，`pnpm migrate:0.9` 即可。
 - 字段：`[id=]` 创建时一次性随机分配的稳定标识（64 位 CSPRNG → 16 位小写十六进制；存量 6–16 位合法 id 全部冻结；旧条目可缺省），位置固定在编号之后、`[time=]` 之前（`N. [id=…] [time=…][tier=…][project=…][fmt=v3][type=…][session=…]`；v3 的 `**标题**` 另起下一行，v2 存量标题与字段同行）。生成器绝不重算 id、不连坐改引用；非法形状 W06 只 WARN、重复 id W14 只 WARN 且两条都原样保留。方括号字段注册表 `{time,tier,project,id,fmt,session,type}` + 多值键 `{type,ref,supersedes}`（同名聚合为列表），未知字段 WARN 不再静默。`session` 只写根会话 id，旧条目缺省为空；界面「本会话」按它筛选。`type` 取 `发现`/`决策`/`避坑`/`交付`（可多选，重复方括号 `[type=发现][type=决策]`，定义见 `assets/annals.md` §1）；`annals_write` 工具层必填、界面新建必填，`build-index` 只校验写了 `type` 的条目（非法值 E45），缺 `type` 的老条目放行。
 - v3 条目（2026-12 结构层改造，新建默认）：条目行带 `[fmt=v3]`，标题独立成行（条目行与 `**标题**` 之间空一行），其后到下一个条目之间是自由 Markdown 正文 —— 不要求 `正文：` 前缀、不校验子项缩进/空行位置/行种类。存量 v2（有 `正文：`）仍严格校验；两套按条目是否带 `[fmt=v3]` 自动识别、双读，`chars` 同口径。实现点：build-index 的 v3 分支、log-parse `parseLog` 的 v3 兜底、`query.loadLogs` 的 v3 body。
-- ref/supersedes 关系消费（2026-12-09）：`log-parse.parseLog`/`query.loadLogs`/build-index 均用 `collectFields` 收进 entry 的 `ref[]`/`supersedes[]`；`lib/links.js` 的 `indexLinks` 生成 `relations`（id 型解析到本库条目、路径型保留原样），`findInLinks` 按目标条目 id 汇入入链，`renderOut`/`renderIn` 展示【关系】；build-index 索引条目行尾加 `↪n`/`⟲n`。头部路径引用在默认修复校验前解析为目标**已存** id（目标无 id 保留路径）；全库解析无错误且默认语义修复时，自动清理头部指向已删条目的 `ref`/`supersedes`（`--no-fix` / `--no-fix-semantic` / `--explain` 只发 W13 不写）。W14 报重复 id、不自动修。
-- 条号与水位（2026-12-31）：删除后不补号、不重编号，`日志\.annals-seq.json` 记录 `{version:1, days:{'YYYY-MM-DD':{next:N}}}`，只增不减；`writeLogEntry` 取 `max(水位.next, 现有最后号+1)`，删除前必须先把水位抬到被删号之后，生成器默认修复成功时同步。它是号码水位，不是墓碑，不存删掉的条目内容，也不参与任何链接解析。
-- 正文失效引用（2026-12-31）：`links.js` 的 `indexLinks` 按当前 `(日期, 条号)` 给日志条目的正文链接标 `dangling`（整文件只在日期无条目时失效、范围需区间内还有任一条）；失效链接保留原文并展示，但不计入有效出链/入链；`annals_links` 查已删条号时返回「目标不存在」并列出 `findStaleRefs`；普通文件引用不判当前是否存在。
+- ref/supersedes 关系消费（2026-12-09）：`log-parse.parseLog`/`query.loadLogs`/build-index 均用 `collectFields` 收进 entry 的 `ref[]`/`supersedes[]`；`annals_query` 的渲染按 hex id 折叠出 `引用`/`被引用`/`被取代` 关系，`annals_read` 按 id 展开完整条目并显示全部关系；build-index 索引条目行尾加 `↪n`/`⟲n`。头部路径引用在默认修复校验前解析为目标**已存** id（目标无 id 保留路径）；全库解析无错误且默认语义修复时，自动清理头部指向已删条目的 `ref`/`supersedes`（`--no-fix` / `--no-fix-semantic` / `--explain` 只发 W13 不写）。W14 报重复 id、不自动修。
+- 条号与水位（2026-12-31）：删除后不补号、不重编号，`日志\.annals-seq.json` 记录 `{version:1, days:{'YYYY-MM-DD':{next:N}}}`，只增不减；`writeLogEntry` 取 `max(水位.next, 现有最后号+1)`，删除前必须先把水位抬到被删号之后，生成器默认修复成功时同步。它是号码水位，不是墓碑，不存删掉的条目内容，也不参与任何引用解析。

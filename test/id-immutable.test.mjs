@@ -10,8 +10,6 @@ import { fileURLToPath } from 'node:url';
 import { allocateId } from '../lib/core/ids.js';
 import { parseLog } from '../assets/log-parse.mjs';
 import { deleteDayText, updateDayText } from '../lib/core/authoring.js';
-import { indexLinks, indexWorkspaceFiles, findInLinks, findStaleRefs, renderOut, renderOutFile } from '../lib/links.js';
-import { registerLinksTool } from '../lib/tools/links.js';
 import { planMigration, applyMigration } from '../scripts/migrate-layout.js';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
@@ -162,33 +160,6 @@ test('删除/编辑纯函数：不重编号、不动 id、不补空洞；生成�
   }
 });
 
-test('links：正文指向已删条号的引用标失效、不挤出链/入链，并列出失效引用', () => {
-  const root = mkdtempSync(join(tmpdir(), 'annals-id-links-'));
-  try {
-    const dir = join(root, '日志', '2026-12');
-    mkdirSync(dir, { recursive: true });
-    const file = join(dir, `${DATE}.md`);
-    const bodyA = '旧引用：`日志\\2026-12\\2026-12-12.md` 第 2 条。';
-    const body = [`# ${DATE}`, '', entry(1, 'aaaaaaaa', '甲', '', bodyA), ''].join('\n');
-    writeFileSync(file, body, 'utf8');
-
-    const idx = indexLinks(join(root, '日志'), indexWorkspaceFiles(root));
-    const item = idx.items.find((i) => i.num === 1);
-    assert.equal(item.links.length, 1);
-    assert.equal(item.links[0].dangling, true, '指向不存在的第 2 条应标失效');
-    const target = { kind: 'log', logPath: '日志\\2026-12\\2026-12-12.md', date: DATE, entry: 2 };
-    assert.equal(findInLinks(idx.items, target).length, 0, '失效引用不算有效入链');
-    const stale = findStaleRefs(idx.items, DATE, 2);
-    assert.equal(stale.length, 1, '仍能列出指向已删第 2 条的失效引用');
-    assert.match(renderOut(item), /没有有效的文件引用/);
-    assert.match(renderOut(item), /失效/);
-    assert.match(renderOut(item), /未计入|失效引用/);
-    assert.match(renderOutFile(idx.items), /未计入/);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
 test('迁移：保留已有合法 id、缺 id 补 16 位随机、建水位；第二次为 no-op', () => {
   const root = mkdtempSync(join(tmpdir(), 'annals-id-mig-'));
   try {
@@ -228,34 +199,6 @@ test('迁移：保留已有合法 id、缺 id 补 16 位随机、建水位；第
     const r2 = applyMigration(root, { commit: false });
     assert.equal(r2.ok, true);
     assert.equal(r2.noop, true);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test('annals_links：查已删条号返回「目标不存在」，并列出正文失效引用', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'annals-links-deleted-'));
-  try {
-    const dir = join(root, '日志', '2026-12');
-    mkdirSync(dir, { recursive: true });
-    const body = '另见 `日志\\2026-12\\2026-12-12.md` 第 2 条。';
-    writeFileSync(join(dir, `${DATE}.md`), `# ${DATE}\n\n${entry(1, 'aaaaaaaa', '甲', '', body)}\n`, 'utf8');
-
-    let tool;
-    const ctx = {
-      effect(fn) { fn(); },
-      tools: { register(t) { tool = t; } },
-      workingDirectory: { get: () => root },
-    };
-    registerLinksTool(ctx, { enabled: true, wantLinksTool: true });
-    const out = await tool.execute(
-      { target: `日志\\2026-12\\${DATE}.md 第 2 条`, direction: 'both' },
-      { agent: { session: {} } },
-    );
-    assert.match(out, /【目标不存在】/);
-    assert.match(out, /可能已删除；删除后不补号/);
-    assert.match(out, /正文中仍有 1 处失效引用/);
-    assert.match(out, /第 1 条「甲」第 \d+ 行/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

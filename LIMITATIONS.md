@@ -64,7 +64,7 @@
 
 ### 7. 会话级暂停：不改工具表，只挡写入与提醒
 
-用户点会话标题栏的小本子图标即暂停当前 session。忽略清单和会话暂停表合并在 `日志\annals.json`（version 2）：`{ "version": 2, "ignoreDirs": [...], "muted": { "<sessionId>": "<ISO 时间>" } }`；启用状态仍在 `日志\log-system.json`。两边的写入都保留另一半字段。`evaluateReminder` 开头读 `isSessionMuted`，命中就 return；`annals_write.execute` 在 `writeLogEntry` 前拒绝且不落盘；`annals_query` / `annals_links` / `annals_init` 不受影响。按 session id 隔离：另一个会话、重开 DSH 后同一 session 都按自己的键判断；子代理有自己的 session，不继承父会话静音。
+用户点会话标题栏的小本子图标即暂停当前 session。忽略清单和会话暂停表合并在 `日志\annals.json`（version 2）：`{ "version": 2, "ignoreDirs": [...], "muted": { "<sessionId>": "<ISO 时间>" } }`；启用状态仍在 `日志\log-system.json`。两边的写入都保留另一半字段。`evaluateReminder` 开头读 `isSessionMuted`，命中就 return；`annals_write.execute` 在 `writeLogEntry` 前拒绝且不落盘；`annals_query` / `annals_read` / `annals_init` 不受影响。按 session id 隔离：另一个会话、重开 DSH 后同一 session 都按自己的键判断；子代理有自己的 session，不继承父会话静音。
 
 **为什么不从工具表里删掉 `annals_write`**：工具 schema 是请求前缀的一部分，某个会话突然少一个工具会让前缀缓存从该位置失效。所以按钮只改持久状态和界面，工具数、描述、系统提示都不动。代价是模型仍可能看到 `annals_write` 并调用它；此时它拿到明确错误而不是成功。
 
@@ -184,5 +184,3 @@ loaded skill "annals" source must be a string
 每次增/改/删后尝试 git 提交：独立日志仓（`日志\.git`）里只 `git add -- 备忘录.md` 并 `git commit -- 备忘录.md`，不会带上日志仓里其它未提交改动；主仓模式只提交 `日志/备忘录.md`。没有 git、没有提交身份或 commit 失败时，内容已经落盘，接口返回 `commit.ok:false` 和错误文本，不回滚——与 `annals_write` 的「生成器失败才回滚」不同，备忘录没有生成器校验这一层，git 只是尽力记一笔。文件里同时有多条备忘时，只有改到的那一次提交会随当前文件内容一起提交。
 
 ---
-
-> 出链的两处已知代价（截断带空格路径、不校验失效）**只在 [README.md 的「已知边界」](README.md#已知边界) 里写一次**，这里不重复 —— 它们是使用者会撞上的现象，不是要改代码才会遇到的内部问题。

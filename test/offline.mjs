@@ -380,7 +380,7 @@ test('Config：导出 Standard Schema，validate 填充默认值', () => {
   assert.deepEqual(
     Object.keys(Config.dict).sort(),
     [
-      'disabledPresets', 'enabled', 'envReminder', 'initTool', 'linksTool', 'memo',
+      'disabledPresets', 'enabled', 'envReminder', 'initTool', 'memo',
       'nudge', 'persona', 'personaCustoms', 'personaPreset', 'queryTool', 'readTool', 'reminder', 'section',
       'skill', 'skipSubagents', 'writeTool',
     ],
@@ -616,7 +616,7 @@ test('apply 注册技能、规矩、工具', (t) => {
   assert.match(ctx.registered.sections[0].text, /简单记/, '注入段缺「用户说简单记→A」这半句');
   assert.match(ctx.registered.sections[0].text, /详细记/, '注入段缺「用户说详细记→C」这半句');
 
-  assert.equal(ctx.registered.tools.length, 6);
+  assert.equal(ctx.registered.tools.length, 5);
   // annals_keys_apply 工具已删除（回填改走 scripts/apply-project-keys.mjs），不再注册
   assert.equal(ctx.registered.tools.find((x) => x.name === 'annals_keys_apply'), undefined, 'annals_keys_apply 已删除');
   const tool = ctx.registered.tools.find((x) => x.name === 'annals_init');
@@ -647,13 +647,6 @@ test('apply 注册技能、规矩、工具', (t) => {
   assert.equal(typeof read.output.render, 'function');
   assert.deepEqual(read.output.render(null, 'x'), [{ type: 'text', text: 'x' }]);
 
-  const links = ctx.registered.tools.find((x) => x.name === 'annals_links');
-  assert.ok(links, '没有注册 annals_links —— 双向链接是这一步的全部目的');
-  assert.equal(links.parameters.type, 'object');
-  assert.deepEqual(links.parameters.required, ['target']);
-  assert.deepEqual(links.parameters.properties.direction.enum, ['both', 'in', 'out']);
-  assert.equal(links.output.schema.type, 'string');
-  assert.equal(typeof links.output.render, 'function');
   const ignore = ctx.registered.tools.find((x) => x.name === 'annals_ignore');
   assert.ok(ignore, '没有注册 annals_ignore —— 忽略目录是这一步的全部目的');
   assert.equal(ignore.parameters.type, 'object');
@@ -717,7 +710,7 @@ test('apply 配置开关能关掉每一项', (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root);
-  apply(ctx, { skill: false, section: false, initTool: false, queryTool: false, readTool: false, linksTool: false, writeTool: false, reminder: false });
+  apply(ctx, { skill: false, section: false, initTool: false, queryTool: false, readTool: false, writeTool: false, reminder: false });
   assert.equal(ctx.registered.skills.length, 0);
   assert.equal(ctx.registered.sections.length, 0);
   assert.deepEqual(ctx.registered.tools.map((t) => t.name), ['annals_ignore'], '忽略目录工具是常开的基础功能');

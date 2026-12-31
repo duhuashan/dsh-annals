@@ -111,7 +111,7 @@ window.__ModuleLoader__.load({
     /** 从界面隐藏、但仍可在配置文件中修改的字段（默认全为 true）。 */
     const HIDDEN_FIELDS = [
       'skill', 'section', 'reminder', 'initTool', 'skipSubagents',
-      'envReminder', 'queryTool', 'linksTool',
+      'envReminder', 'queryTool',
     ];
 
     /** `ctx.remote.settings`，apply 时注入；组件通过它读写。 */

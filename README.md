@@ -102,7 +102,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 
 ### v3 日志条目（自由正文 + 多值键）
 
-新建条目（`annals_write` 或界面新建）带 `[fmt=v3]`：标题独立成行（条目行下空一行写 `**标题**`），其后到下一个条目之间是自由 Markdown 正文，不再要求 `正文：` 前缀、不再校验子项缩进与空行位置。存量条目（有 `正文：`）继续按原严格格式校验；解析按条目是否带 `[fmt=v3]` 自动识别、双读，`chars`/档位口径一致。新增多值方括号键 `type / ref / supersedes`（同名聚合为列表）：`type` 取 `发现`/`决策`/`避坑`/`交付`，可多选，写 `[type=发现][type=决策]`；`annals_write` 工具层必填，界面新建/编辑也必填；`build-index` 对非法值报 E45，缺 `type` 的老条目放行（四类定义见 `assets/annals.md` §1）。新建条目还会带 `[session=<根会话 id>]`：子代理沿 `parentSession` 归到根会话；旧条目没有该字段，界面里归为「未归属」。`annals_links` 已消费 ref/supersedes：出链显示【关系】，按 id 汇入入链；索引行尾 `↪n`/`⟲n` 标引用/取代数。头部悬空 ref/supersedes 默认由生成器清理；正文里的失效日志引用保留原文并在 `annals_links` 中标失效、不计有效出链/入链，`--no-fix` 只 WARN。
+新建条目（`annals_write` 或界面新建）带 `[fmt=v3]`：标题独立成行（条目行下空一行写 `**标题**`），其后到下一个条目之间是自由 Markdown 正文，不再要求 `正文：` 前缀、不再校验子项缩进与空行位置。存量条目（有 `正文：`）继续按原严格格式校验；解析按条目是否带 `[fmt=v3]` 自动识别、双读，`chars`/档位口径一致。新增多值方括号键 `type / ref / supersedes`（同名聚合为列表）：`type` 取 `发现`/`决策`/`避坑`/`交付`，可多选，写 `[type=发现][type=决策]`；`annals_write` 工具层必填，界面新建/编辑也必填；`build-index` 对非法值报 E45，缺 `type` 的老条目放行（四类定义见 `assets/annals.md` §1）。新建条目还会带 `[session=<根会话 id>]`：子代理沿 `parentSession` 归到根会话；旧条目没有该字段，界面里归为「未归属」。`annals_query` 命中时把 `ref`/`supersedes` 关系折叠进结果（引用/被引用/被取代），`annals_read` 按 id 展开完整条目与关系；索引行尾 `↪n`/`⟲n` 标引用/取代数。头部悬空 `ref`/`supersedes` 默认由生成器清理；正文里的旧引用保留原文，`--no-fix` 只 WARN。
 
 
 ### 干活的时候：事实提醒与自查提醒
@@ -153,7 +153,6 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 | 「这个不用记」/「别碰日志」 | 不再由插件自动静音；仍照规则评估，由模型按技能决定不写并说明 |
 | 点会话标题栏的日志小图标 | 暂停或恢复**这个会话**写日志；不影响其他会话 |
 | 「以前那个 X 是怎么弄的？」 | 触发 `annals_query`，按内容捞历史 |
-| 「这个文件以前哪些条目碰过？」 | 触发 `annals_links`，按关系反查 |
 
 记不记由模型判断。普通轮次由变化事实宽触发提醒，模型先凭本轮已有上下文判断；该写时才加载 `annals` 技能，按里面 §1 的总判据和四类事件表来定，拿不准会问你一句，日常小事不问也不写。提醒不要求它为了「弄清楚要不要记」再调工具调查。
 
@@ -170,14 +169,13 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 | `annals_init` | 一次初始化整个日志系统 | 首次启用；或反悔后重新启用 |
 | `annals_query` | 按内容找：忘了一件事在哪，用关键词捞 | 动手做一件「感觉做过」的事之前 |
 | `annals_read` | 按 id 批量读完整条目：正文、子项、代码块与引用/被引用/被取代关系（一次最多 20 个 id） | `annals_query` 命中后想展开某几条时 |
-| `annals_links` | 按关系找：知道是哪一条，看它引了谁、谁引了它 | 改文件前想知道以前哪些条目碰过它 |
 | `annals_ignore` | 把一个目录加进工作区忽略清单（只过滤官方文件变化，不是免提醒开关） | 某个目录的官方文件变化总在提醒里出现时 |
 | 会话级开关 | 会话标题栏的小图标，按 session 暂停写日志与提醒；持久化在工作区 | 某个会话临时不想记日志，又不想改全局设置时 |
 | `annals_write` | 按固定骨架写一条日志：自动取时间、按水位取号（删除不补号、号不复用）与档位、转 CRLF、跑生成器校验、失败回滚 | 模型判断「该记」之后，想少出错地落盘时 |
 | 日志视图 | 会话里的 annals 页：日志 / 检索 / 概览三页签（设置里开「备忘录」后多一个「备忘录」页签）；日志和检索可切「本会话 / 全部」 | 翻日志、找全文、看全库统计 |
-| 界面新建 / 编辑 / 删除 | 在日志视图里追加、修改（标题 / 正文 / 子项 / 项目键）或删除 v3 条目；删当天唯一一条会移除整份当天文件（需二次确认），其余删除后不补号、id 不变，头部悬空引用自动清理、正文旧引用标失效 | 改错字、补一条、删掉作废条目 |
+| 界面新建 / 编辑 / 删除 | 在日志视图里追加、修改（标题 / 正文 / 子项 / 项目键）或删除 v3 条目；删当天唯一一条会移除整份当天文件（需二次确认），其余删除后不补号、id 不变，头部悬空引用自动清理、正文旧引用保留原文 | 改错字、补一条、删掉作废条目 |
 
-`annals_query` 和 `annals_links` 分工不同。前者是「记得做过、忘了在哪」，后者是「知道是哪条、想看它牵到谁」。`annals_read` 用来把 `annals_query` 命中的 id 展开成完整条目。
+`annals_query` 和 `annals_read` 分工不同。前者是「记得做过、忘了在哪」，后者是拿到 id 后展开完整正文与关系；关系（引用/被引用/被取代）已折叠在 `annals_query` 的结果里。
 
 ## 日志视图：日志、检索、概览、备忘录
 
@@ -188,7 +186,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 - **概览**：全库条数与字数、最近 7 天、每日趋势、长度分布（正文 / 含 Markdown 两口径），以及「否定面 / 实测 / 判据 / 根因 / 更正」等标记统计。
 - **备忘录**：记「此刻灵光一闪想到的东西」，不承诺提醒、不强制整理。一条备忘 = 自动取的本地时间 `YYYY-MM-DD HH:mm:ss` + 一段自由文本（没有标题/标签/项目/会话字段），按时间倒序平铺。顶部是输入框：`Ctrl/Cmd+Enter` 保存，`Enter` 换行；保存后清空草稿并置顶。每条支持原地编辑（时间不变）和二次确认后原地删除。备忘录不注入系统提示、不给 AI 工具、不进检索/概览/日志索引，也不会提醒你「该把哪条转为日志」。数据固定在工作区 `日志\备忘录.md`（不带下划线前缀，避免被当成生成物）；每次写入/编辑/删除后尝试 git 提交（信息 `docs: 备忘录 新增|修改|删除 <时间>`），独立日志仓只提交它自己，主仓模式提交 `日志/备忘录.md`，提交失败不回滚已落盘内容。关闭开关后页签隐藏、`/annals/api/memos` 读写返回 409，已有 `日志\备忘录.md` 原样保留，重新打开后内容照旧；与 annals 总开关互不株连。
 
-界面上新建 / 编辑只改**标题、正文、子项、项目键、事件类型（`type`）**；新建与编辑都要选至少一个类型（发现/决策/避坑/交付，可多选）。写入时刻、档位、ref / supersedes 由系统管理；**id 在创建时一次性随机分配（16 位小写十六进制），之后永不变化**，编辑不会改它。新建只追加在当天末尾，不往旧条目中间插。删除后当天后续条目**不补号、不重编号**，条号空洞永不复用（水位在 `日志\.annals-seq.json`）；头部里指向已删条目的 `ref` / `supersedes` 默认由生成器清理，正文里的旧引用保留原文、在 `annals_links` 中标失效但不计有效出链/入链；正文里手写的「第 N 条」永远不改。**如果删的是当天最后一条，会连续确认两次；确认后移除当天整份日志文件，而不是留下空文件**（历史仍可从日志仓的 git 里追回）。每次写入后都跑生成器校验，失败回滚；成功后按日志仓规则提交。
+界面上新建 / 编辑只改**标题、正文、子项、项目键、事件类型（`type`）**；新建与编辑都要选至少一个类型（发现/决策/避坑/交付，可多选）。写入时刻、档位、ref / supersedes 由系统管理；**id 在创建时一次性随机分配（16 位小写十六进制），之后永不变化**，编辑不会改它。新建只追加在当天末尾，不往旧条目中间插。删除后当天后续条目**不补号、不重编号**，条号空洞永不复用（水位在 `日志\.annals-seq.json`）；头部里指向已删条目的 `ref` / `supersedes` 默认由生成器清理，正文里的旧引用保留原文、不做有效性标注；正文里手写的「第 N 条」永远不改。**如果删的是当天最后一条，会连续确认两次；确认后移除当天整份日志文件，而不是留下空文件**（历史仍可从日志仓的 git 里追回）。每次写入后都跑生成器校验，失败回滚；成功后按日志仓规则提交。
 
 ### 项目键回填（一次性流程）
 
@@ -221,7 +219,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 
 ### 暂停某个会话的日志
 
-会话标题栏右侧有一个小本子图标，点一下暂停当前会话写日志，再点恢复。开关是按 session 记的，和忽略清单合并在工作区 `日志\annals.json` 的 `muted` 字段里，重开 DSH 或换会话都保持；别的会话不受影响，`annals_query` / `annals_links` / `annals_init` 也不关门。
+会话标题栏右侧有一个小本子图标，点一下暂停当前会话写日志，再点恢复。开关是按 session 记的，和忽略清单合并在工作区 `日志\annals.json` 的 `muted` 字段里，重开 DSH 或换会话都保持；别的会话不受影响，`annals_query` / `annals_read` / `annals_init` 也不关门。
 
 暂停后，这个会话的文件、环境与自查提醒都不发；模型如果仍调用 `annals_write`，会收到明确拒绝且不落盘。为了让 prompt 缓存不抖动，工具表和系统提示不随开关改动；按钮在插件总开关/`writeTool` 关闭或拿不到工作区时隐藏。卸载插件会清掉监听和按钮，但这条持久化记录留着，重新装回后沿用；要清空暂停记录，删掉 `日志\annals.json` 里的 `muted` 字段（忽略清单会保留，但请避免同时删掉整个文件）。
 
@@ -235,7 +233,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 
 > 插件页卡片（「插件」→ dsh-annals）不渲染配置表单。这是 DSH 的既有行为：插件页只显示包信息与运行状态，配置表单由功能包自己注册设置页。
 
-### 十七个字段，六个在 GUI 里
+### 十六个字段，六个在 GUI 里
 
 | 字段 | 默认 | 含义 | GUI |
 |---|---|---|---|
@@ -254,7 +252,6 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 | `disabledPresets` | `[]` | 在这些 preset 的会话里不启用本插件（不提醒/不注入）；按 preset id 前缀匹配，含 `*` 时按 glob，具体预设名在 `cordis.patch.yml` 里配 | ❌ 只能改 YAML |
 | `queryTool` | `true` | 注册 `annals_query` 工具 | ❌ 只能改 YAML |
 | `readTool` | `true` | 注册 `annals_read` 工具（按 id 批量读取完整条目与关系） | ❌ 只能改 YAML |
-| `linksTool` | `true` | 注册 `annals_links` 工具 | ❌ 只能改 YAML |
 | `writeTool` | `true` | 注册 `annals_write` 工具（写一条、算档位、跑生成器校验、失败回滚并提交；独立日志仓提交仓内全部改动，主仓只提交当天文件；`commit:false` 可关） | ❌ 只能改 YAML |
 
 ### 人设页
@@ -273,7 +270,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 
 改 YAML 后需要重启 DSH。
 
-> **实现细节（改代码才会撞上）**：十七个字段在 schema 里都带 `.volatile()`。`dsh-settings` 的表单投影只收 volatile 字段，普通字段不会出现在 `settings.describe()` 里。代价是 Loader 校验后的配置值不再是 boolean/string，而是 cosmokit 的运行时引用对象；插件内部统一用 `readFlag(config, '字段')`、`readString(config, '字段')` 或 `readArray(config, '字段')` 解包，不能直接读 `config.字段`。
+> **实现细节（改代码才会撞上）**：十六个字段在 schema 里都带 `.volatile()`。`dsh-settings` 的表单投影只收 volatile 字段，普通字段不会出现在 `settings.describe()` 里。代价是 Loader 校验后的配置值不再是 boolean/string，而是 cosmokit 的运行时引用对象；插件内部统一用 `readFlag(config, '字段')`、`readString(config, '字段')` 或 `readArray(config, '字段')` 解包，不能直接读 `config.字段`。
 
 ## 从 0.8.1 升级到 0.9.0（一键）
 
@@ -324,7 +321,6 @@ pnpm test    # 一条命令跑完全部用例
 ```powershell
 node --test test/offline.mjs            # 插件本体
 node --test test/build-index.test.mjs   # 索引生成器
-node --test test/links.test.mjs         # 双向链接
 node --test test/version.test.mjs       # 版本号与打包清单一致性
 node --test test/e2e-sandbox.test.mjs   # 真实磁盘端到端
 node --test test/docs.test.mjs          # 文档一致性（计数/锚点/口径）
@@ -346,13 +342,11 @@ node --test test/docs.test.mjs          # 文档一致性（计数/锚点/口径
 - **提醒不进 GUI 对话流**。它走 `agent.steer()`，不会变成对话气泡。想确认提醒发生过，看会话记录里 `source.kind === "annals"` 的消息，或从下一轮行为反推。
 - **日志目录名固定为 `日志`（v0.9 起正文按月放 `日志\YYYY-MM\YYYY-MM-DD.md`，系统件在 `日志\_生成器\`）**。插件按 `日志\_生成器\build-index.mjs`、`日志\YYYY-MM\YYYY-MM-DD.md`（及版本戳 `日志\.annals-version.json`）定位，改成 `logs` 会被判「未启用」，得重新初始化。
 - **拒绝只停主动询问，不锁死**。拒绝后插件完全静默；反悔时 `annals_init(enabled=true)` 照常初始化。
-- **`annals_links` 会截断带空格的 Windows 路径**。`` `D:\Program Files\DSH\DSH.exe` `` 被解析成 `Files\DSH\DSH.exe`。反引号里的路径没有引号可配对，按空格取「最后一个带扩展名的片段」时会把前面的目录丢掉。要精确引用，别让路径带空格。
-- **`annals_links` 对日志条目的引用判断有效性**。条目已删或条号不存在时，正文里指向它的引用仍保留原文并列出，但标为失效、不算有效出链/入链；普通文件引用仍按历史快照保留，不检查文件当前是否存在。头部 `ref` / `supersedes` 指向已删条目时默认由生成器清理，`--no-fix` / `--no-fix-semantic` / `--explain` 只警告不改。
-- **裸名不猜，上限 8 条**。入链查一个全库重名的文件（如 `说明.md`），只在没有正经命中时逐条列「指向不明」的疑似条目，最多 8 条；有正经命中只报总数。
+- **正文旧引用不做有效性判断**。头部 `ref` / `supersedes` 指向已删条目时默认由生成器清理，`--no-fix` / `--no-fix-semantic` / `--explain` 只警告不改；正文里的旧引用保留原文，不检查目标是否存在。
 
 ## 延伸阅读
 
-- [ARCHITECTURE.md](ARCHITECTURE.md)：宿主契约、状态机、事实提醒与自查提醒引擎、检索算法、双向链接的取舍。
+- [ARCHITECTURE.md](ARCHITECTURE.md)：宿主契约、状态机、事实提醒与自查提醒引擎、检索算法与读取工具的取舍。
 - [LIMITATIONS.md](LIMITATIONS.md)：每一处「为什么不那么做」，16 条内部实现的推演与实测记录。
 
 ## 许可证
