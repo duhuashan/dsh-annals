@@ -67,7 +67,7 @@ export const inject = ['skills', 'systemPrompt', 'tools', 'fs', 'shell', 'workin
 | 服务 / 钩子 | 用途 | 关键约束 |
 |---|---|---|
 | `ctx.skills.register()` | 注册 `annals` 技能 | **必须带 `source`**，否则加载时抛 `loaded skill "annals" source must be a string` |
-| `ctx.systemPrompt.section()` | 注入常驻规矩，`order: 150`；`persona: true` 时按 `personaPreset` 选标准/精简/自定义文本，另注入人设 section，`order: 100` | 不依赖技能加载；每轮都在系统提示里 |
+| `ctx.systemPrompt.section()` | 常驻规矩 `annals`（order 150，文本由 `buildSectionText({ writeTool })` 生成）；`persona: true` 时另注入 `annals-persona`（order 100）；`agent/created` 注入 `annals-projects`（order 160）；各工具模块在工具可见且 `section` 开启时注册 `tool:annals_query/read/write/ignore/skip`（order 2600–2640） | 不依赖技能加载；每轮都在系统提示里；工具关闭时对应 `tool:annals_*` 段不注册 |
 | `ctx.tools.register()` | 注册 `annals_init` / `annals_query` / `annals_read` / `annals_ignore` / `annals_write` / `annals_skip`；项目键一次性回填改走 `scripts/apply-project-keys.mjs`（不再是工具） | 工具描述只写「做什么 + 返回什么 + 硬限制」；何时用、和别的工具的分工放 `tool:annals_*` 系统提示段 |
 | `ctx.fs.*` | 读写文件、判存在 | 直调时**必须传沙箱策略**，否则退回 `workspace-write` + 进程 cwd |
 | `ctx.shell.resolve()/execute()` | 跑 `git init` | 同样必须传会话策略 |
@@ -84,8 +84,17 @@ export const inject = ['skills', 'systemPrompt', 'tools', 'fs', 'shell', 'workin
 | `session/event` → `workspace/changes` | 官方摘要追加到会话时 | 若本轮 turn-stopping 先跑且 pending 匹配，`queueMicrotask` 后重判提醒 |
 | `session/event` → `turn/end` | 轮次结束 | 清掉未触发的 pending 补偿锚点 |
 | `tools/pre-execute` | 工具调用准备阶段（waterfall） | `tool-observer` 在 `enabled && reminder` 时记本轮本机工具名次数与 callId，给提醒文案提供线索；`nudge` 开启时这些工具名也用来判断有没有动手类工具调用。必须 `return next()` |
-| `agent/turn-stopping` | 轮次即将收尾 | 依次判文件事实（官方摘要 + present）→ 环境事实（`envReminder`）→ 自查（`nudge`），是则 `agent.steer()` 插一条消息，每轮至多一次 |
+| `agent/turn-stopping` | 轮次即将收尾 | 先查会话静音与 `state.skipped`（`annals_skip`），命中直接返回；否则依次判文件事实（官方摘要 + present）→ 环境事实（`envReminder`）→ 自查（`nudge`），是则 `agent.steer()` 插一条消息，每轮至多一次 |
 | `session/disposed` | 会话销毁 | 清掉该会话的逐会话状态 |
+
+### 注入给模型的文案分层
+
+| 层 | 内容 | 何时进上下文 |
+|---|---|---|
+| 工具 description + 参数 schema | 只写「做什么 + 返回什么 + 硬限制」；参数格式、默认值、上限放参数描述 | 每轮（工具可见时） |
+| `tool:annals_*` 系统提示段 | 单工具使用策略：何时用、和别的工具的分工、用户说法（如忽略目录） | 每轮（工具可见且 `section: true`） |
+| 全局 `annals` 段（order 150） | 总判据、四类事件、每轮收尾判断；该写调 `annals_write`、不该写调 `annals_skip` | 每轮（`section: true`） |
+| `annals` 技能 | 决定要写后的写法与判据：引用/取代、标题、正文、档位、校验与提交 | 模型调用 `skill` 加载时 |
 
 ### 为什么 `agent.steer()` 能当场生效
 
@@ -130,6 +139,7 @@ return hasGen ? 'enabled' : 'undecided';
 | `presented` | 本轮是否收到成功的 `present` 交付 | 基础触发依据；空文件列表或别的轮次不算 |
 | `presentedFiles` | 本轮 `present` 事件里的文件路径（去重） | 提醒线索；实时事件与轮尾快照兜底共用 |
 | `toolCounts` / `toolCallIds` | 本轮经过本机 `tools/pre-execute` 的工具名计数 / 已计数的 callId | 作提醒线索；nudge 开启时键名还用于判断本轮有没有动手类工具调用（白名单精确匹配）。含 PTC 嵌套，轮切清零 |
+| `skipped` / `skipReason` | 本轮是否已调 `annals_skip` 判断不写 / 它给的理由 | `evaluateReminder` 据此抑制本轮全部提醒；`resetTurn` 每轮清零，不持久化 |
 | `envSnapshot` / `envChanged` / `envChangedPaths` | 轮首当前实例环境文件快照 / 轮尾比对布尔缓存 / 同一次比对的变化路径 | 仅 `envReminder`；路径列表用作提醒线索，范围见 LIMITATIONS |
 | `pendingTurn` / `pendingAgent` | 本轮 turn-stopping 时官方摘要尚未就绪 | 等 `workspace/changes` 到达后 microtask 重判；`turn/end`、下一轮或事件到达后清掉 |
 | `reminded` / `envReminded` | 已发过提醒（文件/环境/自查）的轮次号 | 每轮最多一次；顺序文件 → 环境 → 自查，先到先发不留叠加 |
@@ -142,7 +152,7 @@ return hasGen ? 'enabled' : 'undecided';
 
 两个入口在读取真实状态：
 
-- `evaluateReminder` 开头解析出 cwd 后先查 `isSessionMuted(cwd, session.id)`，命中即返回：文件提醒、`present`、环境提醒和自查提醒都不再往下走。
+- `evaluateReminder` 开头解析出 cwd 后先查 `isSessionMuted(cwd, session.id)`，再查 `state.skipped`（`annals_skip`），任一命中即返回：文件提醒、`present`、环境提醒和自查提醒都不再往下走。
 - `annals_write.execute` 在拿 cwd 后、`writeLogEntry` 前检查；命中则抛错，不写文件、不跑生成器。`annals_query` / `annals_read` / `annals_init` 以及提醒里的只读工作都不受它影响。
 
 工具表与系统提示不按开关动态增删，避免 `annals_write` 从 schema 里消失导致前缀缓存失效；`skipSubagents` 仍按原逻辑先跳过子代理。按钮和 HTTP 路由见下面的 Web API 段。
@@ -154,6 +164,8 @@ return hasGen ? 'enabled' : 'undecided';
 它回答两个问题：这轮有没有该提醒的文件变化？这轮写日志了吗？
 
 0.11 起不再自己拍整区快照。事实提醒（默认）认宿主的两条结构化事实：官方 `workspaceChanges` 摘要本轮 `total > 0`，以及本轮成功的 `present`；环境事实由 `envReminder`（默认开启）比较当前实例的环境文件快照，并入事实臂但与文件事实分开计。自查提醒（`nudge`，默认开启）只在本轮调用过动手类工具时，于收尾再请模型自查一次。三段顺序固定：文件 → 环境 → 自查，每轮至多一条 steer。
+
+系统提示要求模型每轮收尾前先判断：该写调 `annals_write`，不该写调 `annals_skip`；**只有两样都没做，提醒才兜底**。`evaluateReminder` 在会话静音检查之后、任何事实/自查判定之前检查 `state.skipped`，命中直接返回。
 
 ### 文件事实（默认）
 
@@ -174,7 +186,7 @@ return hasGen ? 'enabled' : 'undecided';
 
 线索小节只输出已经拿到的数据：官方文件清单（含 `total`、截断说明）、本轮 `present` 的文件、有变化的环境路径、本轮调用过的工具次数；每类最多列 12 条，工具最多 12 种（按次数降序），没有记录时写「未记录到」。线索不会触发额外扫描，也不做「哪个工具改了哪个文件」的归因。
 
-行动规则不再要求「现在处理，不要跳过」，而是明确「不要再调用其他工具查证，直接根据本轮已有上下文判断」：该记时，如果还没加载过 `annals` 技能才加载，然后只调用一次 `annals_write`；不该记时用一句话说明「不记：原因是…」。结尾固定声明由 `dsh-annals` 插件发出、每个轮次最多一次。
+行动规则不再要求「现在处理，不要跳过」，而是明确「不要再调用其他工具查证，直接根据本轮已有上下文判断」：该记时，如果还没加载过 `annals` 技能才加载，然后只调用一次 `annals_write`（`type` 必填：发现/决策/避坑/交付，可多选）；不该记时用一句话说明「不记：原因是…」。结尾固定声明由 `dsh-annals` 插件发出、每个轮次最多一次。这段尾部只在模型既没写日志也没调 `annals_skip` 时才会发出。
 
 ### 官方摘要晚到：不用自己重造时序
 
@@ -194,7 +206,7 @@ return hasGen ? 'enabled' : 'undecided';
 
 ### 用户说「不用记」不再由插件猜
 
-2026-12-26 起删除了用户原话的固定词组匹配：用户原话不再参与提醒开关的机械判断。插件照常按文件事实评估并提醒，由加载了 `annals` 技能的模型按该轮上下文判断写不写；不该写时按提醒里的要求说明理由。想明确暂停一个会话，用会话标题栏的开关（见上）。
+2026-12-26 起删除了用户原话的固定词组匹配：用户原话不再参与提醒开关的机械判断。插件照常按文件事实评估并提醒，由每轮注入的系统提示「日志系统」判断写不写（决定要写时才加载 `annals` 技能）；不该写时按提醒里的要求说明理由。想明确暂停一个会话，用会话标题栏的开关（见上）。
 
 ### 索引提醒已删除
 
@@ -385,7 +397,13 @@ await writeStateFile(ctx, cwd, 'enabled', policy);
 
 工具负责「机械那半」：读当天日志现有条目算出下一个编号 → 用 `composeEntryBlock` 拼六行骨架（`W` = 编号位数 + 2）→ 用 `assets/log-parse.mjs` 的 `parseLog` / `tierOf` 算实测档位（与 `build-index.mjs` 同一套算法，两边不会打架）→ 转 CRLF 写入 → `runShell` 跑生成器，**exit 非 0 就把这条回滚**（存在则写回原文、不存在则删文件）。
 
-它**不判断该不该记**；写入成功并过生成器后自动提交：日志目录是独立 git 仓时，提交该仓当前全部待提交改动（`commitLogChanges`，含生成器自动修复的历史文件与索引）；日志目录在主仓里时退回只提交当天日志与条号水位文件（`commitLogFile`）。`tier` 由调用方给时必须与实测一致，不一致直接抛错、不落盘，避免「事后随手填个档位」。
+它**不判断该不该记**；写入成功并过生成器后自动提交：日志目录是独立 git 仓时，提交该仓当前全部待提交改动（`commitLogChanges`，含生成器自动修复的历史文件与索引）；日志目录在主仓里时退回只提交当天日志与条号水位文件（`commitLogFile`）。没有 `commit` 参数——成功即提交，模型不能选择只写不提交。`tier` 由调用方给时必须与实测一致，不一致直接抛错、不落盘，避免「事后随手填个档位」。
+
+### `annals_skip`
+
+`annals_skip` 是模型判断「本轮不写」时的显式出口：参数 `reason` 必填非空；`execute` 只把当前会话状态置为 `skipped = true`、`skipReason = reason`，不落盘、不持久化，`turn/start` 的 `resetTurn` 每轮清零。`evaluateReminder` 在会话静音检查之后、任何事实/自查判定之前检查 `state.skipped`，命中直接返回，因此文件、环境、自查三类提醒全部抑制。
+
+它只在 `enabled && wantReminder` 时注册（`reminder: false` 不注册，也不注册 `tool:annals_skip` 段），不在 `NUDGE_ACTION_TOOLS` 白名单里——调用它本身不会触发 nudge。写入路径不受影响：调用 `annals_skip` 后仍可 `annals_write`。
 
 ---
 
@@ -480,7 +498,7 @@ export function readFlag(config, field, fallback = true) {
 | `test/build-index.test.mjs` | 生成器端到端（真实临时目录 + 真实子进程） |
 | `test/version.test.mjs` | 版本号一致性与打包清单（见下） |
 | `test/e2e-sandbox.test.mjs` | 包装 `e2e-sandbox.mjs`：真实磁盘初始化全流程 |
-| `test/docs.test.mjs` | 文档一致性：工具数、字段数、交叉引用锚点、证据口径、提醒文案约定、提交范围与资产备份承诺 |
+| `test/docs.test.mjs` | 文档一致性：工具数、字段数、交叉引用锚点、证据口径、提醒文案约定、提交范围与资产备份承诺、工具描述纯度、文案分层、技能长度与旧口径禁用 |
 | `test/web-mute.test.mjs` | `/annals/api/mute` 的 GET/POST、校验、损坏文件、409 与持久化 |
 | `test/web-search.test.mjs` | 界面检索语法与排序、全库概览统计、搜索/摘要的会话范围与编辑可用性 |
 | `test/memo.test.mjs` | 备忘录解析/序列化往返与格式错误、时间生成、增改删及只提交 `备忘录.md`、提交失败不回滚、生成器/日志扫描忽略它 |
@@ -508,7 +526,7 @@ export function readFlag(config, field, fallback = true) {
 - **工作区状态**：三态判定、老工作区兼容
 - **注册**：技能 / 规矩 / 工具注册形态、Config schema 形状
 - **引导注入**：`undecided` 时注入、已启用时不注入
-- **提醒**：官方摘要三态、服务缺失告警、摘要晚到（microtask 重判 / turn-end 清理）、忽略清单、`present` 实时/快照；四类提醒文案开头与逐字公共尾部、每类 12 条上限与截断、路径/环境/工具线索、PTC 工具计数与轮切清零；`nudge` 的各类门控（动手工具无事实变化、已写日志、文件事实命中、环境事实命中、关闭、只读工具、静音/子代理）与三段顺序；旧「不用记」短语不再静音、按 session 的暂停开关（提醒/写入/隔离/损坏）
+- **提醒**：官方摘要三态、服务缺失告警、摘要晚到（microtask 重判 / turn-end 清理）、忽略清单、`present` 实时/快照；四类提醒文案开头与逐字公共尾部、每类 12 条上限与截断、路径/环境/工具线索、PTC 工具计数与轮切清零；`nudge` 的各类门控（动手工具无事实变化、已写日志、文件事实命中、环境事实命中、关闭、只读工具、静音/子代理）与三段顺序；旧「不用记」短语不再静音、按 session 的暂停开关（提醒/写入/隔离/损坏）；`annals_skip` 的 reason 校验、抑制文件/环境/自查提醒、下一轮恢复；`tool:annals_*` 分段按工具与 section 开关渲染、`writeTool:false` 全局提示改手写、技能正文不重复判据
 - **日志日期快照与区间判定**：`snapshotLogStamps` 两种布局、`logWroteInRange` 新增/改动/删除、区间外旧日志不算、跨零点写次日日志不误催、只改旧日志仍提醒
 - **工具**：`annals_init` 两个分支、`annals_query` 检索入口
 - **检索质量**：真机踩出来的回归

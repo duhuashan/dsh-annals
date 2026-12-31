@@ -64,7 +64,7 @@
 
 ### 7. 会话级暂停：不改工具表，只挡写入与提醒
 
-用户点会话标题栏的小本子图标即暂停当前 session。忽略清单和会话暂停表合并在 `日志\annals.json`（version 2）：`{ "version": 2, "ignoreDirs": [...], "muted": { "<sessionId>": "<ISO 时间>" } }`；启用状态仍在 `日志\log-system.json`。两边的写入都保留另一半字段。`evaluateReminder` 开头读 `isSessionMuted`，命中就 return；`annals_write.execute` 在 `writeLogEntry` 前拒绝且不落盘；`annals_query` / `annals_read` / `annals_init` 不受影响。按 session id 隔离：另一个会话、重开 DSH 后同一 session 都按自己的键判断；子代理有自己的 session，不继承父会话静音。
+用户点会话标题栏的小本子图标即暂停当前 session。忽略清单和会话暂停表合并在 `日志\annals.json`（version 2）：`{ "version": 2, "ignoreDirs": [...], "muted": { "<sessionId>": "<ISO 时间>" } }`；启用状态仍在 `日志\log-system.json`。两边的写入都保留另一半字段。`evaluateReminder` 开头读 `isSessionMuted`，随后再读本轮 `state.skipped`（`annals_skip`），任一命中就 return；`annals_write.execute` 在 `writeLogEntry` 前拒绝且不落盘；`annals_query` / `annals_read` / `annals_init` 不受影响。按 session id 隔离：另一个会话、重开 DSH 后同一 session 都按自己的键判断；子代理有自己的 session，不继承父会话静音。
 
 **为什么不从工具表里删掉 `annals_write`**：工具 schema 是请求前缀的一部分，某个会话突然少一个工具会让前缀缓存从该位置失效。所以按钮只改持久状态和界面，工具数、描述、系统提示都不动。代价是模型仍可能看到 `annals_write` 并调用它；此时它拿到明确错误而不是成功。
 
@@ -101,7 +101,7 @@
 
 ### 10. 自查提醒（`nudge`）：只看工具名，不当作文件事实
 
-`nudge` 开启（默认开启，可在设置页或配置关闭）时生效。轮尾在文件与环境事实之后看 `state.toolCounts` 的键：至少有一个在动手类工具白名单里（`bash` / `shell` / `pwsh` / `exec` / `run` / `terminal` / `terminal_send` / `cua` / `cua_run_code` / `edit` / `write` / `apply_patch` / `present` / `subagent` / `subagent_fork` / `send_message`，按 `exec.name` 精确匹配；取不到 `toolCounts` 时 `sawAction=false`）、没写日志且本轮尚未提醒，就发一条 `nudge` 文案并记 `reminded`。同一轮顺序为文件 → 环境 → 自查，`reminded` 保证至多一条 steer；不做退避。它不检测任何文件，也不把工具和文件改动归因——只是给只看到工具调用、没看到官方文件变化的轮次一次自查机会；因此它不能补官方清单的盲区，只影响提醒频率。忽略清单不作用于它。
+`nudge` 开启（默认开启，可在设置页或配置关闭）时生效。轮尾在文件与环境事实之后看 `state.toolCounts` 的键：至少有一个在动手类工具白名单里（`bash` / `shell` / `pwsh` / `exec` / `run` / `terminal` / `terminal_send` / `cua` / `cua_run_code` / `edit` / `write` / `apply_patch` / `present` / `subagent` / `subagent_fork` / `send_message`，按 `exec.name` 精确匹配；取不到 `toolCounts` 时 `sawAction=false`）、没写日志且本轮尚未提醒，就发一条 `nudge` 文案并记 `reminded`。本轮已调 `annals_skip` 时在 `evaluateReminder` 前置检查直接返回，不会走到这里。同一轮顺序为文件 → 环境 → 自查，`reminded` 保证至多一条 steer；不做退避。它不检测任何文件，也不把工具和文件改动归因——只是给只看到工具调用、没看到官方文件变化的轮次一次自查机会；因此它不能补官方清单的盲区，只影响提醒频率。忽略清单不作用于它。
 
 ---
 
@@ -143,11 +143,22 @@ loaded skill "annals" source must be a string
 
 插件在 `package.json` 声明 `dsh.client.platform: "web"` 并导出 `./client`，宿主把它编进浏览器入口图（`/plugins` 路由，`window.__DSH_BOOT__` 里能看到 `dsh-annals` 条目）。
 
-**非 web profile 没有这一页**，只能改 `cordis.patch.yml`。设置页分「日志设置」「人设」两个 tab，共露 `enabled`、`memo`、`nudge`、`persona`、`personaPreset`、`personaCustoms` 六个控件；其余十个字段走 YAML。Web 端还在 `conversation.session.header.utilities` 注册一个 `annals-mute` 小本子按钮，只做「暂停/恢复当前 session」；它不占配置字段，也不进设置页。会话里的 annals 日志视图另有 **日志 / 检索 / 概览** 三页签，`memo` 开启时顶栏多一个「备忘录」页签（没有范围切换、不显示「＋ 写日志」）；日志和检索可切「本会话 / 全部」；v3 条目可在界面追加、改标题/正文/子项/项目键、删除。改写走 `POST /annals/api/entry`（`create` / `update` / `delete`）并沿用生成器校验与日志仓提交，`/annals/api/mute` 仍是独立的暂停开关。`editAvailable` 由 annals 总开关决定；关掉后界面编辑入口和 `/annals/api/entry` 都返回不可用，其余读路由保留。新建只在所选日期末尾追加；删条只支持 v3，补号与机器引用修复交给生成器，正文手写的「第 N 条」不改；`[session=]` 只对新条目生效，旧条目没有会话归属。
+**非 web profile 没有这一页**，只能改 `cordis.patch.yml`。设置页分「日志设置」「人设」两个 tab，共露 `enabled`、`memo`、`nudge`、`persona`、`personaPreset`、`personaCustoms` 六个控件；其余十个字段走 YAML。Web 端还在 `conversation.session.header.utilities` 注册一个 `annals-mute` 小本子按钮，只做「暂停/恢复当前 session」；它不占配置字段，也不进设置页。会话里的 annals 日志视图另有 **日志 / 检索 / 概览** 三页签，`memo` 开启时顶栏多一个「备忘录」页签（没有范围切换、不显示「＋ 写日志」）；日志和检索可切「本会话 / 全部」；v3 条目可在界面追加、改标题/正文/子项/项目键、删除。改写走 `POST /annals/api/entry`（`create` / `update` / `delete`）并沿用生成器校验与日志仓提交，`/annals/api/mute` 仍是独立的暂停开关。`editAvailable` 由 annals 总开关决定；关掉后界面编辑入口和 `/annals/api/entry` 都返回不可用，其余读路由保留。新建只在所选日期末尾追加；删条只支持 v3，删除后不补号、id 不变，头部悬空引用自动清理、正文旧引用保留原文；`[session=]` 只对新条目生效，旧条目没有会话归属。
 
 ### 16. `annals_write` 只做机械那半
 
-工具算编号、拼骨架、写 CRLF、按需刷新系统资产（用户改过的旧稿先备份），跑 `node 日志\_生成器\build-index.mjs`，非 0 就回滚这条。它**不判断该不该记**；写入成功并过生成器后自动提交：日志目录是独立 git 仓时提交仓内全部待提交改动（包括生成器自动修复和索引），在主仓里时只提交当天日志与条号水位文件。`tier` 传了就必须与实测档位一致，不一致直接抛错、不落盘。前提是日志系统已初始化（`日志\_生成器\build-index.mjs` 存在，旧扁平 `日志\build-index.mjs` 也认），否则报错；宿主没有 `node` 时生成器跑不起来，同样回滚。
+工具算编号、拼骨架、写 CRLF、按需刷新系统资产（用户改过的旧稿先备份），跑 `node 日志\_生成器\build-index.mjs`，非 0 就回滚这条。它**不判断该不该记**；写入成功并过生成器后自动提交：日志目录是独立 git 仓时提交仓内全部待提交改动（包括生成器自动修复和索引），在主仓里时只提交当天日志与条号水位文件。没有 `commit` 参数：成功即提交，模型不能选择只写不提交，避免留下未提交的脏改动。`tier` 传了就必须与实测档位一致，不一致直接抛错、不落盘。前提是日志系统已初始化（`日志\_生成器\build-index.mjs` 存在，旧扁平 `日志\build-index.mjs` 也认），否则报错；宿主没有 `node` 时生成器跑不起来，同样回滚。
+
+### 17. `annals_skip`：每轮内存状态，不是持久化开关
+
+`annals_skip` 是模型判断「本轮不需要写日志」时的显式出口。状态只有当前会话内存里的 `skipped` / `skipReason`，`turn/start` 的 `resetTurn` 每轮清零；不写 `日志\annals.json`，不跨轮保存，会话销毁随状态一起清掉。
+
+**为什么不用会话级暂停（`muted`）**：那是用户级、跨轮、跨重启的持久开关，用来「这个会话别再记」；模型对单轮「这轮没什么可记」的判断不该改用户设置，也不该影响下一轮。
+**为什么不解析模型回复里的「不记：…」**：自由文本不是结构化信号，容易把解释、引用或误说当成跳过；工具调用是明确、可审计的。
+**为什么在 `evaluateReminder` 最前面（静音检查之后）返回**：skip 的语义就是「本轮已判断」，再发文件 / 环境 / 自查任何一类提醒都违背判断；放在事实判定前也避免官方摘要晚到重判时补发。
+**为什么只在 `enabled && wantReminder` 时注册**：关闭提醒时没有可抑制的东西，不占工具表。
+**为什么不进 `NUDGE_ACTION_TOOLS`**：它本身不是动手工具，不能自己触发 nudge；`tool-observer` 仍会把它记进工具次数，但提醒已被 skip 抑制，不影响判定。
+**为什么调用 `annals_skip` 后仍允许 `annals_write`**：skip 只是本轮不再催，不剥夺模型改主意补写的权利。
 
 ---
 

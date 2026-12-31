@@ -16,6 +16,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as PROMPTS from '../lib/core/prompts.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
@@ -239,4 +240,82 @@ test('文档引用的本仓库模块文件都真实存在', () => {
       assert.ok(existsSync(join(ROOT, m[0])), `${name} 引用了不存在的模块文件 ${m[0]}`);
     }
   }
+});
+
+test('工具描述只写做什么/返回什么/硬限制：不写使用策略，长度有上限', () => {
+  const limits = {
+    QUERY_TOOL_DESCRIPTION: 250,
+    READ_TOOL_DESCRIPTION: 250,
+    WRITE_TOOL_DESCRIPTION: 250,
+    IGNORE_TOOL_DESCRIPTION: 250,
+    INIT_TOOL_DESCRIPTION: 300,
+    SKIP_TOOL_DESCRIPTION: 120,
+  };
+  for (const [name, max] of Object.entries(limits)) {
+    assert.ok(PROMPTS[name], `缺少 ${name}`);
+    assert.ok(
+      PROMPTS[name].length <= max,
+      `${name} 过长（${PROMPTS[name].length} > ${max}）—— 使用策略应放系统提示段`,
+    );
+  }
+  const P = read('lib/core/prompts.js');
+  for (const phrase of ['**什么时候该用**', '**比 grep 强在哪**', '**不该用它做什么**', '**参数**：']) {
+    assert.ok(!P.includes(phrase), `工具描述里仍残留旧文章体小节：${phrase}`);
+  }
+});
+
+test('annals_skip 接线：工具描述、系统提示段、提醒抑制与文档都在', () => {
+  const P = read('lib/core/prompts.js');
+  assert.match(P, /SKIP_TOOL_DESCRIPTION/);
+  assert.match(P, /annals_skip/);
+  const R = read('lib/events/reminder.js');
+  assert.match(R, /state\.skipped/);
+  assert.match(R, /annals_skip/);
+  for (const [name, txt] of DOCS) {
+    assert.match(txt, /annals_skip/, `${name} 应说明 annals_skip`);
+  }
+  assert.match(M, /\| `annals_skip` \|/);
+  assert.match(A, /### `annals_skip`/);
+  assert.match(L, /### 17\. `annals_skip`/);
+});
+
+test('文案分层：该不该写在常驻系统提示，技能只讲写法与判据', () => {
+  const section = PROMPTS.buildSectionText();
+  for (const phrase of ['总判据', '四类事件', '每轮结束前先判断该不该写日志', 'annals_write', 'annals_skip', '`type` 必填']) {
+    assert.ok(section.includes(phrase), `常驻系统提示缺：${phrase}`);
+  }
+  const S = read('assets/annals.md');
+  for (const phrase of ['总判据', '四类事件', '该不该写']) {
+    assert.ok(!S.includes(phrase), `技能正文不应再重复：${phrase}`);
+  }
+  for (const phrase of ['引用与取代', 'supersedes', '临时代号', '`type`（必填']) {
+    assert.ok(S.includes(phrase), `技能正文缺：${phrase}`);
+  }
+  assert.ok(S.length <= 4000, `技能正文过长（${S.length} > 4000）`);
+  assert.ok(S.split('\n').length <= 100, `技能行数过多（${S.split('\n').length} > 100）`);
+});
+
+test('过期口径禁用：commit 开关、旧章节号、旧类型码、旧档位与旧检索说法不再出现', () => {
+  const P = read('lib/core/prompts.js');
+  const S = read('assets/annals.md');
+  for (const [name, txt] of [['prompts.js', P], ['assets/annals.md', S], ...DOCS]) {
+    assert.ok(!/commit:false|commit: false/.test(txt), `${name} 仍残留 annals_write 的 commit 开关口径`);
+    assert.ok(!/技能 §2|§2\.[1-8]/.test(txt), `${name} 仍引用已删除的旧技能章节号`);
+    assert.ok(!/E01[–-]E42/.test(txt), `${name} 仍写旧的 E01–E42 范围`);
+    assert.ok(!/没说就是 B|没说按 B/.test(txt), `${name} 仍写旧档位口径`);
+    assert.ok(!/16 位 hex/.test(txt), `${name} 仍写 16 位 hex 的 id 形态`);
+  }
+  // 「先扫标题 / 下钻正文」在 ARCHITECTURE 里是「为什么去掉两阶段」的历史说明，允许保留；
+  // 模型可见的提示词与技能里不能再说成现行行为。
+  for (const [name, txt] of [['prompts.js', P], ['assets/annals.md', S]]) {
+    assert.ok(!/先扫标题|下钻正文/.test(txt), `${name} 仍写旧两阶段检索`);
+  }
+});
+
+test('提醒尾部与技能都要求 type 必填；技能描述只做路由', () => {
+  assert.match(PROMPTS.REMINDER_TAIL_TEXT, /`type` 必填/);
+  assert.match(read('assets/annals.md'), /`type`（必填/);
+  const P = read('lib/core/paths.js');
+  assert.ok(!/不含封卷|不含待办/.test(P), 'SKILL_DESCRIPTION 不应再写已取消机制');
+  assert.match(P, /annals_query/);
 });
