@@ -1860,6 +1860,69 @@ test('检索：标题不含查询词、正文原样含整句也能命中并获�
   assert.ok(r.candidateCount >= 4, '单阶段候选数应包含全库通过 BM25F 打分的条目');
 });
 
+test('检索片段：多词分散时取覆盖不同查询词最多的窗口', () => {
+  const entries = [{
+    date: '2026-10-20', file: 'x.md', line: 1, num: 1, title: '检索片段窗口',
+    body: ['·'.repeat(20) + 'aa' + '·'.repeat(400) + 'bbbb' + '·'.repeat(10) + 'cccc' + '·'.repeat(300)],
+    items: [], fence: [], time: '00:00:00', tier: 'A', chars: 800,
+  }];
+  const r = search(entries, 'aa bbbb cccc', 5, 0);
+  const snippet = r.hits[0].snippet;
+  assert.ok(snippet.includes('bbbb') && snippet.includes('cccc'), '应选同时覆盖 bbbb 与 cccc 的窗口');
+  assert.ok(!snippet.includes('aa'), '不应再锚在最短词 aa 的孤立出现位置上');
+});
+
+test('检索片段：单 token 命中返回该词附近窗口', () => {
+  const entries = [{
+    date: '2026-10-20', file: 'x.md', line: 1, num: 1, title: '检索片段单 Token',
+    body: ['x'.repeat(300) + 'needle' + 'x'.repeat(300)],
+    items: [], fence: [], time: '00:00:00', tier: 'A', chars: 800,
+  }];
+  const r = search(entries, 'needle', 5, 0);
+  const snippet = r.hits[0].snippet;
+  assert.ok(snippet.includes('needle'), '片段应包含命中词');
+  assert.ok(snippet.length > 200, '应带命中词附近上下文，而不是只返回词本身');
+  assert.ok(snippet.startsWith('…') && snippet.endsWith('…'), '两侧都截断时应补省略号');
+});
+
+test('检索片段：标题命中但正文无词时返回空串', () => {
+  const entries = [{
+    date: '2026-10-20', file: 'x.md', line: 1, num: 1, title: 'needle 只在标题',
+    body: ['正文里没有这个词'], items: [], fence: [], time: '00:00:00', tier: 'A', chars: 20,
+  }];
+  const r = search(entries, 'needle', 5, 0);
+  assert.equal(r.hits.length, 1);
+  assert.equal(r.hits[0].snippet, '');
+});
+
+test('检索片段：空白归一并在截断处补省略号', () => {
+  const entries = [{
+    date: '2026-10-20', file: 'x.md', line: 1, num: 1, title: '检索片段空白',
+    body: ['  前缀   内容\t\t带空白 ' + '·'.repeat(200) + 'needle' + '  尾巴   更多\t内容 '.repeat(40)],
+    items: [], fence: [], time: '00:00:00', tier: 'A', chars: 800,
+  }];
+  const r = search(entries, 'needle', 5, 0);
+  const snippet = r.hits[0].snippet;
+  assert.ok(snippet.includes('needle'));
+  assert.ok(!/[\n\t]/.test(snippet), '片段中不应残留换行或制表符');
+  assert.ok(!/\s{2,}/.test(snippet), '连续空白应压成一个空格');
+  assert.ok(snippet.startsWith('…') && snippet.endsWith('…'), '前后都截断时应补省略号');
+});
+
+test('检索片段：宽度上限 320 字生效', () => {
+  const entries = [{
+    date: '2026-10-20', file: 'x.md', line: 1, num: 1, title: '检索片段宽度',
+    body: ['x'.repeat(1000) + 'needle' + 'x'.repeat(1000)],
+    items: [], fence: [], time: '00:00:00', tier: 'A', chars: 2100,
+  }];
+  const r = search(entries, 'needle', 5, 0);
+  const snippet = r.hits[0].snippet;
+  assert.ok(snippet.includes('needle'));
+  const core = snippet.replace(/^…/, '').replace(/…$/, '');
+  assert.ok(core.length <= 320, `窗口正文应不超过 320 字，实际 ${core.length}`);
+  assert.ok(snippet.length <= 322, `加省略号后应不超过 322 字，实际 ${snippet.length}`);
+});
+
 test('检索：render 恒报「标题 + 正文」范围，残余提示按候选总数算', () => {
   const entries = [];
   for (let i = 1; i <= 3; i++) {
