@@ -9,7 +9,7 @@ dsh-annals/
 ├── lib/
 │   ├── index.js        · 薄入口 + barrel：inject/name/Config，re-export core/*
 │   ├── core/           · 叶子：paths/resources/prompts/messages/ids；机制与编排：impl（状态/写日志/工作区配置/忽略清单）、authoring（界面改删日志）、memo（备忘录文件读写与单文件提交）、detection（文件工具/日志路径识别）、env-surface（当前实例环境文件快照）、apply（薄编排）
-│   ├── tools/          · 五个工具各一文件：init/query/read/write/ignore
+│   ├── tools/          · 六个工具各一文件：init/query/read/write/ignore/skip
 │   ├── events/         · 每个事件监听一文件：agent-created/session-events/tool-observer/reminder/dispose
 │   ├── query.js        · 检索算法，纯函数、不碰 ctx、可单测
 │   └── web/            · api.js（/annals/api 路由）、stats.js（概览统计）
@@ -38,7 +38,7 @@ dsh-annals/
 └── package.json
 ```
 
-`lib/index.js` 原先是一个大单文件（技能注册、常驻规矩、小鲸鱼人设、五个工具、引导注入、提醒引擎全挤在里面）。现在按职能拆开：`lib/index.js` 只留 `inject`/`name`/`Config` 等宿主契约并 `export *` 再导出，外部 import 的路径与符号名保持不变；实现沉到 `core/`（叶子：paths/resources/prompts/messages；机制：impl/detection；编排：apply）、`tools/`（每个工具一个文件）、`events/`（每个事件监听一个文件）。收益是「加/删一个工具或事件只碰一个文件」；代价是 import 变多，所以各文件头部导入不追求精简。历史上曾有意保持单文件（拆了要在 import 间跳来跳去），2026-12 重构改判：职责已多到单文件的维护成本反过来超过跳转成本。
+`lib/index.js` 原先是一个大单文件（技能注册、常驻规矩、小鲸鱼人设、六个工具、引导注入、提醒引擎全挤在里面）。现在按职能拆开：`lib/index.js` 只留 `inject`/`name`/`Config` 等宿主契约并 `export *` 再导出，外部 import 的路径与符号名保持不变；实现沉到 `core/`（叶子：paths/resources/prompts/messages；机制：impl/detection；编排：apply）、`tools/`（每个工具一个文件）、`events/`（每个事件监听一个文件）。收益是「加/删一个工具或事件只碰一个文件」；代价是 import 变多，所以各文件头部导入不追求精简。历史上曾有意保持单文件（拆了要在 import 间跳来跳去），2026-12 重构改判：职责已多到单文件的维护成本反过来超过跳转成本。
 
 > 注：2026-12 重构后，本文一律用**模块 + 符号名**定位，不再标行号（行号随改动必腐）。`docs.test` 会拦住再写出「文件路径:行号」这类引用。
 
@@ -68,7 +68,7 @@ export const inject = ['skills', 'systemPrompt', 'tools', 'fs', 'shell', 'workin
 |---|---|---|
 | `ctx.skills.register()` | 注册 `annals` 技能 | **必须带 `source`**，否则加载时抛 `loaded skill "annals" source must be a string` |
 | `ctx.systemPrompt.section()` | 注入常驻规矩，`order: 150`；`persona: true` 时按 `personaPreset` 选标准/精简/自定义文本，另注入人设 section，`order: 100` | 不依赖技能加载；每轮都在系统提示里 |
-| `ctx.tools.register()` | 注册 `annals_init` / `annals_query` / `annals_read` / `annals_ignore` / `annals_write`；项目键一次性回填改走 `scripts/apply-project-keys.mjs`（不再是工具） | 描述文字是「装门」的一半 —— 模型只在读到它时才知道有这个工具 |
+| `ctx.tools.register()` | 注册 `annals_init` / `annals_query` / `annals_read` / `annals_ignore` / `annals_write` / `annals_skip`；项目键一次性回填改走 `scripts/apply-project-keys.mjs`（不再是工具） | 工具描述只写「做什么 + 返回什么 + 硬限制」；何时用、和别的工具的分工放 `tool:annals_*` 系统提示段 |
 | `ctx.fs.*` | 读写文件、判存在 | 直调时**必须传沙箱策略**，否则退回 `workspace-write` + 进程 cwd |
 | `ctx.shell.resolve()/execute()` | 跑 `git init` | 同样必须传会话策略 |
 | `ctx.workingDirectory.get(session)` | 拿工作区根 | 拿不到时抛错，所有调用点都包了 try |
@@ -385,7 +385,7 @@ await writeStateFile(ctx, cwd, 'enabled', policy);
 
 工具负责「机械那半」：读当天日志现有条目算出下一个编号 → 用 `composeEntryBlock` 拼六行骨架（`W` = 编号位数 + 2）→ 用 `assets/log-parse.mjs` 的 `parseLog` / `tierOf` 算实测档位（与 `build-index.mjs` 同一套算法，两边不会打架）→ 转 CRLF 写入 → `runShell` 跑生成器，**exit 非 0 就把这条回滚**（存在则写回原文、不存在则删文件）。
 
-它**不判断该不该记**；`commit` 默认 true：日志目录是独立 git 仓时，提交该仓当前全部待提交改动（`commitLogChanges`，含生成器自动修复的历史文件与索引）；日志目录在主仓里时退回只提交当天日志文件（`commitLogFile`）。`commit:false` 可关。`tier` 由调用方给时必须与实测一致，不一致直接抛错、不落盘，避免「事后随手填个档位」。
+它**不判断该不该记**；写入成功并过生成器后自动提交：日志目录是独立 git 仓时，提交该仓当前全部待提交改动（`commitLogChanges`，含生成器自动修复的历史文件与索引）；日志目录在主仓里时退回只提交当天日志与条号水位文件（`commitLogFile`）。`tier` 由调用方给时必须与实测一致，不一致直接抛错、不落盘，避免「事后随手填个档位」。
 
 ---
 
@@ -570,7 +570,7 @@ export const BLANK_OK = new Set(['date→entry', 'entry→body', 'body→item', 
 - 迁移：`scripts/migrate-layout.js`（planMigration 只读 / applyMigration 事务回滚）+ `scripts/annals-migrate.mjs`（默认 dry-run，`--apply` 落盘；路径变长致档位超限时最小档位调和，其余 FAIL 整体回滚）。
 - v2→v3 条目迁移（2026-12 结构层收尾）：`scripts/migrate-v2-to-v3.mjs`，零依赖、正则内冻、默认 dry-run、默认不备份（`--backup` 才备份；git 仓靠 git 撤销）、幂等。把 v2 条目改成 `[fmt=v3]`+标题独立行+去「正文：」前缀，按 v3 口径重算档位（只降不升）。runtime 仍双读，本脚本是「想彻底收敛到 v3」的可选工具，不跑也照常读 v2。
 - 0.8.1→0.9.0 一键：`scripts/upgrade-0.9.mjs` 顺序调 `scripts/migrate-layout.js`（布局）再 spawn `scripts/migrate-v2-to-v3.mjs`（条目），默认 dry-run、`--apply` 落盘，两段各自幂等。`package.json` 的 `files` 已含 `scripts`，迁移脚本随包发布，`pnpm migrate:0.9` 即可。
-- 字段：`[id=]` 创建时一次性随机分配的稳定标识（64 位 CSPRNG → 16 位小写十六进制；存量 6–16 位合法 id 全部冻结；旧条目可缺省），位置固定在编号之后、`[time=]` 之前（`N. [id=…] [time=…][tier=…][project=…][fmt=v3][type=…][session=…]`；v3 的 `**标题**` 另起下一行，v2 存量标题与字段同行）。生成器绝不重算 id、不连坐改引用；非法形状 W06 只 WARN、重复 id W14 只 WARN 且两条都原样保留。方括号字段注册表 `{time,tier,project,id,fmt,session,type}` + 多值键 `{type,ref,supersedes}`（同名聚合为列表），未知字段 WARN 不再静默。`session` 只写根会话 id，旧条目缺省为空；界面「本会话」按它筛选。`type` 取 `发现`/`决策`/`避坑`/`交付`（可多选，重复方括号 `[type=发现][type=决策]`，定义见 `assets/annals.md` §1）；`annals_write` 工具层必填、界面新建必填，`build-index` 只校验写了 `type` 的条目（非法值 E45），缺 `type` 的老条目放行。
+- 字段：`[id=]` 创建时一次性随机分配的稳定标识（64 位 CSPRNG → 16 位小写十六进制；存量 6–16 位合法 id 全部冻结；旧条目可缺省），位置固定在编号之后、`[time=]` 之前（`N. [id=…] [time=…][tier=…][project=…][fmt=v3][type=…][session=…]`；v3 的 `**标题**` 另起下一行，v2 存量标题与字段同行）。生成器绝不重算 id、不连坐改引用；非法形状 W06 只 WARN、重复 id W14 只 WARN 且两条都原样保留。方括号字段注册表 `{time,tier,project,id,fmt,session,type}` + 多值键 `{type,ref,supersedes}`（同名聚合为列表），未知字段 WARN 不再静默。`session` 只写根会话 id，旧条目缺省为空；界面「本会话」按它筛选。`type` 取 `发现`/`决策`/`避坑`/`交付`（可多选，重复方括号 `[type=发现][type=决策]`，定义见系统提示「日志系统」一节）；`annals_write` 工具层必填、界面新建必填，`build-index` 只校验写了 `type` 的条目（非法值 E45），缺 `type` 的老条目放行。
 - v3 条目（2026-12 结构层改造，新建默认）：条目行带 `[fmt=v3]`，标题独立成行（条目行与 `**标题**` 之间空一行），其后到下一个条目之间是自由 Markdown 正文 —— 不要求 `正文：` 前缀、不校验子项缩进/空行位置/行种类。存量 v2（有 `正文：`）仍严格校验；两套按条目是否带 `[fmt=v3]` 自动识别、双读，`chars` 同口径。实现点：build-index 的 v3 分支、log-parse `parseLog` 的 v3 兜底、`query.loadLogs` 的 v3 body。
 - ref/supersedes 关系消费（2026-12-09）：`log-parse.parseLog`/`query.loadLogs`/build-index 均用 `collectFields` 收进 entry 的 `ref[]`/`supersedes[]`；`annals_query` 的渲染按 hex id 折叠出 `引用`/`被引用`/`被取代` 关系，`annals_read` 按 id 展开完整条目并显示全部关系；build-index 索引条目行尾加 `↪n`/`⟲n`。头部路径引用在默认修复校验前解析为目标**已存** id（目标无 id 保留路径）；全库解析无错误且默认语义修复时，自动清理头部指向已删条目的 `ref`/`supersedes`（`--no-fix` / `--no-fix-semantic` / `--explain` 只发 W13 不写）。W14 报重复 id、不自动修。
 - 条号与水位（2026-12-31）：删除后不补号、不重编号，`日志\.annals-seq.json` 记录 `{version:1, days:{'YYYY-MM-DD':{next:N}}}`，只增不减；`writeLogEntry` 取 `max(水位.next, 现有最后号+1)`，删除前必须先把水位抬到被删号之后，生成器默认修复成功时同步。它是号码水位，不是墓碑，不存删掉的条目内容，也不参与任何引用解析。

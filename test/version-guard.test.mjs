@@ -81,7 +81,7 @@ test('writeLogEntry：读-改-写之间文件被改过 → 拒旧底稿、重读
     const key = resolvePath(logPath);
 
     // 第一条：正常写入
-    await writeLogEntry(ctx, root, session, { title: '第一条', body: '正常写入。', time: '01:00:00', commit: false });
+    await writeLogEntry(ctx, root, session, { title: '第一条', body: '正常写入。', time: '01:00:00' });
     const before = attempts.get(key) ?? 0;
 
     // 模拟并发写入者：在本次正式落盘前把一条合法条目追加进文件并抬高版本。
@@ -95,7 +95,7 @@ test('writeLogEntry：读-改-写之间文件被改过 → 拒旧底稿、重读
       r.content = next; r.version += 1; writeFileSync(abs, next, 'utf8');
     });
 
-    const report = await writeLogEntry(ctx, root, session, { title: '并发后写入', body: '本会话写入。', time: '02:00:00', commit: false });
+    const report = await writeLogEntry(ctx, root, session, { title: '并发后写入', body: '本会话写入。', time: '02:00:00' });
     assert.match(report, /已写入/);
 
     const text = readFileSync(logPath, 'utf8');

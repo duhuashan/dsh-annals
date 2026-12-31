@@ -50,9 +50,9 @@ test('工具数与 ctx.tools.register 实际注册数一致', () => {
     .map(String).filter((f) => f.endsWith('.js'))
     .map((f) => readFileSync(join(libDir, f), 'utf8')).join('\n');
   const n = (idx.match(/ctx\.tools\.register\s*\(/g) || []).length;
-  assert.equal(n, 5, `lib/ 下各模块实际注册了 ${n} 个工具，文档预期 5 —— 改了工具数要同步文档`);
-  const mentioned = DOCS.some(([, t]) => /五(个|种)工具|5\s*(个|种)?\s*工具/.test(t));
-  assert.ok(mentioned, '三份文档里找不到「五个工具」的计数表述');
+  assert.equal(n, 6, `lib/ 下各模块实际注册了 ${n} 个工具，文档预期 6 —— 改了工具数要同步文档`);
+  const mentioned = DOCS.some(([, t]) => /六(个|种)工具|6\s*(个|种)?\s*工具/.test(t));
+  assert.ok(mentioned, '三份文档里找不到「六个工具」的计数表述');
 });
 
 test('配置字段数：Config schema 与文档总数一致', () => {

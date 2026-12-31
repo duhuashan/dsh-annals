@@ -608,15 +608,25 @@ test('apply 注册技能、规矩、工具', (t) => {
   assert.ok(skill.content.length > 2500, `技能正文太短：${skill.content.length}`);
   assert.ok(skill.description.length <= 500, `描述超 500 字符：${skill.description.length}`);
 
-  assert.equal(ctx.registered.sections.length, 1);
-  assert.equal(ctx.registered.sections[0].name, 'annals');
-  assert.match(ctx.registered.sections[0].text, /日志系统/);
+  assert.equal(ctx.registered.sections.length, 6);
+  const section = ctx.registered.sections.find((x) => x.name === 'annals');
+  assert.ok(section, '应注册全局 annals section');
+  const sectionText = typeof section.text === 'function' ? section.text() : section.text;
+  assert.match(sectionText, /日志系统/);
   // 档位指令必须两半都在：只写「没说就是 B」会让 AI 把用户的「简单记」当空气
   // （2026-10-26 第 20 条就是踩这个坑记成了 B 档，用户当场指出）
-  assert.match(ctx.registered.sections[0].text, /简单记/, '注入段缺「用户说简单记→A」这半句');
-  assert.match(ctx.registered.sections[0].text, /详细记/, '注入段缺「用户说详细记→C」这半句');
+  const writeSection = ctx.registered.sections.find((x) => x.name === 'tool:annals_write');
+  assert.match(writeSection.text, /简单记/, '注入段缺「用户说简单记→A」这半句');
+  assert.match(writeSection.text, /详细记/, '注入段缺「用户说详细记→C」这半句');
+  assert.match(sectionText, /每轮结束前先判断该不该写日志/, '常驻提示应要求每轮收尾判断');
+  assert.match(sectionText, /annals_skip/, '常驻提示应给出「不该写」的抑制途径');
+  assert.ok(ctx.registered.sections.find((x) => x.name === 'tool:annals_query'), '应按工具注册使用策略段');
+  assert.ok(ctx.registered.sections.find((x) => x.name === 'tool:annals_read'));
+  assert.ok(ctx.registered.sections.find((x) => x.name === 'tool:annals_write'));
+  assert.ok(ctx.registered.sections.find((x) => x.name === 'tool:annals_ignore'));
+  assert.ok(ctx.registered.sections.find((x) => x.name === 'tool:annals_skip'));
 
-  assert.equal(ctx.registered.tools.length, 5);
+  assert.equal(ctx.registered.tools.length, 6);
   // annals_keys_apply 工具已删除（回填改走 scripts/apply-project-keys.mjs），不再注册
   assert.equal(ctx.registered.tools.find((x) => x.name === 'annals_keys_apply'), undefined, 'annals_keys_apply 已删除');
   const tool = ctx.registered.tools.find((x) => x.name === 'annals_init');
@@ -655,6 +665,15 @@ test('apply 注册技能、规矩、工具', (t) => {
   assert.equal(ignore.output.schema.type, 'string');
   assert.equal(typeof ignore.output.render, 'function');
   assert.deepEqual(ignore.output.render(null, 'x'), [{ type: 'text', text: 'x' }]);
+
+  const skip = ctx.registered.tools.find((x) => x.name === 'annals_skip');
+  assert.ok(skip, '没有注册 annals_skip —— 模型判断不写时的抑制途径');
+  assert.equal(skip.parameters.type, 'object');
+  assert.deepEqual(skip.parameters.required, ['reason']);
+  assert.equal(skip.parameters.additionalProperties, false);
+  assert.equal(skip.output.schema.type, 'string');
+  assert.equal(typeof skip.output.render, 'function');
+  assert.deepEqual(skip.output.render(null, 'x'), [{ type: 'text', text: 'x' }]);
 });
 
 test('apply persona=true 注册独立的人设 section', (t) => {
@@ -663,7 +682,7 @@ test('apply persona=true 注册独立的人设 section', (t) => {
   const ctx = makeCtx(root);
   apply(ctx, { persona: true });
 
-  assert.equal(ctx.registered.sections.length, 2);
+  assert.equal(ctx.registered.sections.length, 7);
   const persona = ctx.registered.sections.find((x) => x.name === 'annals-persona');
   assert.ok(persona, '开启 persona 后应注册 annals-persona section');
   assert.equal(persona.order, 100, '人设 section 应在 PERSONA_PREFIX(0) 与日志规矩(150) 之间');
@@ -702,8 +721,8 @@ test('apply persona=false 时即使 personaPreset=custom:id 也不注入', (t) =
     personaCustoms: [{ id: 'p1', name: '副本', text: '不应出现' }],
   });
 
-  assert.equal(ctx.registered.sections.length, 1);
-  assert.equal(ctx.registered.sections[0].name, 'annals');
+  assert.equal(ctx.registered.sections.length, 6);
+  assert.ok(ctx.registered.sections.find((x) => x.name === 'annals'));
 });
 
 test('apply 配置开关能关掉每一项', (t) => {
@@ -1407,7 +1426,7 @@ test('annals_write：type 参数必填、枚举四类（可多选），描述写
   assert.equal(type.minItems, 1);
   assert.ok(tool.parameters.required.includes('type'), 'type 应必填');
   assert.match(type.description, /发现（.*决策（.*避坑（.*交付（/);
-  assert.match(type.description, /四类都不像就不写（见 annals 技能 §1）/);
+  assert.match(type.description, /四类都不像就不写（见系统提示「日志系统」）/);
 });
 
 test('annals_write：缺 type / 类型非法 / 不是数组都友好拒绝且不落盘', async (t) => {
@@ -1502,20 +1521,20 @@ test('annals_write：发现类型可写入 [type=发现]', async (t) => {
   assert.ok(text.includes('[type=发现]'), '发现应写入为 [type=发现]');
 });
 
-test('annals_write：commit:false 只写不提交', async (t) => {
+test('annals_write：不再提供 commit 参数，成功调用总是提交', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root);
   apply(ctx, {});
   const tool = ctx.registered.tools.find((x) => x.name === 'annals_write');
+  assert.equal('commit' in tool.parameters.properties, false, 'commit 参数已删除');
+  assert.equal(tool.parameters.additionalProperties, false);
   const report = await tool.execute(
-    { title: '不提交', body: '正文。', type: ['交付'], time: '00:00:09', commit: false },
+    { title: '总是提交', body: '正文。', type: ['交付'], time: '00:00:09' },
     { agent: makeAgent({ header: {} }) },
   );
   assert.match(report, /已写入/);
-  assert.equal(ctx.shell.calls.some((c) => c.command.startsWith('git add')), false, 'commit:false 不应调 git add');
-  assert.equal(ctx.shell.calls.some((c) => c.command.startsWith('git commit')), false, 'commit:false 不应调 git commit');
-  assert.match(report, /commit:false/);
+  assert.ok(ctx.shell.calls.some((c) => c.command.startsWith('git commit -F -')), '成功调用总是提交');
 });
 
 test('annals_write：提交失败时条目保留、报告降级不抛错', async (t) => {
@@ -3604,10 +3623,10 @@ test('环境提醒先发 + 官方摘要晚到：一轮仍只提醒一次，不�
 
 const REMINDER_TAIL = [
   '不要再调用其他工具查证，直接根据你已有的本轮上下文判断该不该写日志：',
-  '- 该写：如果没有加载过 `annals` 技能，请加载，然后只调用一次 `annals_write` 写日志。',
+  '- 该写：如果没有加载过 `annals` 技能，请加载，然后只调用一次 `annals_write` 写日志（`type` 必填：发现/决策/避坑/交付，可多选）。',
   '- 不该写：不要写日志，用一句话说明「不记：原因是…」。四类都不像、纯查询/中间产物、用户说不用记，都不该记。',
   '',
-  '这条提醒由 `dsh-annals` 插件发出，每个轮次最多一次。写日志记得带 type（发现/决策/避坑/交付，可多个）。',
+  '这条提醒由 `dsh-annals` 插件发出，每个轮次最多一次。',
 ].join('\n');
 
 test('提醒文案：四类模板带线索和用户定稿的公共尾部', () => {
@@ -3620,7 +3639,7 @@ test('提醒文案：四类模板带线索和用户定稿的公共尾部', () =>
   assert.ok(files.text.includes('- 官方文件清单（共 2 个）：\n  - `src/a.js`\n  - `docs/b.md`'));
   assert.ok(files.text.includes('- 本轮调用过的工具（调用次数；不代表哪个工具改了什么）：`read`×3、`write`×2'));
   assert.ok(files.text.endsWith(REMINDER_TAIL));
-  assert.ok(files.text.includes('写日志记得带 type（发现/决策/避坑/交付，可多个）。'), '提醒尾部应提示 type');
+  assert.ok(files.text.includes('写日志（`type` 必填：发现/决策/避坑/交付，可多选）。'), '提醒尾部应提示 type');
   assert.doesNotMatch(files.text, /不要跳过|请现在处理/);
 
   const present = buildReminderMessage('present', {
@@ -3643,7 +3662,7 @@ test('提醒文案：四类模板带线索和用户定稿的公共尾部', () =>
 
   const nudge = buildReminderMessage('nudge', { tools: new Map([['pwsh', 2]]) });
   assert.equal(nudge.summary, '本轮有动手类工具调用，自查是否要写日志');
-  assert.ok(nudge.text.startsWith('本轮调用过动手类工具，但还没有写今天的日志。\n\n请根据本轮已有上下文自查：本轮有值得记的（按 annals 技能 §1 四类：发现 / 决策 / 避坑 / 交付）就写一条，没有就跳过。'));
+  assert.ok(nudge.text.startsWith('本轮调用过动手类工具，但还没有写今天的日志。\n\n请根据本轮已有上下文自查：本轮有值得记的（按「日志系统」的四类：发现 / 决策 / 避坑 / 交付）就写一条，没有就跳过。'));
   assert.ok(nudge.text.includes('`pwsh`×2'));
   assert.ok(nudge.text.endsWith(REMINDER_TAIL));
 
@@ -3721,7 +3740,7 @@ test('提醒注入：官方路径 + 工具次数，PTC 嵌套计数且按轮清�
   assert.match(text, /`run_code`×1/);
   assert.match(text, /`write`×1/);
   assert.doesNotMatch(text, /`write`×2/);
-  assert.match(text, /该写：如果没有加载过 `annals` 技能，请加载，然后只调用一次 `annals_write` 写日志。/);
+  assert.match(text, /该写：如果没有加载过 `annals` 技能，请加载，然后只调用一次 `annals_write` 写日志（`type` 必填：发现\/决策\/避坑\/交付，可多选）。/);
 
   emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 2 } });
   writeFileSync(join(root, 'gamma.txt'), 'g\n', 'utf8');
@@ -3763,7 +3782,7 @@ test('nudge：动手工具 + 无事实变化 + 未写日志 + 开 nudge → 恰�
   const message = h.agent.steers[0];
   const text = message.content[0].text;
   assert.ok(text.startsWith('本轮调用过动手类工具，但还没有写今天的日志。'));
-  assert.match(text, /有值得记的（按 annals 技能 §1 四类：发现 \/ 决策 \/ 避坑 \/ 交付）就写一条，没有就跳过/);
+  assert.match(text, /有值得记的（按「日志系统」的四类：发现 \/ 决策 \/ 避坑 \/ 交付）就写一条，没有就跳过/);
   assert.match(text, /`pwsh`×1/);
   assert.equal(message.source.summary, '本轮有动手类工具调用，自查是否要写日志');
 });
@@ -3831,4 +3850,87 @@ test('nudge：会话静音或子代理会话 → 不发自查提醒', async (t) 
   emitPreExecute(sub.ctx, sub.agent, 'pwsh', { command: 'echo hi' }, { callId: 'nudge-sub-1' });
   emit(sub.ctx, 'agent/turn-stopping', { agent: sub.agent, turn: 1 });
   assert.equal(sub.agent.steers.length, 0, '默认 skipSubagents 时不发自查提醒');
+});
+
+// ---------------------------------------------------------------------------
+// annals_skip：模型判断不写时抑制本轮提醒（提醒只作兜底）
+// ---------------------------------------------------------------------------
+
+test('annals_skip：reason 必填，空值拒绝；成功标记本轮已判断', async (t) => {
+  const h = await openNudgeTurn(t, { nudge: true }, { id: 'session-skip-reason' });
+  const skip = h.ctx.registered.tools.find((x) => x.name === 'annals_skip');
+  assert.ok(skip, '默认应注册 annals_skip');
+  await assert.rejects(() => skip.execute({}, { agent: h.agent }), /reason 必须是非空字符串/);
+  await assert.rejects(() => skip.execute({ reason: '   ' }, { agent: h.agent }), /reason 必须是非空字符串/);
+
+  const out = await skip.execute({ reason: '纯查询，没有持久改变' }, { agent: h.agent });
+  assert.match(out, /已记录/);
+  emitPreExecute(h.ctx, h.agent, 'pwsh', { command: 'echo hi' }, { callId: 'skip-mark-1' });
+  emit(h.ctx, 'agent/turn-stopping', { agent: h.agent, turn: 1 });
+  assert.equal(h.agent.steers.length, 0, 'annals_skip 后本轮不发提醒');
+});
+
+test('annals_skip：抑制文件/自查提醒；下一轮重新判断', async (t) => {
+  const h = await openNudgeTurn(t, { nudge: true }, { id: 'session-skip-file' });
+  const skip = h.ctx.registered.tools.find((x) => x.name === 'annals_skip');
+  writeFileSync(join(h.root, 'changed.txt'), 'x\n', 'utf8');
+  emitPreExecute(h.ctx, h.agent, 'pwsh', { command: 'echo hi' }, { callId: 'skip-file-1' });
+  await skip.execute({ reason: '改动只是临时文件' }, { agent: h.agent });
+  emit(h.ctx, 'agent/turn-stopping', { agent: h.agent, turn: 1 });
+  emit(h.ctx, 'agent/turn-stopping', { agent: h.agent, turn: 1 });
+  assert.equal(h.agent.steers.length, 0, '本轮已判断不写，文件与自查提醒都抑制');
+
+  emit(h.ctx, 'session/event', h.session, { type: 'turn/start', data: { turn: 2 } });
+  emitPreExecute(h.ctx, h.agent, 'pwsh', { command: 'echo hi' }, { callId: 'skip-file-2' });
+  emit(h.ctx, 'agent/turn-stopping', { agent: h.agent, turn: 2 });
+  assert.equal(h.agent.steers.length, 1, '下一轮未跳过时提醒恢复（兜底）');
+  assert.match(h.agent.steers[0].content[0].text, /本轮调用过动手类工具/);
+});
+
+test('annals_skip：抑制环境提醒', async (t) => {
+  const h = await openEnvTurn(t, { nudge: true });
+  const skip = h.ctx.registered.tools.find((x) => x.name === 'annals_skip');
+  writeFileSync(join(h.profile, 'cordis.patch.yml'), '[]\n# env changed\n', 'utf8');
+  await skip.execute({ reason: '环境变化不是本会话的活' }, { agent: h.agent });
+  emit(h.ctx, 'agent/turn-stopping', { agent: h.agent, turn: 1 });
+  assert.equal(h.agent.steers.length, 0, 'annals_skip 后环境提醒也被抑制');
+});
+
+test('工具策略分段：随工具开关与 section 开关渲染；reminder 关闭时不注册 annals_skip', (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const ctx = makeCtx(root);
+  apply(ctx, { queryTool: false, readTool: false, writeTool: false });
+  const names = ctx.registered.sections.map((x) => x.name);
+  assert.ok(names.includes('annals'));
+  assert.ok(names.includes('tool:annals_ignore'));
+  assert.ok(names.includes('tool:annals_skip'));
+  assert.ok(!names.includes('tool:annals_query'), 'queryTool=false 时不应注册 query 策略段');
+  assert.ok(!names.includes('tool:annals_read'), 'readTool=false 时不应注册 read 策略段');
+  assert.ok(!names.includes('tool:annals_write'), 'writeTool=false 时不应注册 write 策略段');
+  const globalText = ctx.registered.sections.find((x) => x.name === 'annals').text();
+  assert.match(globalText, /手写当天日志文件/, 'writeTool=false 时全局提示应改说手写');
+  assert.doesNotMatch(globalText, /调 `annals_write`/);
+
+  const off = makeCtx(root);
+  apply(off, { reminder: false });
+  assert.equal(off.registered.tools.find((x) => x.name === 'annals_skip'), undefined, 'reminder=false 时无需 annals_skip');
+  assert.equal(off.registered.sections.find((x) => x.name === 'tool:annals_skip'), undefined);
+});
+
+test('该不该写的判据只在常驻系统提示里；技能正文不重复', (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  apply(ctx, {});
+  const skill = ctx.registered.skills[0].content;
+  const globalText = ctx.registered.sections.find((x) => x.name === 'annals').text();
+  assert.match(globalText, /\*\*总判据\*\*/);
+  assert.match(globalText, /\*\*四类事件\*\*/);
+  assert.match(globalText, /\*\*验收并条\*\*/);
+  assert.match(globalText, /每轮结束前先判断该不该写日志/);
+  assert.doesNotMatch(skill, /\*\*总判据\*\*/, '技能正文不再重复该不该写判据');
+  assert.doesNotMatch(skill, /四类事件/, '技能正文不再重复四类事件');
+  assert.doesNotMatch(skill, /该不该写/, '技能正文连指针都不留');
 });
