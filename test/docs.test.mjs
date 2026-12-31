@@ -319,3 +319,35 @@ test('提醒尾部与技能都要求 type 必填；技能描述只做路由', ()
   assert.ok(!/不含封卷|不含待办/.test(P), 'SKILL_DESCRIPTION 不应再写已取消机制');
   assert.match(P, /annals_query/);
 });
+
+// CHANGELOG 的历史版本段必然提到当年还在的东西（`annals_links`、`links.js` …），
+// 那些不能改；但「未发布」段是对下一个版本的承诺，写成已删工具就是假承诺。
+// 只看这一段：凡提到 `annals_*` 工具名，必须当前真的注册了，或该行本身在讲删除。
+test('CHANGELOG 未发布段不把已删工具/模块写成现有能力', () => {
+  const C = read('CHANGELOG.md');
+  const start = C.indexOf('## [未发布]');
+  assert.ok(start >= 0, 'CHANGELOG 缺少「未发布」段');
+  const next = C.indexOf('\n## [', start + 1);
+  const section = next < 0 ? C.slice(start) : C.slice(start, next);
+
+  const libDir = join(ROOT, 'lib');
+  const code = readdirSync(libDir, { recursive: true })
+    .map(String).filter((f) => f.endsWith('.js'))
+    .map((f) => readFileSync(join(libDir, f), 'utf8')).join('\n');
+  const registered = new Set(
+    [...code.matchAll(/ctx\.tools\.register\s*\(\s*\{\s*name:\s*'([a-z_]+)'/g)].map((m) => m[1]),
+  );
+  assert.ok(registered.size > 0, '没能从 lib/ 里解析出任何已注册工具名');
+
+  for (const line of section.split('\n')) {
+    const deleting = /删掉|删除|移除|不再/.test(line);
+    if (!deleting) {
+      for (const m of line.matchAll(/\bannals_[a-z_]+\b/g)) {
+        assert.ok(registered.has(m[0]), `CHANGELOG 未发布段把 ${m[0]} 写成现有工具，但 lib/ 没有注册它`);
+      }
+    }
+    for (const m of line.matchAll(/(?:lib|scripts)\/[A-Za-z0-9_/.-]+\.(?:js|mjs)/g)) {
+      assert.ok(existsSync(join(ROOT, m[0])), `CHANGELOG 未发布段引用了不存在的模块 ${m[0]}`);
+    }
+  }
+});

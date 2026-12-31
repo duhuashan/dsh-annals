@@ -240,7 +240,7 @@ return hasGen ? 'enabled' : 'undecided';
 ```
 查询串 → tokenize → 对全库条目算 BM25F 四字段分 → 收集 BM25F > 0 的候选
                                                               ↓
-                              top-1 裸分 < ABSTAIN_FLOOR ? 返回空 : 排序 → REL_FLOOR 相对最高分过滤 → 取片段
+                                          排序 → REL_FLOOR 相对最高分过滤 → 取片段
 ```
 
 ### `tokenize`：空格分词 + 中文 bigram
@@ -273,28 +273,29 @@ for (const part of raw.split(/[\s,，、;；|]+/)) {
 
 文档频率 `n` 取该词在标题/正文/子项/围栏任一字段出现的条目数，`N` 是本次快照的条目数。`idf = log((N - n + 0.5) / (n + 0.5) + 1)`（标准 BM25 idf，不再归一化到 0..1）。查询词条直接使用 `tokenize()` 的输出（整段原样词条 + 中文 bigram），不是评测 runner 的 `terms()`。
 
-### 弃权：top-1 绝对阈值
+### 没有绝对弃权线（2026-12-31 删除）
 
-`coverageOf` 与 `RECALL_FLOOR` 已移除。T-3b 起 `search()` 先收集全库 `BM25F > 0` 的裸分并排序，再看 top-1：若 top-1 裸分小于 `ABSTAIN_FLOOR`（当前 `10.2`），整条查询直接返回空，`candidateCount = 0`；否则进入 `REL_FLOOR` 相对过滤。弃权判断只看整条查询的 top-1，不在单条 `scoreEntry` 里逐条截断。
+`coverageOf` / `RECALL_FLOOR`（T-3b 移除）与 `ABSTAIN_FLOOR`（2026-12-31 移除）都不在了。`search()` 收集全库 `BM25F > 0` 的候选、排序后直接按 `REL_FLOOR` 相对过滤；返回空只剩一种成因 —— **全库没有任何查询词命中**。
 
-`ABSTAIN_FLOOR` 是绝对 BM25F 分，不是 0..1 的概率。取值方法是「正题 top-1 裸分最小值」与「无答案样本 top-1 裸分最大值」之间；语料显著增长后 idf 会整体上涨、分数同步抬高，需按同一方法重新校准。`search()` 第四个可选参数 `abstainFloor` 覆盖该值（传 `0` 关闭弃权），供小语料合成测试使用；生产入口 `annals_query` 始终使用默认值。
+**为什么绝对分数线不可用**：BM25F 裸分随查询词条数一起增长，且跨查询不可比（Lucene `BM25Similarity` 无上界，OpenSearch 的检索置信度文档明写 BM25 分不跨查询可比）。实测语料 1055 条：「日志」「插件」「重启」「缓存」「检索」「门控」「避坑」这 7 个短查询的全库 top-1 只有 `1.45`～`8.29` 分，而 `ABSTAIN_FLOOR = 10.2` 把它们整批判成「库里没有」；换成整句提问，同一批条目随便二三十 分。这条线还与 `annals_query` 自己的描述（「用你记得的关键词就行，别写整句话」）直接冲突。
 
-**已知限制**：个别无答案题的 top-1 与正题同域、裸分高于部分正题（评测中 `ar004` 就是这种情况）；任何绝对阈值想弃权它都会误杀一批正题，因此这类负题只保留返回，由人工判读，不牺牲正题召回。
+**为什么换覆盖率也不行**：`coverageOf`（被命中的查询字符数 / 查询总字符数）实测同样分不开 —— 65 题评测集里 63 道正题的 top-1 覆盖率最低 `0.077`，两道无答案负题反而是 `0.273`（`p003`）与 `0.444`（`ar004`）；要挡住这两道负题，门槛得提到 `0.55`，代价是 63 道正题里 36 道被误杀。正负两类在覆盖率上同样重叠。
+
+**代价与兜底**：库里真没这事时也会返回 5 条低分结果。兜底不靠阈值，靠 `render()` 末尾「另有 N 条只蹭到了查询中的个别词」让模型知道结果可能很弱；「这里搜不到不代表从未做过」只在真正零命中时出现。
 
 ### 相对阈值与短语信号
 
 | 常量 | 值 | 作用 |
 |---|---|---|
 | `REL_FLOOR` | `0.25` | **相对**最低分：低于最高分这个比例的丢掉 |
-| `ABSTAIN_FLOOR` | `10.2` | **绝对**弃权阈值：top-1 裸分低于它就整条返回空 |
 
-光有相对阈值不够：全库都没有的词或几乎不匹配的查询，所有候选分都很低，`REL_FLOOR` 仍会放「矮子里的高个」；`ABSTAIN_FLOOR` 先挡住这一类。`ABS_FLOOR` 是更早的归一化分数下限，已随 BM25F 移除；`ABSTAIN_FLOOR` 是针对 BM25F 裸分重新校准的绝对下限。
+`REL_FLOOR` 只解决「噪声排在有价值的结果旁边」：没有它，只在子项里蹭到一次「插件」的条目也会挤进结果。它不负责回答「库里到底有没有」—— 那是全库尺度的问题，任何单一查询内的相对量都答不了。`ABS_FLOOR` 是更早的归一化分数下限，已随 BM25F 移除。
 
 整串短语仍是强信号：`tokenize()` 保留整段查询词条（如「门控开关」），它在字段内的出现次数会作为 BM25F 词条计入。已没有固定 `PHRASE_BONUS = 0.5` 或 0..1 封顶，也没有「整串出现可跳过覆盖率门」的特殊通道。
 
 ### 单阶段检索（2026-12-29 去掉标题门控；T-2 换 BM25F）
 
-每次查询都对全部条目跑 `scoreEntry`（BM25F），收集 `BM25F > 0` 的候选；先按 top-1 与 `ABSTAIN_FLOOR` 判断是否整条弃权，通过后按 `REL_FLOOR` 过滤并取前 `limit` 条。返回里的 `candidateCount` 是弃权通过后、相对阈值过滤前的候选总数，`render()` 用它算「另有 N 条」。
+每次查询都对全部条目跑 `scoreEntry`（BM25F），收集 `BM25F > 0` 的候选，按 `REL_FLOOR` 过滤并取前 `limit` 条。返回里的 `candidateCount` 是相对阈值过滤前的候选总数，`render()` 用它算「另有 N 条」。
 
 **为什么去掉两阶段**：旧实现先只扫标题，标题命中够 3 条就不再下钻正文；标题一个查询词都不含、正文却原样抄着整句查询的条目拿不到短语信号。千条规模下全库扫描也只是毫秒级，省下的时间抵不上漏掉最强信号。
 
@@ -310,13 +311,13 @@ for (const part of raw.split(/[\s,，、;；|]+/)) {
 
 剥掉「你好/帮我看看/我想问一下/谢谢」这类没有区分度的前缀。
 
-**为什么必须做**：寒暄会被切成额外查询词（含 bigram），它们一个都不可能出现在日志里，只会稀释真正关键词的匹配密度，把有效词的 BM25F 得分拉低，甚至让整条查询落到弃权阈值以下。
+**为什么必须做**：寒暄会被切成额外查询词（含 bigram），它们一个都不可能出现在日志里，只会稀释真正关键词的匹配密度，把有效词的 BM25F 得分拉低，让泛词盖过真正要找的关键词。
 
 实现细节：中文候选项**必须按长度倒序拼接正则**。`/g` 是位置驱动的，若「我想问」排在「我想问一下」前面，「我想问一下检索…」会在位置 0 被吃掉，留下「一下，检索…」这半截残渣。
 
 ### 覆盖率：分母是查询串的字符数
 
-这是 T-2 及之前的历史口径，已在 T-3b 移除；保留标题只为不破坏旧文档链接。当前检索按上文「弃权：top-1 绝对阈值」执行。
+这是 T-2 及之前的历史口径，已在 T-3b 移除；保留标题只为不破坏旧文档链接。当前检索按上文「没有绝对弃权线」执行。
 
 ---
 
@@ -464,7 +465,7 @@ export function readFlag(config, field, fallback = true) {
 会话里的 annals View 默认有三个页签：**日志 / 检索 / 概览**；设置里打开 `memo` 后顶栏多一个 **备忘录** 页签（没有范围切换、不显示「＋ 写日志」；`tab` 状态在开关关掉后派生回落为 `log`）。日志和检索共用顶部的「本会话 / 全部」范围切换，默认「全部」；概览始终统计全库。日志页与检索页左栏共用同一宽度（`sideWidth`，默认 360，范围 260–640；容器宽 < `sideWidth` + 420 时切抽屉；宽度存 `localStorage['dsh-annals.sideWidth']`，可拖动分界调整、双击复位）。左栏按天虚拟化（只渲染视口附近的天，高度先估算、渲染后实测缓存）；拖动分界时每帧只直接写两页左列与分界线的样式，不触发 React 渲染，松手才提交 `sideWidth`。日志左栏与检索命中行的标题前是 24px 四段类型圆环（`typeRing`，四段弧 `ANNALS_RING_SEGMENTS`，颜色 `ANNALS_TYPE_RING` 深/浅两套四角色环配色，圆心为 `num`，无 type 时四段全暗）；检索命中行条号进圆环后 meta 只留日期与会话标记，不再重复写「第 N 条」。右栏条目头与检索详情头仍用 `typeBadges` 文字徽标，颜色共用 `ringColors[value]`（与左栏圆环同一套四色）。数据走 `/annals/api/*`，其中日志、树、摘要、搜索、概览、单条正文都是 GET；会改状态的有 `/annals/api/mute`（暂停开关）、`POST /annals/api/entry`（界面新建 / 编辑 / 删除日志）和 `POST /annals/api/memos`（备忘录新增 / 修改 / 删除）。
 
 - `GET /annals/api/tree`、`day`、`stream`、`briefs`：日期表、单日条目、逐行正文流与日程摘要；条目带 `session` 和 `fmt`。`briefs` 另带 `sessionRoot`、`editAvailable`、`writeAvailable`、`memoAvailable`（`since` 命中的 unchanged 分支也带后三个可用性标志，开关热切换后不刷新日志也能拿到新值），客户端据此显示「本会话」、编辑按钮、「＋ 写日志」和备忘录页签。
-- `GET /annals/api/search?q=&sort=&limit=&scope=`：调用 `query.js` 的 `searchView`（给界面用的解析式全文检索）。布尔匹配由 `parseViewQuery` / `matchViewEntry` 决定；`relevance` 排序复用全库 BM25F 裸分（`buildBm25Stats` + `scoreEntry`，不做弃权、不套 `REL_FLOOR`、不截断命中），`date` / `length` 排序逻辑不变；`scope=self` 只保留根会话及其子代理的条目。每个命中带规范化 `snippet`：固定 120 字窗口，正文有查询词围绕最早出现位置开窗，只在标题命中时取正文开头，窗口外补省略号；空正文返回空串由客户端显示占位。
+- `GET /annals/api/search?q=&sort=&limit=&scope=`：调用 `query.js` 的 `searchView`（给界面用的解析式全文检索）。布尔匹配由 `parseViewQuery` / `matchViewEntry` 决定；`relevance` 排序复用全库 BM25F 裸分（`buildBm25Stats` + `scoreEntry`，不套 `REL_FLOOR`、不截断命中），`date` / `length` 排序逻辑不变；`scope=self` 只保留根会话及其子代理的条目。每个命中带规范化 `snippet`：固定 120 字窗口，正文有查询词围绕最早出现位置开窗，只在标题命中时取正文开头，窗口外补省略号；空正文返回空串由客户端显示占位。
 - `GET /annals/api/overview`：调用 `stats.js` 的 `buildOverview`，统计条数 / 字数、最近 7 天、趋势、长度分布与标记统计。
 - `POST /annals/api/entry`（JSON `{ action, session, ... }`）：`create` 走 `writeLogEntry`（允许历史缺文件日期与多行正文），`update` / `delete` 走 `authoring.js`；删除当天唯一一条时还需 `deleteWholeDay: true`。路由不接受客户端传 cwd，仍按 session 解析工作区；`editAvailable` 为假时返回 409。
 - `GET /annals/api/memos?session=` 返回 `{ entries }`（倒序），`POST /annals/api/memos`（JSON `{ action: create|update|delete, session, text|time, text }`）走 `core/memo.js`。它固定读写工作区的 `日志\备忘录.md`，只认能解析到工作区的 session，不接受 cwd 参数；`memoAvailable` 为假时 GET/POST 都返回 409 且不碰文件；文件不存在时 GET 返回空列表且不创建。文件格式：`# 备忘录` 标题、每条 `## YYYY-MM-DD HH:mm:ss` + 空行 + 正文，条目间空行，CRLF。同秒撞时间用 `nextMemoTime` 递增。内容长度上限 20000 字符；body 里出现 `## YYYY-MM-DD HH:mm:ss` 形状的行会被拒绝写入，以免破坏文件分隔。备忘录不注册工具、不注入提示、不进日志解析/索引/检索/概览，也不受 `enabled` 总开关之外的任何 AI 侧能力影响；与 `enabled` 互不株连。

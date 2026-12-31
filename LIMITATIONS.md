@@ -176,7 +176,7 @@ loaded skill "annals" source must be a string
 
 ## 五、检索的已知局限
 
-弃权阈值与漂移、`ar004` 类无答案题、日志正文抄查询原文的反噬、短语信号等，见 [ARCHITECTURE.md](ARCHITECTURE.md#检索算法) 的「检索算法」章节；这里只留指针，不再复述。
+绝对弃权线为何被删除（以及覆盖率为何同样分不开正负题）、`ar004` 类无答案题、日志正文抄查询原文的反噬、短语信号等，见 [ARCHITECTURE.md](ARCHITECTURE.md#检索算法) 的「检索算法」章节；这里只留指针，不再复述。
 
 ---
 
