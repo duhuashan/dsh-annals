@@ -4,7 +4,19 @@
 
 ## [未发布]
 
-（暂无；下一个版本的内容写在这里。）
+### 修复
+
+- **修复 DSH 0.4.0-rc.2 下工具参数 schema 不受支持**：`annals_write.type` 与 `annals_read.ids` 上的 `minItems` 超出 DSH 的 JSON Schema 子集，PTC 投影此前捕获异常后退化成 `unknown`，模型看不到参数结构。删除两处 `minItems`，空值与必填仍由执行层校验；新增基于真实 `assertSupportedJsonSchema` 与 `jsonSchemaToTs` 的测试，覆盖全部六个工具的入参/输出与关键投影。
+- **annals_write 参数校验一次报全**：date/time/title/body/items/project/type/ref/supersedes 的形状错误一次收集并一起报告；`ref`/`supersedes` 非数组时给出 `["id"]` 数组示例；校验失败不落盘。
+
+### 新增
+
+- **适配官方 Agent 预设**：`standard` / `cordis` / `ptc` 默认完整启用；`chat` / `minimal` 默认停用（`disabledPresets` 默认 `['chat', 'minimal']`）。停用预设不注入初始化引导与项目键、不提醒，并通过 `agent.ctx.tools.restrict({ deny })` 按 Agent 隐藏六个 annals 工具（含 PTC 程序绑定）；预设切换时解除/重装，错过的会话在 `turn/start` 前补齐。
+
+### 兼容 / 注意
+
+- profile 里显式配置的 `disabledPresets` 仍会覆盖默认名单，不会自动追加；升级已有 profile 时要保留 `chat`、`minimal` 才能继续停用这两个官方预设。
+- 宿主必须提供 `agent.ctx.tools.restrict({ deny })` 才能隐藏工具；没有该接口时只停用引导与提醒，工具仍可能可见并记录警告。
 
 ## [0.12.1] — 2027-01-01
 

@@ -6,6 +6,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync, rmSync, statSync, utimesSync, unlinkSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join, dirname, resolve, relative, sep } from 'node:path';
+import { assertSupportedJsonSchema } from '@deepseek-ai/dsh-tools';
+import { jsonSchemaToTs } from '@deepseek-ai/dsh-tool-registry-ptc';
 
 import {
   apply,
@@ -349,6 +351,22 @@ function makeAgent(session, injects = []) {
   };
 }
 
+/** 带 per-Agent tools.restrict 记录的 agent（用于验证停用预设隐藏工具）。 */
+function makeMaskableAgent(session, injects = []) {
+  const masks = [];
+  const agent = makeAgent(session, injects);
+  agent.ctx = {
+    tools: {
+      restrict(filter) {
+        const record = { filter, released: false };
+        masks.push(record);
+        return () => { record.released = true; };
+      },
+    },
+  };
+  return { agent, masks };
+}
+
 // ---------------------------------------------------------------------------
 // 纯函数
 // ---------------------------------------------------------------------------
@@ -402,6 +420,11 @@ test('Config：导出 Standard Schema，validate 填充默认值', () => {
   assert.equal(defaults.value.nudge.get(), true, 'nudge 默认应为 true');
   assert.equal(defaults.value.personaPreset.get(), 'standard', 'personaPreset 默认应为 standard');
   assert.deepEqual(defaults.value.personaCustoms.get(), [], 'personaCustoms 默认应为空数组');
+  assert.deepEqual(
+    defaults.value.disabledPresets.get(),
+    ['chat', 'minimal'],
+    '默认停用官方 chat 与 minimal（其它官方预设默认启用）',
+  );
 
   const custom = Config['~standard'].validate({
     reminder: false,
@@ -654,7 +677,6 @@ test('apply 注册技能、规矩、工具', (t) => {
   assert.equal(read.parameters.additionalProperties, false);
   assert.equal(read.parameters.properties.ids.type, 'array');
   assert.equal(read.parameters.properties.ids.items.type, 'string');
-  assert.equal(read.parameters.properties.ids.minItems, 1);
   assert.equal(read.output.schema.type, 'string');
   assert.equal(typeof read.output.render, 'function');
   assert.deepEqual(read.output.render(null, 'x'), [{ type: 'text', text: 'x' }]);
@@ -676,6 +698,39 @@ test('apply 注册技能、规矩、工具', (t) => {
   assert.equal(skip.output.schema.type, 'string');
   assert.equal(typeof skip.output.render, 'function');
   assert.deepEqual(skip.output.render(null, 'x'), [{ type: 'text', text: 'x' }]);
+});
+
+test('工具 schema 符合 DSH 支持的子集，PTC 投影不退化为 unknown', (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  apply(ctx, {});
+  assert.ok(ctx.registered.tools.length > 0, '应注册工具');
+  for (const tool of ctx.registered.tools) {
+    assert.doesNotThrow(
+      () => assertSupportedJsonSchema(tool.parameters),
+      `${tool.name} 的参数 schema 含 DSH 不支持的 JSON-Schema 关键字`,
+    );
+    const projected = jsonSchemaToTs(tool.parameters);
+    assert.notEqual(projected, 'unknown', `${tool.name} 的参数在 PTC 投影下退化为 unknown`);
+    assert.notEqual(projected.trim(), '', `${tool.name} 的参数 PTC 投影为空`);
+    if (tool.output?.schema !== undefined) {
+      assert.doesNotThrow(
+        () => assertSupportedJsonSchema(tool.output.schema),
+        `${tool.name} 的输出 schema 含 DSH 不支持的关键字`,
+      );
+      assert.notEqual(jsonSchemaToTs(tool.output.schema), 'unknown', `${tool.name} 的输出在 PTC 投影下退化为 unknown`);
+    }
+  }
+
+  const write = ctx.registered.tools.find((x) => x.name === 'annals_write');
+  const writeTs = jsonSchemaToTs(write.parameters);
+  assert.match(writeTs, /type: \("发现" \| "决策" \| "避坑" \| "交付"\)\[\];/, 'type 应是真实枚举数组，而不是 unknown');
+  assert.match(writeTs, /ref\?: string\[\];/, 'ref 应投影为可选字符串数组');
+  assert.match(writeTs, /supersedes\?: string\[\];/, 'supersedes 应投影为可选字符串数组');
+  const read = ctx.registered.tools.find((x) => x.name === 'annals_read');
+  const readTs = jsonSchemaToTs(read.parameters);
+  assert.match(readTs, /ids: string\[\];/, 'ids 应投影为必填字符串数组');
 });
 
 test('apply persona=true 注册独立的人设 section', (t) => {
@@ -968,6 +1023,100 @@ test('disabledPresets：glob 模式 demo-* 命中 → 不提醒', async (t) => {
   });
   emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
   assert.equal(agent.steers.length, 0, 'glob 命中应不提醒');
+});
+
+test('默认停用官方 chat / minimal：不注入引导与项目段，并按 Agent 隐藏六个 annals 工具', async (t) => {
+  for (const preset of ['chat', 'minimal']) {
+    const root = makeRoot();
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const ctx = makeCtx(root, { preset });
+    apply(ctx, {}); // 不显式传 disabledPresets，验证默认名单
+
+    const session = { id: `${preset}-session`, header: { origin: 'primary' } };
+    const injects = [];
+    const { agent, masks } = makeMaskableAgent(session, injects);
+    const projectSections = [];
+    agent.ctx.systemPrompt = { section(section) { projectSections.push(section); return () => {}; } };
+
+    emit(ctx, 'agent/created', { agent, source: 'startup' });
+    await tick();
+
+    assert.equal(masks.length, 1, `${preset} 应安装一次工具掩码`);
+    assert.equal(masks[0].released, false, `${preset} 的掩码应保持生效`);
+    const expectedNames = ctx.registered.tools.map((tool) => tool.name).sort();
+    assert.equal(expectedNames.length, 6, '应注册六个 annals 工具');
+    assert.deepEqual([...masks[0].filter.deny].sort(), expectedNames, '应隐藏全部已注册的 annals 工具');
+    assert.equal(projectSections.length, 0, `${preset} 不应注入项目键段`);
+    assert.equal(injects.length, 0, `${preset} 不应注入初始化引导`);
+  }
+});
+
+test('默认停用 chat / minimal：命中默认名单后收尾也不提醒', async (t) => {
+  for (const preset of ['chat', 'minimal']) {
+    const root = makeRoot();
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const ctx = makeCtx(root, { preset });
+    await initWorkspace(ctx, root);
+    apply(ctx, {});
+
+    const session = { id: `${preset}-reminder`, header: { origin: 'primary' } };
+    const { agent } = makeMaskableAgent(session);
+    emit(ctx, 'agent/created', { agent, source: 'startup' });
+    await tick();
+
+    emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
+    writeFileSync(join(root, 'x.js'), 'x\n', 'utf8');
+    emit(ctx, 'agent/turn-stopping', { agent, turn: 1 });
+    assert.equal(agent.steers.length, 0, `${preset} 默认停用后不应提醒`);
+  }
+});
+
+test('启用预设不挂工具掩码；预设切换时按新预设安装、去重并在启用时解除', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root, { preset: 'standard' });
+  apply(ctx, { disabledPresets: ['demo-*', 'minimal'] });
+
+  const session = { id: 'switch-session', header: { origin: 'primary' } };
+  const { agent, masks } = makeMaskableAgent(session);
+  ctx.agents = { get(id) { return id === 'switch-session' ? agent : undefined; } };
+
+  emit(ctx, 'agent/created', { agent, source: 'startup' });
+  await tick();
+  assert.equal(masks.length, 0, 'standard 默认启用，不应挂掩码');
+
+  emit(ctx, 'agent-preset/selected', 'switch-session', 'demo-persona');
+  assert.equal(masks.length, 1, '切到 demo-* 应安装掩码');
+  assert.equal(masks[0].released, false);
+
+  emit(ctx, 'agent-preset/selected', 'switch-session', 'demo-persona');
+  assert.equal(masks.length, 1, '同一停用预设重复事件不应叠加掩码');
+
+  emit(ctx, 'agent-preset/selected', 'switch-session', 'standard');
+  assert.equal(masks[0].released, true, '切回启用预设应解除掩码');
+
+  emit(ctx, 'agent-preset/selected', 'switch-session', 'minimal');
+  assert.equal(masks.length, 2, '再次进入停用预设应重新安装掩码');
+  assert.equal(masks[1].released, false);
+});
+
+test('错过 agent/created 的停用预设会话：turn/start 前补装工具掩码', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root, { preset: 'minimal' });
+  apply(ctx, {});
+
+  const session = { id: 'resumed-minimal', header: { origin: 'primary' } };
+  const { agent, masks } = makeMaskableAgent(session);
+  ctx.agents = { get(id) { return id === 'resumed-minimal' ? agent : undefined; } };
+
+  // 模拟恢复/热重载：不触发 agent/created，直接从 turn/start 开始。
+  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 1 } });
+  assert.equal(masks.length, 1, 'turn/start 应补装停用预设的掩码');
+  assert.equal(masks[0].released, false);
+
+  emit(ctx, 'session/event', session, { type: 'turn/start', data: { turn: 2 } });
+  assert.equal(masks.length, 1, '后续轮次不应重复安装掩码');
 });
 
 test('错过 agent/created 的会话：turn/start 补判状态后仍能提醒', async (t) => {
@@ -1425,7 +1574,6 @@ test('annals_write：type 参数必填、枚举四类（可多选），描述写
   assert.equal(type.type, 'array');
   assert.equal(type.items.type, 'string');
   assert.deepEqual(type.items.enum, ['发现', '决策', '避坑', '交付']);
-  assert.equal(type.minItems, 1);
   assert.ok(tool.parameters.required.includes('type'), 'type 应必填');
   assert.match(type.description, /发现（.*决策（.*避坑（.*交付（/);
   assert.match(type.description, /四类都不像就不写（见系统提示「日志系统」）/);
@@ -1456,6 +1604,50 @@ test('annals_write：缺 type / 类型非法 / 不是数组都友好拒绝且不
     /type 必须是字符串数组.*可选值：发现 \/ 决策 \/ 避坑 \/ 交付.*可多选/,
   );
   assert.deepEqual(snapshotTestTree(root), before, '拒绝必须发生在写条目前，零副作用');
+});
+
+test('annals_write：多个参数形状错误一次报全，ref 给出数组示例，且不落盘', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  apply(ctx, {});
+  const tool = ctx.registered.tools.find((x) => x.name === 'annals_write');
+  const agent = makeAgent({ header: {} });
+  const before = snapshotTestTree(root);
+  let message = '';
+  await assert.rejects(
+    () => tool.execute({
+      title: '**坏标题**',
+      body: '第一行\n第二行',
+      type: ['其他', ''],
+      items: '不是数组',
+      project: 'a[b]',
+      date: '2026-02-30',
+      time: '25:61:00',
+      ref: '0123456789abcdef',
+      supersedes: ['ok-id', 'bad\nid'],
+    }, { agent }),
+    (error) => {
+      message = error.message;
+      return true;
+    },
+  );
+  assert.match(message, /^参数校验未通过，共 10 处/);
+  for (const expected of [
+    /date 不是合法日期/,
+    /time 必须是零填充/,
+    /title 里不要写/,
+    /body 只能是一行/,
+    /items 必须是字符串数组/,
+    /project 只写键名/,
+    /type\[0\].*不合法/,
+    /type\[1\] 为空/,
+    /ref 必须是字符串数组；单个也写 \["id"\]（不要直接传字符串）/,
+    /supersedes\[1\] 不含方括号或换行/,
+  ]) {
+    assert.match(message, expected);
+  }
+  assert.deepEqual(snapshotTestTree(root), before, '聚合校验拒绝必须仍发生在写条目前，零副作用');
 });
 
 test('annals_write：默认注册，写入一条并落 CRLF、生成器后退出 0', async (t) => {

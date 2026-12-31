@@ -8,9 +8,9 @@
 dsh-annals/
 ├── lib/
 │   ├── index.js        · 薄入口 + barrel：inject/name/Config，re-export core/*
-│   ├── core/           · 叶子：paths/resources/prompts/messages/ids；机制与编排：impl（状态/写日志/工作区配置/忽略清单）、authoring（界面改删日志）、memo（备忘录文件读写与单文件提交）、detection（文件工具/日志路径识别）、env-surface（当前实例环境文件快照）、apply（薄编排）
+│   ├── core/           · 叶子：paths/resources/prompts/messages/ids/presets；机制与编排：impl（状态/写日志/工作区配置/忽略清单）、authoring（界面改删日志）、memo（备忘录文件读写与单文件提交）、detection（文件工具/日志路径识别）、env-surface（当前实例环境文件快照）、apply（薄编排）
 │   ├── tools/          · 六个工具各一文件：init/query/read/write/ignore/skip
-│   ├── events/         · 每个事件监听一文件：agent-created/session-events/tool-observer/reminder/dispose
+│   ├── events/         · 每个事件监听一文件：agent-created/preset-tools/session-events/tool-observer/reminder/dispose
 │   ├── query.js        · 检索算法，纯函数、不碰 ctx、可单测
 │   └── web/            · api.js（/annals/api 路由）、stats.js（概览统计）
 ├── scripts/            · 一次性/维护 CLI（不参与 runtime）
@@ -47,10 +47,10 @@ dsh-annals/
 - `resources.js` 包内资源读取；`messages.js` 消息构造；`prompts.js` 注入文本与工具描述
 - `impl.js` 工作区状态、写日志、目录扫描、工作区配置与忽略清单（`classifyWorkspace` / `initWorkspace` / `bootstrapWorkspace` / `writeLogEntry` 等）
 - `memo.js` 备忘录（`日志\备忘录.md`）：`parseMemoText` / `serializeMemoText` 纯函数读写同一格式，坏时间/重复时间/空条目/标题前杂物都抛 `备忘录文件格式错误` 整份拒绝；`createMemo` / `updateMemo` / `deleteMemo` 走 `ctx.fs`（写文件带 `replaceIfVersion`，遇到 `FS_STALE_VERSION` 提示刷新），`commitMemoFile` 只 `git add -- 备忘录.md` + `git commit -F - -- 备忘录.md`（独立日志仓工作目录为 `日志/`，主仓模式为工作区根、路径 `日志/备忘录.md`），提交失败不回滚已落盘内容；不跑索引生成器
-- `detection.js` 文件工具与日志路径识别；`session-mutes.js` 会话级暂停状态；`env-surface.js` 当前实例环境文件观察范围、快照与比较；`authoring.js` 界面改删的当天文本重建与生成器校验；`apply.js` 薄编排（skill / section / persona / Web API + 共享 deps）
+- `detection.js` 文件工具与日志路径识别；`session-mutes.js` 会话级暂停状态；`env-surface.js` 当前实例环境文件观察范围、快照与比较；`authoring.js` 界面改删的当天文本重建与生成器校验；`presets.js` 默认停用名单与 preset id 前缀/glob 匹配；`apply.js` 薄编排（skill / section / persona / Web API + 共享 deps）
 - `ids.js` 稳定条目 id 分配器（`allocateId`：64 位 CSPRNG → 16 位小写 hex）与 schema 版本（`SCHEMA_VERSION`）；`seq.js` 是条号水位 `.annals-seq.json` 的纯数据工具（只增不减，不是墓碑）
 
-`tools/` 每个工具一个文件（init / query / read / write / ignore，各导出一个 `register*`）；`events/` 每个监听一个文件（agent-created / session-events / tool-observer / reminder / dispose）。
+`tools/` 每个工具一个文件（init / query / read / write / ignore / skip，各导出一个 `register*`）；`events/` 每个监听一个文件（agent-created / preset-tools / session-events / tool-observer / reminder / dispose）。
 
 ---
 
@@ -62,13 +62,14 @@ dsh-annals/
 export const inject = ['skills', 'systemPrompt', 'tools', 'fs', 'shell', 'workingDirectory'];
 ```
 
-`agentPresets` 是可选服务，不写进 `inject`：`apply()` 用 `ctx.get?.('agentPresets') ?? ctx.agentPresets` 探测；服务缺席时插件照常加载，只是 `disabledPresets` 不生效。
+`agentPresets` 是可选服务，不写进 `inject`：`apply()` 用 `ctx.get?.('agentPresets') ?? ctx.agentPresets` 探测；服务缺席时插件照常加载，只是 `disabledPresets` 不生效。默认停用官方 `chat` / `minimal`，因为它们的 complete persona 取代了系统提示且不装配 annals 的引导语义；`standard` / `cordis` / `ptc` 默认启用。
 
 | 服务 / 钩子 | 用途 | 关键约束 |
 |---|---|---|
 | `ctx.skills.register()` | 注册 `annals` 技能 | **必须带 `source`**，否则加载时抛 `loaded skill "annals" source must be a string` |
 | `ctx.systemPrompt.section()` | 常驻规矩 `annals`（order 150，文本由 `buildSectionText({ writeTool, skipTool, reminder })` 生成）；`persona: true` 时另注入 `annals-persona`（order 100）；`agent/created` 注入 `annals-projects`（order 160）；各工具模块在工具可见且 `section` 开启时注册 `tool:annals_query/read/write/ignore/skip`（order 2600–2640） | 不依赖技能加载；每轮都在系统提示里；工具关闭时对应 `tool:annals_*` 段不注册；`reminder: false` 时不提 `annals_skip` 与收尾兜底，改为直接不写并说明理由 |
 | `ctx.tools.register()` | 注册 `annals_init` / `annals_query` / `annals_read` / `annals_ignore` / `annals_write` / `annals_skip`；项目键一次性回填改走 `scripts/apply-project-keys.mjs`（不再是工具） | 工具描述只写「做什么 + 返回什么 + 硬限制」；何时用、和别的工具的分工放 `tool:annals_*` 系统提示段 |
+| `agent.ctx.tools.restrict({ deny })` | 在停用预设（默认聊天/极简或 profile 自定义名单）的单个 Agent 作用域隐藏六个 annals 工具（含 PTC 程序绑定） | 必须从 `agent.ctx` 调用；掩码跟随 `agent-preset/selected` 解除/重装，并在 `turn/start` 补同步；宿主没有该接口时告警一次，无法隐藏工具 |
 | `ctx.fs.*` | 读写文件、判存在 | 直调时**必须传沙箱策略**，否则退回 `workspace-write` + 进程 cwd |
 | `ctx.shell.resolve()/execute()` | 跑 `git init` | 同样必须传会话策略 |
 | `ctx.workingDirectory.get(session)` | 拿工作区根 | 拿不到时抛错，所有调用点都包了 try |
@@ -77,8 +78,9 @@ export const inject = ['skills', 'systemPrompt', 'tools', 'fs', 'shell', 'workin
 
 | 事件 | 什么时候 | 用来做什么 |
 |---|---|---|
-| `agent/created` | 新会话建立 | 判定工作区状态，`undecided` 时注入一次询问引导 |
-| `session/event` → `turn/start` | 每轮开始 | 拍轮首所有日期日志的 mtime 快照表；`envReminder` 时另拍当前实例环境文件快照；重置逐轮状态 |
+| `agent/created` | 新会话建立 | 判定工作区状态，`undecided` 时注入一次询问引导；停用预设不注入项目键段，并安装该 Agent 的工具掩码 |
+| `agent-preset/selected` | 会话切换 preset（重新装配 Agent） | 停用时安装工具掩码，切回启用预设时解除；同一预设重复事件不叠加 |
+| `session/event` → `turn/start` | 每轮开始 | 拍轮首所有日期日志的 mtime 快照表；`envReminder` 时另拍当前实例环境文件快照；重置逐轮状态；停用预设补装工具掩码（覆盖热重载/恢复会话错过 `agent/created` 的情况） |
 | `session/event` → `deliverables/presented` | `present` 成功交付后 | 记本轮有交付与去重后的文件路径（含 PTC 嵌套）；基础触发依据和提醒线索 |
 | `session/event` → `tool/call` | 工具**执行前** | 文件工具（write/edit 等）按路径形状记 `wroteLog`；不再观察 shell |
 | `session/event` → `workspace/changes` | 官方摘要追加到会话时 | 若本轮 turn-stopping 先跑且 pending 匹配，`queueMicrotask` 后重判提醒 |

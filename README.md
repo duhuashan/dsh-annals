@@ -252,10 +252,19 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 | `envReminder` | `true` | 环境变更提醒（当前实例环境文件快照真的变了却没写日志；独立控制，默认开启） | ❌ 只能改 YAML |
 | `initTool` | `true` | 注册 `annals_init` 工具 | ❌ 只能改 YAML |
 | `skipSubagents` | `true` | 子代理会话不提醒 | ❌ 只能改 YAML |
-| `disabledPresets` | `[]` | 在这些 preset 的会话里不启用本插件（不提醒/不注入）；按 preset id 前缀匹配，含 `*` 时按 glob，具体预设名在 `cordis.patch.yml` 里配 | ❌ 只能改 YAML |
+| `disabledPresets` | `['chat', 'minimal']` | 在这些 preset 的会话里停用本插件：不提醒、不注入初始化引导/项目键，并按 Agent 隐藏六个 annals 工具；按 preset id 前缀匹配，含 `*` 时按 glob。默认停用官方聊天与极简；profile 里显式配置会**覆盖**默认名单，写 `[]` 表示不按预设停用 | ❌ 只能改 YAML |
 | `queryTool` | `true` | 注册 `annals_query` 工具 | ❌ 只能改 YAML |
 | `readTool` | `true` | 注册 `annals_read` 工具（按 id 批量读取完整条目与关系） | ❌ 只能改 YAML |
 | `writeTool` | `true` | 注册 `annals_write` 工具（写一条、算档位、跑生成器校验、失败回滚并提交；独立日志仓提交仓内全部改动，主仓只提交当天日志与条号水位文件） | ❌ 只能改 YAML |
+
+### 官方预设下的行为
+
+| 预设 | 默认 | 会看到什么 |
+|---|---|---|
+| `standard` / `cordis` / `ptc` | 启用 | 完整的常驻规矩、`annals` 技能、六个工具与提醒；`ptc` 中工具由 `run_code` 的程序绑定调用 |
+| `chat` / `minimal` | 停用 | 预设自己的 complete persona 会隐藏根系统提示与技能；插件也不注入初始化引导/项目键、不提醒，并在该 Agent 的工具表（含 PTC 绑定）隐藏六个 `annals_*` 工具 |
+
+停用名单按 `disabledPresets` 的 preset id 前缀/glob 匹配，profile 里的显式配置会覆盖默认名单而不是追加：想保留默认的聊天/极简停用并追加别的预设，记得把 `chat`、`minimal` 一起写进去（例如 `['chat', 'minimal', 'demo-*']`）。停用掩码跟随预设切换解除或重装；插件热重载/恢复旧会话错过 `agent/created` 时，会在下一轮 `turn/start` 前补齐。
 
 ### 人设页
 
@@ -347,11 +356,12 @@ node --test test/docs.test.mjs          # 文档一致性（计数/锚点/口径
 - **日志目录名固定为 `日志`（v0.9 起正文按月放 `日志\YYYY-MM\YYYY-MM-DD.md`，系统件在 `日志\_生成器\`）**。插件按 `日志\_生成器\build-index.mjs`、`日志\YYYY-MM\YYYY-MM-DD.md`（及版本戳 `日志\.annals-version.json`）定位，改成 `logs` 会被判「未启用」，得重新初始化。
 - **拒绝只停主动询问，不锁死**。拒绝后插件完全静默；反悔时 `annals_init(enabled=true)` 照常初始化。
 - **正文旧引用不做有效性判断**。头部 `ref` / `supersedes` 指向已删条目时默认由生成器清理，`--no-fix` / `--no-fix-semantic` / `--explain` 只警告不改；正文里的旧引用保留原文，不检查目标是否存在。
+- **停用预设隐藏工具依赖宿主接口**。`disabledPresets` 通过 `agent.ctx.tools.restrict({ deny })` 在单个 Agent 作用域隐藏工具；宿主没有这个接口时只停用引导/项目键与提醒，无法隐藏工具，会记一条警告。
 
 ## 延伸阅读
 
 - [ARCHITECTURE.md](ARCHITECTURE.md)：宿主契约、状态机、事实提醒与自查提醒引擎、检索算法与读取工具的取舍。
-- [LIMITATIONS.md](LIMITATIONS.md)：每一处「为什么不那么做」，17 条内部实现的推演与实测记录。
+- [LIMITATIONS.md](LIMITATIONS.md)：每一处「为什么不那么做」，18 条内部实现的推演与实测记录。
 
 ## 许可证
 

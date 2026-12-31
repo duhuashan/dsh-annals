@@ -195,3 +195,15 @@ loaded skill "annals" source must be a string
 每次增/改/删后尝试 git 提交：独立日志仓（`日志\.git`）里只 `git add -- 备忘录.md` 并 `git commit -- 备忘录.md`，不会带上日志仓里其它未提交改动；主仓模式只提交 `日志/备忘录.md`。没有 git、没有提交身份或 commit 失败时，内容已经落盘，接口返回 `commit.ok:false` 和错误文本，不回滚——与 `annals_write` 的「生成器失败才回滚」不同，备忘录没有生成器校验这一层，git 只是尽力记一笔。文件里同时有多条备忘时，只有改到的那一次提交会随当前文件内容一起提交。
 
 ---
+
+## 七、预设停用与工具掩码
+
+### 18. 停用预设不删根工具，而是在 Agent 作用域加拒绝掩码
+
+插件把六个工具注册在 profile 根作用域，所有 Agent 默认继承；而官方 `chat` / `minimal` 用自己的 complete persona 取代系统提示，却没有（也无需）装配 annals 的工具语义。默认让这两个官方预设命中 `disabledPresets`：创建 Agent 时不再注入初始化引导与项目键段，收尾提醒直接跳过，并在 `agent.ctx` 上调用 `tools.restrict({ deny: [六个 annals 工具名] })`，把工具从该 Agent 的声明、PTC 程序绑定和工具 guidance 中一起隐藏。预设切换时按 `agent-preset/selected` 解除或重装掩码；会话恢复/插件热重载错过 `agent/created` 时，在下一轮 `turn/start` 前补同步。
+
+**为什么不在全局注销工具**：根注册会影响所有 Agent 和仍在进行的会话，无法只服务「聊天/极简停用」这一件事；per-Agent 掩码让启用预设保持完整工具表，不影响其它会话。
+
+**代价与边界**：隐藏依赖宿主提供 `agent.ctx.tools.restrict({ deny })`；没有这个接口的旧宿主只能停用引导、项目键与提醒，无法隐藏工具，插件会记录一次警告。profile 的 `disabledPresets` 覆盖默认名单而非追加，已显式配置的 profile 必须自己把 `chat`、`minimal` 留在名单里。系统提示规矩与技能的隐藏仍依赖预设自身的 complete persona/插件装配，插件不尝试按 Agent 删改根提示段。
+
+---
