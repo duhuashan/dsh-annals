@@ -2682,7 +2682,7 @@ test('误报回归：here-string 里满是指令词的只读轮次不再触发�
   const probe = [
     `cd ${tmpdir()}`,
     "@'",
-    "const cases = [['New-Item D:\\\\Temp\\\\probe', false], ['rm D:\\\\AI\\\\deepseek2\\\\a.txt', true]];",
+    "const cases = [['New-Item D:\\\\tmp\\\\probe', false], ['rm D:\\\\work\\\\demo\\\\a.txt', true]];",
     "'@ | Set-Content -Path v.mjs -Encoding utf8",
   ].join('\n');
   emit(ctx, 'session/event', session, {
@@ -2790,7 +2790,7 @@ test('写了又还原：git 里看不出、mtime 变了，仍判成写过', asyn
 // ---------------------------------------------------------------------------
 // 工作区快照：不再猜命令行，直接比对轮首 / 轮尾的文件时间戳
 // 背景：判断「这一轮改没改文件」原本靠命令串里的关键词，误报源一个接一个
-// （`form` 里的 `rm `、`2>&1`、here-string 正文、`D:\Temp` 探针……）。
+// （`form` 里的 `rm `、`2>&1`、here-string 正文、临时目录探针……）。
 // 改成拍两张快照对比后，一次同时抓住改动 / 新建 / 删除。
 // ---------------------------------------------------------------------------
 
