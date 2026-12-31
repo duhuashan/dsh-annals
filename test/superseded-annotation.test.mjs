@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadLogs, search, render, buildSupersededBy } from '../lib/query.js';
+import { loadLogs, search, render, buildSupersededBy, DEFAULT_LIMIT } from '../lib/query.js';
 import { indexWorkspaceFiles, indexLinks, renderOut, renderIn } from '../lib/links.js';
 
 const DATE = '2026-12-12';
@@ -53,7 +53,7 @@ test('annals_query 命中旧条目时标注「已被…取代」，旧条目仍�
   const root = setup();
   try {
     const { entries, fileCount, charTotal } = loadLogs(join(root, '2026-12'));
-    const res = search(entries, '条目甲');
+    const res = search(entries, '条目甲', DEFAULT_LIMIT, 0);
     const out = render(res, { query: '条目甲', limit: 8, entries, fileCount, charTotal });
     assert.match(out, /条目甲/, '旧条目仍应出现在结果里');
     assert.match(out, /已被 .* 第 2 条/, '应标注已被第 2 条取代');
