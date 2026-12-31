@@ -53,7 +53,7 @@ import {
   isRealDate,
   localTime,
 } from '../lib/index.js';
-import { search, render, normalizeUserText } from '../lib/query.js';
+import { search, render, normalizeUserText, buildRefsBy, buildSupersededForRender } from '../lib/query.js';
 import { evaluateReminder } from '../lib/events/reminder.js';
 
 // 离线测试一律用一次性的 DSH home/profile，不碰本机真实环境目录。
@@ -1653,7 +1653,7 @@ function logEntry(num, time, tier, title, body) {
   return `${num}. [time=${time}][tier=${tier}] **${title}**\n\n   W 正文：${body}\n`;
 }
 
-test('annals_query：小语料在默认阈值下整条弃权，返回空结果并保留范围说明', async (t) => {
+test('annals_query：小语料在默认阈值下整条弃权，统一表头并保留引导', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   makeLogDir(root, {
@@ -1674,9 +1674,10 @@ test('annals_query：小语料在默认阈值下整条弃权，返回空结果�
   const out = await tool.execute({ query: '时间戳' }, { agent });
   // ABSTAIN_FLOOR 是按真实语料校准的绝对 BM25F 分；两条合成日志的命中分数远低于它。
   // 工具必须走默认阈值、不能带测试旁路，所以这里验证弃权后的零结果形状。
-  assert.match(out, /没有匹配「时间戳」/);
-  assert.doesNotMatch(out, /第 1 条/);
-  assert.match(out, /共 2 条 \/ 1 个文件/);
+  assert.match(out, /^匹配「时间戳」：0 条（范围 标题 \+ 正文，日志全库 2 条）/);
+  assert.match(out, /这里搜不到不代表从未做过/);
+  assert.doesNotMatch(out, /检索范围/);
+  assert.doesNotMatch(out, /没有匹配/);
 });
 
 test('检索：abstainFloor=0 关闭弃权时，小语料命中照常返回并给出锚点所需字段', () => {
@@ -1706,7 +1707,7 @@ test('annals_query：查不到时明说查不到，不硬凑', async (t) => {
   const agent = makeAgent({ header: {} });
 
   const out = await tool.execute({ query: '完全不存在的词xyz' }, { agent });
-  assert.match(out, /没有匹配/, `查不到时应当明说，实际：${out.slice(0, 200)}`);
+  assert.match(out, /^匹配「完全不存在的词xyz」：0 条（范围 标题 \+ 正文，日志全库 1 条）/, `查不到时应给出零命中表头，实际：${out.slice(0, 200)}`);
   // 零命中时不能只说「没有」，还得告诉模型下一步该干什么 ——
   // 「搜不到」和「没做过」是两回事，不说清模型会当成「确实没做过」直接重新开始。
   assert.match(out, /不代表从未做过/);
@@ -1927,18 +1928,132 @@ test('检索：render 恒报「标题 + 正文」范围，残余提示按候选�
   const entries = [];
   for (let i = 1; i <= 3; i++) {
     entries.push({
-      date: '2026-10-20', file: 'x.md', line: i, num: i, title: `门控开关记录 ${i}`,
+      date: '2026-10-20', file: 'x.md', line: i, num: i, id: 'a'.repeat(15) + i, title: `门控开关记录 ${i}`,
       body: ['正文'], items: [], fence: [], time: '00:00:00', tier: 'A', chars: 10,
     });
   }
   entries.push({
-    date: '2026-10-20', file: 'x.md', line: 4, num: 4, title: '另一件无关的事',
+    date: '2026-10-20', file: 'x.md', line: 4, num: 4, id: 'a'.repeat(15) + 4, title: '另一件无关的事',
     body: ['这一句里原样写着门控开关四个字'], items: [], fence: [], time: '00:00:00', tier: 'A', chars: 10,
   });
   const result = search(entries, '门控开关', 2, 0);
   const text = render(result, { query: '门控开关', limit: 2, entries, fileCount: 1, charTotal: 100 });
+  assert.match(text, /^匹配「门控开关」：2 条（范围 标题 \+ 正文，日志全库 4 条）/);
+  assert.match(text, /^- 2026-10-20 [0-9a-f]{16} \*\*门控开关记录 \d\*\*$/m);
+  assert.doesNotMatch(text, /锚点|命中：|\[A\]|00:00:00/);
   assert.match(text, /范围 标题 \+ 正文/);
   assert.match(text, /另有 2 条只蹭到了查询中的个别词/);
+});
+
+function makeRenderEntry(overrides = {}) {
+  return {
+    date: '2026-10-20', file: 'x.md', line: 1, num: 1,
+    id: 'a1b2c3d4e5f60718', title: '条目',
+    body: ['正文'], items: [], fence: [], time: '09:00:00', tier: 'A', chars: 10,
+    ...overrides,
+  };
+}
+
+function renderOne(hit, entries) {
+  return render(
+    { hits: [hit], candidateCount: 1 },
+    { query: '测试', limit: 5, entries, fileCount: 1, charTotal: 100 },
+  );
+}
+
+test('render：出链 ref 显示为「引用：id「标题」」', () => {
+  const target = makeRenderEntry({ id: 'b1b2c3d4e5f60718', title: '目标条目', date: '2026-10-19' });
+  const source = makeRenderEntry({ id: 'a1b2c3d4e5f60718', title: '引用方', ref: ['b1b2c3d4e5f60718'] });
+  const out = renderOne({ ...source, where: '标题', snippet: '引用片段' }, [source, target]);
+  assert.match(out, /^- 2026-10-20 a1b2c3d4e5f60718 \*\*引用方\*\*$/m);
+  assert.match(out, /^  引用片段$/m);
+  assert.match(out, /^  引用：b1b2c3d4e5f60718「目标条目」$/m);
+  assert.doesNotMatch(out, /锚点|命中：|\[[A-C]\]|09:00:00|第 \d+ 条/);
+});
+
+test('render：入链显示为「被引用：id「标题」」', () => {
+  const target = makeRenderEntry({ id: 'c1b2c3d4e5f60718', title: '被引用条目' });
+  const source = makeRenderEntry({ id: 'd1b2c3d4e5f60718', title: '引用方', ref: ['c1b2c3d4e5f60718'] });
+  const out = renderOne({ ...target, snippet: '' }, [source, target]);
+  assert.match(out, /^  被引用：d1b2c3d4e5f60718「引用方」$/m);
+});
+
+test('render：被取代显示为「被取代：id「标题」」', () => {
+  const oldEntry = makeRenderEntry({ id: 'e1b2c3d4e5f60718', title: '旧条目' });
+  const newer = makeRenderEntry({ id: 'f1b2c3d4e5f60718', title: '新条目', supersedes: ['e1b2c3d4e5f60718'] });
+  const out = renderOne({ ...oldEntry, snippet: '' }, [oldEntry, newer]);
+  assert.match(out, /^  被取代：f1b2c3d4e5f60718「新条目」$/m);
+  assert.doesNotMatch(out, /已被|第 \d+ 条/);
+});
+
+test('render：关系行按 引用→被引用→被取代 排序，多个用顿号连接', () => {
+  const hit = makeRenderEntry({ id: 'a1b2c3d4e5f60718', title: '中心条目', ref: ['b1b2c3d4e5f60718', 'b2b2c3d4e5f60718'] });
+  const t1 = makeRenderEntry({ id: 'b1b2c3d4e5f60718', title: '目标甲' });
+  const t2 = makeRenderEntry({ id: 'b2b2c3d4e5f60718', title: '目标乙' });
+  const src1 = makeRenderEntry({ id: 'c1b2c3d4e5f60718', title: '来源甲', ref: ['a1b2c3d4e5f60718'] });
+  const src2 = makeRenderEntry({ id: 'c2b2c3d4e5f60718', title: '来源乙', ref: ['a1b2c3d4e5f60718'] });
+  const newer = makeRenderEntry({ id: 'd1b2c3d4e5f60718', title: '新版本', supersedes: ['a1b2c3d4e5f60718'] });
+  const out = renderOne({ ...hit, snippet: '' }, [hit, t1, t2, src1, src2, newer]);
+  assert.match(out, /^  引用：b1b2c3d4e5f60718「目标甲」、b2b2c3d4e5f60718「目标乙」$/m);
+  assert.match(out, /^  被引用：c1b2c3d4e5f60718「来源甲」、c2b2c3d4e5f60718「来源乙」$/m);
+  assert.match(out, /^  被取代：d1b2c3d4e5f60718「新版本」$/m);
+  const refAt = out.indexOf('  引用：');
+  const inAt = out.indexOf('  被引用：');
+  const supAt = out.indexOf('  被取代：');
+  assert.ok(refAt >= 0 && refAt < inAt && inAt < supAt, '关系行顺序应为 引用 → 被引用 → 被取代');
+});
+
+test('render：零命中合并到命中分支，表头 N=0 并保留两句引导', () => {
+  const entries = [makeRenderEntry({ id: 'a1b2c3d4e5f60718', title: '某条' })];
+  const out = render(
+    { hits: [], candidateCount: 0 },
+    { query: '不存在', limit: 5, entries, fileCount: 3, charTotal: 99 },
+  );
+  assert.equal(out, [
+    '匹配「不存在」：0 条（范围 标题 + 正文，日志全库 1 条）',
+    '',
+    '**这里搜不到不代表从未做过** —— 可能当时用了别的说法，也可能只记在了别的文档里。',
+    '换个说法再试一次，或者直接读 `日志/_日志索引.md` 的标题列表扫一眼。',
+  ].join('\n'));
+  assert.doesNotMatch(out, /检索范围|没有匹配|另有|调大 limit/);
+});
+
+test('render：空库分支保持原样', () => {
+  const out = render(
+    { hits: [], candidateCount: 0 },
+    { query: 'x', limit: 5, entries: [], fileCount: 2, charTotal: 123 },
+  );
+  assert.equal(out, '日志里还没有任何条目（2 个文件，123 字符）。先写一条再来查。');
+});
+
+test('render：出链目标解析不到标题时只显示 id', () => {
+  const source = makeRenderEntry({ id: 'a1b2c3d4e5f60718', title: '悬空引用', ref: ['deadbeef'] });
+  const out = renderOne({ ...source, snippet: '' }, [source]);
+  assert.match(out, /^  引用：deadbeef$/m);
+  assert.doesNotMatch(out, /deadbeef「/);
+});
+
+test('render：ref 里的文件路径不出链（被 hex 过滤）', () => {
+  const source = makeRenderEntry({ id: 'a1b2c3d4e5f60718', title: '路径引用', ref: ['tools\\x.mjs'] });
+  const out = renderOne({ ...source, snippet: '' }, [source]);
+  assert.doesNotMatch(out, /^  引用：/m);
+  assert.doesNotMatch(out, /tools\\x\.mjs/);
+});
+
+test('buildRefsBy / buildSupersededForRender：只收 hex id，文件路径不进表', () => {
+  const a = makeRenderEntry({ id: 'a1b2c3d4e5f60718', title: '甲', ref: ['b1b2c3d4e5f60718', 'tools\\x.mjs'] });
+  const c = makeRenderEntry({ id: 'c1b2c3d4e5f60718', title: '丙', ref: ['b1b2c3d4e5f60718'] });
+  const b = makeRenderEntry({ id: 'b1b2c3d4e5f60718', title: '乙' });
+  const d = makeRenderEntry({ id: 'd1b2c3d4e5f60718', title: '丁', supersedes: ['b1b2c3d4e5f60718', 'notes\\x.md'] });
+  const refs = buildRefsBy([a, c, b]);
+  assert.deepEqual(refs.get('b1b2c3d4e5f60718'), [
+    { id: 'a1b2c3d4e5f60718', title: '甲' },
+    { id: 'c1b2c3d4e5f60718', title: '丙' },
+  ]);
+  assert.equal(refs.has('tools\\x.mjs'), false);
+  const superseded = buildSupersededForRender([d]);
+  assert.deepEqual(superseded.get('b1b2c3d4e5f60718'), { id: 'd1b2c3d4e5f60718', title: '丁' });
+  assert.equal(superseded.size, 1);
 });
 
 test('normalizeUserText：剥掉寒暄，留下实质内容', () => {

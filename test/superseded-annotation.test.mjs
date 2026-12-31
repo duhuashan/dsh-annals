@@ -56,7 +56,7 @@ test('annals_query 命中旧条目时标注「已被…取代」，旧条目仍�
     const res = search(entries, '条目甲', DEFAULT_LIMIT, 0);
     const out = render(res, { query: '条目甲', limit: 8, entries, fileCount, charTotal });
     assert.match(out, /条目甲/, '旧条目仍应出现在结果里');
-    assert.match(out, /已被 .* 第 2 条/, '应标注已被第 2 条取代');
+    assert.match(out, /被取代：bbbbbbbb「更正第 1 条：改甲」/, '应标注被取代的 id 与标题');
     assert.match(out, /更正第 1 条：改甲/, '应点出取代者标题');
   } finally {
     rmSync(root, { recursive: true, force: true });
