@@ -1,6 +1,6 @@
 {
   "name": "dsh-annals",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "type": "module",
   "description": "日志系统：注册 annals 技能、常驻注入日志规矩、轮次收尾提醒补写、一次初始化（日志目录 + 索引生成器 + git）。",
   "exports": {
@@ -21,7 +21,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test test/offline.mjs test/build-index.test.mjs test/version.test.mjs test/e2e-sandbox.test.mjs test/docs.test.mjs test/localdenylist.test.mjs test/projects.test.mjs test/project-keys.test.mjs test/migrate.test.mjs test/multivalue-keys.test.mjs test/v3-format.test.mjs test/migrate-v2-to-v3.test.mjs test/parser-consistency.test.mjs test/upgrade-0.9.test.mjs test/assets-fresh.test.mjs test/version-guard.test.mjs test/id-anchor-autofix.test.mjs test/id-immutable.test.mjs test/supersedes-autofill.test.mjs test/superseded-annotation.test.mjs test/query-cache.test.mjs test/web-briefs.test.mjs test/web-stream.test.mjs test/web-mute.test.mjs test/web-search.test.mjs test/web-memo.test.mjs test/memo.test.mjs test/web-entry-type.test.mjs",
+    "test": "node --test test/offline.mjs test/build-index.test.mjs test/version.test.mjs test/e2e-sandbox.test.mjs test/docs.test.mjs test/localdenylist.test.mjs test/projects.test.mjs test/project-keys.test.mjs test/migrate.test.mjs test/multivalue-keys.test.mjs test/v3-format.test.mjs test/migrate-v2-to-v3.test.mjs test/parser-consistency.test.mjs test/upgrade-0.9.test.mjs test/assets-fresh.test.mjs test/version-guard.test.mjs test/id-anchor-autofix.test.mjs test/id-immutable.test.mjs test/supersedes-autofill.test.mjs test/superseded-annotation.test.mjs test/query-cache.test.mjs test/web-briefs.test.mjs test/web-stream.test.mjs test/web-mute.test.mjs test/web-search.test.mjs test/web-memo.test.mjs test/memo.test.mjs test/web-entry-type.test.mjs test/fs-compat.test.mjs",
     "migrate:v3": "node scripts/migrate-v2-to-v3.mjs",
     "migrate:0.9": "node scripts/upgrade-0.9.mjs",
     "migrate:layout": "node scripts/annals-migrate.mjs"
@@ -47,10 +47,10 @@
     }
   },
   "engines": {
-    "dsh": ">=0.3.0-alpha.1 <=0.4.0-rc.1"
+    "dsh": ">=0.3.0-alpha.1 <=0.4.0-rc.2 || 0.4.1-alpha.1"
   },
   "peerDependencies": {
-    "@deepseek-ai/schemastery": "^3.18.4"
+    "@deepseek-ai/schemastery": "^3.18.4 || ^3.21.1-alpha.1"
   },
   "devDependencies": {
     "@deepseek-ai/schemastery": "^3.18.4"

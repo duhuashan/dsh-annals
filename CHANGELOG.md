@@ -6,6 +6,21 @@
 
 （暂无；下一个版本的内容写在这里。）
 
+## [0.12.1] — 2027-01-01
+
+本版是 DSH 版本兼容修复：支持 DSH 0.4.0-rc.2 与 0.4.1-alpha.1，0.12.0 的功能和日志格式不变。
+
+### 修复
+
+- **适配 DSH 0.4.1-alpha.1 文件写入接口**：DSH 0.4.1-alpha.1 起 `ctx.fs.writeText` 的第三参数改为必填的 `{ createMode, expected? }`（`FsWriteOptions`），省略、直接传旧式守卫或夹带其它顶层字段都会报 `FS_INVALID_ARGUMENT`。新增 `lib/core/fs-compat.js` 统一兼容层：按宿主 `profileContext.runtimeVersion` 判定，0.4.1-alpha.1 及以上传 `{ createMode: 0o644, expected? }`，0.3–0.4.0-rc.2 保持旧式 `expected` 参数；写日志、改/删条目、资产刷新、状态/水位文件与备忘录的全部 `writeText` 调用都走这一层。
+- **兼容范围**：`engines.dsh` 改为 `>=0.3.0-alpha.1 <=0.4.0-rc.2 || 0.4.1-alpha.1`，纳入 DSH 0.4.0-rc.2 与 0.4.1-alpha.1（0.4.0 正式版、0.4.1 其他版本和 0.5 仍不放行）；`@deepseek-ai/schemastery` peer 范围补上 `^3.21.1-alpha.1`，兼容 0.4.1-alpha.1 使用的 3.21.1-alpha.1。
+- **DSH 0.4.0-rc.2**：其升级指南只有内置写文件工具的 POSIX 权限变化，不涉及 annals 使用的插件接口，纳入兼容范围。
+
+### 兼容 / 注意
+
+- 已核对 DSH 0.4.1-alpha.1 升级指南中其余破坏项：`agentPresets.recompose` 未被 annals 使用，且 `presetForSession` 仍在；Cordis 的 bail/fiber 变更、SessionSnapshot/inbox 变更与 shell provider 变更均不影响 annals 当前用到的接口。
+- 本机验证环境仍为 DSH 0.4.0-rc.1；已用离线夹具覆盖新旧两套 `writeText` 参数校验与守卫，真实 DSH 0.4.1-alpha.1 运行时待本地升级后验证。
+
 ## [0.12.0] — 2026-12-31
 
 这一版把检索、日志关系与条目标识理顺：检索改单阶段 BM25F，新增 `annals_read` 按 id 展开，删掉 `annals_links`；条目 id 改为创建时一次分配、永不变，删除不补号并引入条号水位；系统提示按工具分层，新增 `annals_skip` 与 `nudge` 自查提醒；日志界面补齐四类事件、类型圆环、窄栏抽屉与拖动减负。
