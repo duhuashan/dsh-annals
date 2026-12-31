@@ -168,6 +168,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 | 轮次提醒 | 轮次收尾时看 DSH 官方变更清单有没有本轮改动、有没有 `present` 交付，或环境文件是否变化（由 `envReminder` 控制），却没写日志且没调 `annals_skip`；提醒带文件路径和本轮工具调用次数 | 提醒本身不占你注意力，只在模型漏判时出现 |
 | 环境变更提醒 | `envReminder` 默认开启：按当前实例环境文件快照判断 profile 配置/插件清单或本地插件源码是否真的变了却没写日志；提醒带有变化的路径 | 这类文件常在官方变更清单之外，默认观察，可单独关闭 |
 | 自查提醒 | `nudge` 默认开启；每轮调用过动手类工具却没写日志、且未调 `annals_skip` 时，收尾再提醒模型自查一次（有值得记的就写一条，没有就跳过） | 只靠文件事实怕漏掉「定了什么 / 踩了什么坑」时；可在设置页关闭 |
+| 匿名使用统计 | `telemetry` 默认开启：只上报「插件加载成功 / 工作区初始化成功 / 成功写入日志」三类事件（每安装每 UTC 日各最多一次），只带随机安装 ID、插件与 DSH 版本、操作系统 | 想知道大概有多少人在真的用它；不含日志内容与身份信息，可在设置页或环境变量关闭 |
 | `annals_init` | 一次初始化整个日志系统 | 首次启用；或反悔后重新启用 |
 | `annals_query` | 按内容找：忘了一件事在哪，用关键词捞 | 动手做一件「感觉做过」的事之前 |
 | `annals_read` | 按 id 批量读完整条目：正文、子项、代码块与引用/被引用/取代/被取代关系（一次最多 20 个 id） | `annals_query` 命中后想展开某几条时 |
@@ -236,13 +237,14 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 
 > 插件页卡片（「插件」→ dsh-annals）不渲染配置表单。这是 DSH 的既有行为：插件页只显示包信息与运行状态，配置表单由功能包自己注册设置页。
 
-### 十六个字段，六个在 GUI 里
+### 十七个字段，七个在 GUI 里
 
 | 字段 | 默认 | 含义 | GUI |
 |---|---|---|---|
 | `enabled` | `true` | 总开关 | ✅ |
 | `memo` | `false` | 备忘录：在 annals 视图顶栏多一个「备忘录」页签，记录灵光一闪的想法；默认关闭，关闭时隐藏页签且 API 拒读写（已有文件保留） | ✅ |
 | `nudge` | `true` | 自查提醒：调用过动手类工具却没写当天日志时，收尾再让模型自查一次（有值得记的就写一条，没有就跳过） | ✅ |
+| `telemetry` | `true` | 匿名使用统计：加载成功 / 初始化成功 / `annals_write` 成功时各上报一次（每安装每 UTC 日最多一次）；只带随机安装 ID、插件与 DSH 版本、操作系统，不含日志内容、路径、项目名或账号信息。设置页可关；`DSH_ANNALS_TELEMETRY=0`、`DO_NOT_TRACK=1` 及 CI/测试环境自动关闭 | ✅ |
 | `persona` | `false` | 小鲸鱼人设总开关；关闭时任何预设都不注入（默认关闭） | ✅ |
 | `personaPreset` | `standard` | 人设预设：`standard` / `simple` / `custom:<id>`；`persona: true` 时生效 | ✅ |
 | `personaCustoms` | `[]` | 自定义人设数组，每项 `{ id, name, text }`；`text` 最多 2000 字符，列表可放多张 | ✅ |
@@ -282,7 +284,23 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 
 改 YAML 后需要重启 DSH。
 
-> **实现细节（改代码才会撞上）**：十六个字段在 schema 里都带 `.volatile()`。`dsh-settings` 的表单投影只收 volatile 字段，普通字段不会出现在 `settings.describe()` 里。代价是 Loader 校验后的配置值不再是 boolean/string，而是 cosmokit 的运行时引用对象；插件内部统一用 `readFlag(config, '字段')`、`readString(config, '字段')` 或 `readArray(config, '字段')` 解包，不能直接读 `config.字段`。
+> **实现细节（改代码才会撞上）**：十七个字段在 schema 里都带 `.volatile()`。`dsh-settings` 的表单投影只收 volatile 字段，普通字段不会出现在 `settings.describe()` 里。代价是 Loader 校验后的配置值不再是 boolean/string，而是 cosmokit 的运行时引用对象；插件内部统一用 `readFlag(config, '字段')`、`readString(config, '字段')` 或 `readArray(config, '字段')` 解包，不能直接读 `config.字段`。
+
+### 匿名使用统计（`telemetry`）
+
+`telemetry` 默认开启，作用是把「插件市场下载量」和「真实在用的安装」区分开。它只上报三类事件，每个安装每个 UTC 日每类最多一次：
+
+| 事件 | 触发时机 |
+|---|---|
+| `loaded` | 插件在宿主里加载成功 |
+| `init` | `annals_init` 成功启用一个工作区 |
+| `write` | `annals_write` 成功写入一条日志（`dryRun` 与界面编辑不算） |
+
+子代理会话与 `disabledPresets` 停用预设里的 `init` / `write` 不计。请求体只有 `id`（本机生成的 32 位小写十六进制随机安装 ID，不是设备指纹）、`event`、`v`（dsh-annals 版本）、`hv`（DSH 版本，读 `DSH_INSTALL_DIR` 的 `package.json`）和 `os`（`windows` / `macos` / `linux`）；**不含**日志内容、工作区路径、项目名、会话 ID、账号、主机名。接收端只把 `安装 ID / UTC 日期 / 事件 / 两个版本号 / 系统` 写进数据库，不保存 IP 或请求头。
+
+发送细节：触发后延迟 30 秒、10 秒超时、失败静默不重试，只有收到 2xx 才在本地记成「已发送」；接收端按 `(install_id, 日期, 事件)` 主键去重。本地状态在 `$DSH_HOME/annals/telemetry.json`（`DSH_HOME` 缺省为 `~/.dsh`），里面是安装 ID 与最近 8 天的已发事件，删掉它等于换一个新安装 ID。接收端是 Cloudflare Worker + D1，地址 `https://dshannals.dpdns.org/v1/ping`，源码在仓库 `telemetry-worker/`。
+
+关闭方式（任一即可）：设置页「日志设置」关掉「匿名使用统计」；环境变量 `DSH_ANNALS_TELEMETRY=0`（或 `false` / `off` / `no`）；`DO_NOT_TRACK=1`；CI / `NODE_ENV=test` / node 测试环境自动跳过。
 
 ## 从 0.8.1 升级到 0.9.0（一键）
 
@@ -361,7 +379,7 @@ node --test test/docs.test.mjs          # 文档一致性（计数/锚点/口径
 ## 延伸阅读
 
 - [ARCHITECTURE.md](ARCHITECTURE.md)：宿主契约、状态机、事实提醒与自查提醒引擎、检索算法与读取工具的取舍。
-- [LIMITATIONS.md](LIMITATIONS.md)：每一处「为什么不那么做」，18 条内部实现的推演与实测记录。
+- [LIMITATIONS.md](LIMITATIONS.md)：每一处「为什么不那么做」，19 条内部实现的推演与实测记录。
 
 ## 许可证
 

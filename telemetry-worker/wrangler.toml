@@ -1,0 +1,8 @@
+name = "dsh-annals-telemetry"
+main = "src/worker.js"
+compatibility_date = "2026-12-31"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "dsh-annals-telemetry"
+database_id = "03317743-32f9-488a-8a4f-27ab31524b22"

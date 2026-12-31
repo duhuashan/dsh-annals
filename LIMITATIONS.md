@@ -143,7 +143,7 @@ loaded skill "annals" source must be a string
 
 插件在 `package.json` 声明 `dsh.client.platform: "web"` 并导出 `./client`，宿主把它编进浏览器入口图（`/plugins` 路由，`window.__DSH_BOOT__` 里能看到 `dsh-annals` 条目）。
 
-**非 web profile 没有这一页**，只能改 `cordis.patch.yml`。设置页分「日志设置」「人设」两个 tab，共露 `enabled`、`memo`、`nudge`、`persona`、`personaPreset`、`personaCustoms` 六个控件；其余十个字段走 YAML。Web 端还在 `conversation.session.header.utilities` 注册一个 `annals-mute` 小本子按钮，只做「暂停/恢复当前 session」；它不占配置字段，也不进设置页。会话里的 annals 日志视图另有 **日志 / 检索 / 概览** 三页签，`memo` 开启时顶栏多一个「备忘录」页签（没有范围切换、不显示「＋ 写日志」）；日志和检索可切「本会话 / 全部」；v3 条目可在界面追加、改标题/正文/子项/项目键、删除。改写走 `POST /annals/api/entry`（`create` / `update` / `delete`）并沿用生成器校验与日志仓提交，`/annals/api/mute` 仍是独立的暂停开关。`editAvailable` 由 annals 总开关决定；关掉后界面编辑入口和 `/annals/api/entry` 都返回不可用，其余读路由保留。新建只在所选日期末尾追加；删条只支持 v3，删除后不补号、id 不变，头部悬空引用自动清理、正文旧引用保留原文；`[session=]` 只对新条目生效，旧条目没有会话归属。
+**非 web profile 没有这一页**，只能改 `cordis.patch.yml`。设置页分「日志设置」「人设」两个 tab，共露 `enabled`、`memo`、`nudge`、`telemetry`、`persona`、`personaPreset`、`personaCustoms` 七个控件；其余十个字段走 YAML。Web 端还在 `conversation.session.header.utilities` 注册一个 `annals-mute` 小本子按钮，只做「暂停/恢复当前 session」；它不占配置字段，也不进设置页。会话里的 annals 日志视图另有 **日志 / 检索 / 概览** 三页签，`memo` 开启时顶栏多一个「备忘录」页签（没有范围切换、不显示「＋ 写日志」）；日志和检索可切「本会话 / 全部」；v3 条目可在界面追加、改标题/正文/子项/项目键、删除。改写走 `POST /annals/api/entry`（`create` / `update` / `delete`）并沿用生成器校验与日志仓提交，`/annals/api/mute` 仍是独立的暂停开关。`editAvailable` 由 annals 总开关决定；关掉后界面编辑入口和 `/annals/api/entry` 都返回不可用，其余读路由保留。新建只在所选日期末尾追加；删条只支持 v3，删除后不补号、id 不变，头部悬空引用自动清理、正文旧引用保留原文；`[session=]` 只对新条目生效，旧条目没有会话归属。
 
 ### 16. `annals_write` 只做机械那半
 
@@ -205,5 +205,13 @@ loaded skill "annals" source must be a string
 **为什么不在全局注销工具**：根注册会影响所有 Agent 和仍在进行的会话，无法只服务「聊天/极简停用」这一件事；per-Agent 掩码让启用预设保持完整工具表，不影响其它会话。
 
 **代价与边界**：隐藏依赖宿主提供 `agent.ctx.tools.restrict({ deny })`；没有这个接口的旧宿主只能停用引导、项目键与提醒，无法隐藏工具，插件会记录一次警告。profile 的 `disabledPresets` 覆盖默认名单而非追加，已显式配置的 profile 必须自己把 `chat`、`minimal` 留在名单里。系统提示规矩与技能的隐藏仍依赖预设自身的 complete persona/插件装配，插件不尝试按 Agent 删改根提示段。
+
+---
+
+## 八、匿名使用统计的边界
+
+### 19. 匿名统计只回答「大概有多少安装」，不是活跃人数或精确人数
+
+`telemetry` 默认开启时只报 `loaded`（插件加载成功）、`init`（`annals_init` 成功）、`write`（`annals_write` 成功写入一条日志）三类事件，每安装每 UTC 日每类最多一次；子代理会话与 `disabledPresets` 停用预设里的 `init` / `write` 不计，`dryRun` 与界面新建/编辑/删除不计。插件不跟踪会话数、调用次数、使用时长或留存——一天开十次也只多一条 `loaded`。触发后延迟 30 秒发送、10 秒超时，进程很快退出、网络被墙或接收端不可用时事件静默丢弃且不重试，所以它是下限而不是精确人数，也区分不了「装了打开过」与「真在写日志」。关闭遥测、删除 `$DSH_HOME/annals/telemetry.json`（会换新安装 ID）、重装或改变 `DSH_HOME` 都会改变计数口径；安装 ID 是本地随机值，不是设备指纹，不能跨设备去重。接收端只写 `安装 ID / UTC 日期 / 事件 / 插件版本 / DSH 版本 / 操作系统` 六列，不保存 IP 或请求头；Cloudflare 平台自身的流量指标/边缘访问记录不在插件控制范围内。
 
 ---

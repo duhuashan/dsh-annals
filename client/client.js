@@ -86,6 +86,13 @@ window.__ModuleLoader__.load({
         description: '默认开启。本轮调用过动手类工具（改文件、跑命令等）却没写日志时，轻量提醒一句「有值得记的就写，没有就跳过」；纯聊天、只读查询不会触发。',
       },
       {
+        key: 'telemetry',
+        default: true,
+        kind: 'boolean',
+        title: '匿名使用统计',
+        description: '默认开启。只上报「插件加载成功 / 工作区初始化成功 / 成功写入日志」三类事件（每安装每天各最多一次），只带随机安装 ID、插件与 DSH 版本、操作系统；不含日志内容、路径、项目名或账号信息。环境变量 DSH_ANNALS_TELEMETRY=0 或 DO_NOT_TRACK=1 也可关闭。',
+      },
+      {
         key: 'persona',
         default: false,
         kind: 'boolean',
@@ -105,7 +112,7 @@ window.__ModuleLoader__.load({
     ];
 
     const DEFAULTS = Object.fromEntries(FIELDS.map((field) => [field.key, field.default]));
-    const LOG_FIELDS = FIELDS.filter((field) => field.key === 'enabled' || field.key === 'memo' || field.key === 'nudge');
+    const LOG_FIELDS = FIELDS.filter((field) => field.key === 'enabled' || field.key === 'memo' || field.key === 'nudge' || field.key === 'telemetry');
     const PERSONA_SWITCH_FIELD = FIELDS.find((field) => field.key === 'persona');
 
     /** 从界面隐藏、但仍可在配置文件中修改的字段（默认全为 true）。 */

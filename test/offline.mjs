@@ -1,7 +1,7 @@
 // dsh-annals 离线测试 —— 不需要 DSH 宿主，mock 掉 ctx 的六个服务。
 // 运行：node --test test/offline.mjs
 
-import { test } from 'node:test';
+import { test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync, rmSync, statSync, utimesSync, unlinkSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
@@ -394,7 +394,7 @@ test('Config：导出 Standard Schema，validate 填充默认值', () => {
   assert.equal(Config['~standard'].vendor, 'schemastery');
 
   // 这些字段必须都是 volatile，否则 settings.describe() 里不会出现 annals 命名空间。
-  for (const field of ['enabled', 'skill', 'section', 'persona', 'personaPreset', 'personaCustoms', 'reminder', 'nudge', 'initTool', 'skipSubagents', 'readTool']) {
+  for (const field of ['enabled', 'skill', 'section', 'persona', 'personaPreset', 'personaCustoms', 'reminder', 'nudge', 'telemetry', 'initTool', 'skipSubagents', 'readTool']) {
     assert.equal(Config.dict[field].meta.volatile, true, field + ' 应为 volatile');
   }
   assert.deepEqual(
@@ -402,7 +402,7 @@ test('Config：导出 Standard Schema，validate 填充默认值', () => {
     [
       'disabledPresets', 'enabled', 'envReminder', 'initTool', 'memo',
       'nudge', 'persona', 'personaCustoms', 'personaPreset', 'queryTool', 'readTool', 'reminder', 'section',
-      'skill', 'skipSubagents', 'writeTool',
+      'skill', 'skipSubagents', 'telemetry', 'writeTool',
     ],
     'Config 字段集合应与文档清单一致（旧补漏开关已删除）',
   );
@@ -410,7 +410,7 @@ test('Config：导出 Standard Schema，validate 填充默认值', () => {
   const defaults = Config['~standard'].validate({});
   assert.equal(defaults.issues, undefined);
   // volatile 字段的值是运行时引用对象（cosmokit createVolatile），要 get() 解包。
-  for (const field of ['enabled', 'skill', 'section', 'reminder', 'initTool', 'skipSubagents', 'readTool']) {
+  for (const field of ['enabled', 'skill', 'section', 'reminder', 'telemetry', 'initTool', 'skipSubagents', 'readTool']) {
     assert.equal(typeof defaults.value[field].get, 'function', field + ' 应是引用对象');
     assert.equal(defaults.value[field].get(), true, field + ' 默认应为 true');
   }
@@ -4270,4 +4270,83 @@ test('资产刷新失败：写入/修改/删除都拒绝，日志文件原样不
     /刷新日志系统资产失败.*disk full.*本次未删除/,
   );
   assert.equal(readFileSync(file, 'utf8'), original, '三条路径都必须在改动前中止');
+});
+
+test('匿名遥测：apply 排队 loaded，init / write 成功后各排队一次；子代理与 dryRun 不计', async (t) => {
+  const root = makeRoot();
+  const dshHome = join(root, 'dsh-home');
+  const install = join(root, 'dsh-install');
+  mkdirSync(install, { recursive: true });
+  writeFileSync(join(install, 'package.json'), JSON.stringify({ version: '0.4.0-rc.2' }), 'utf8');
+  const envKeys = ['DSH_HOME', 'DSH_INSTALL_DIR', 'NODE_TEST_CONTEXT', 'NODE_ENV', 'CI', 'VITEST', 'DO_NOT_TRACK', 'DSH_ANNALS_TELEMETRY'];
+  const saved = Object.fromEntries(envKeys.map((key) => [key, process.env[key]]));
+  for (const key of ['NODE_TEST_CONTEXT', 'NODE_ENV', 'CI', 'VITEST', 'DO_NOT_TRACK', 'DSH_ANNALS_TELEMETRY']) delete process.env[key];
+  process.env.DSH_HOME = dshHome;
+  process.env.DSH_INSTALL_DIR = install;
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, init, body: JSON.parse(init.body) });
+    return { ok: true, status: 204 };
+  };
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const flush = async () => {
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  t.after(() => {
+    mock.timers.reset();
+    globalThis.fetch = originalFetch;
+    for (const key of envKeys) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+    try { rmSync(root, { recursive: true, force: true }); } catch { /* 清理失败不影响测试结论 */ }
+  });
+
+  const ctx = makeCtx(root);
+  apply(ctx, {});
+  assert.equal(calls.length, 0, 'loaded 不应立刻发出');
+  mock.timers.tick(30000);
+  await flush();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://dshannals.dpdns.org/v1/ping');
+  assert.equal(calls[0].body.event, 'loaded');
+  assert.equal(calls[0].body.os, 'windows');
+  assert.equal(calls[0].body.hv, '0.4.0-rc.2');
+  assert.match(calls[0].body.id, /^[0-9a-f]{32}$/);
+
+  const initTool = ctx.registered.tools.find((x) => x.name === 'annals_init');
+  const subSession = { id: 'session-sub', header: { origin: 'subagent' } };
+  await initTool.execute({ enabled: true }, { agent: makeAgent(subSession) });
+  mock.timers.tick(30000);
+  await flush();
+  assert.equal(calls.length, 1, '子代理初始化不计入');
+
+  const session = { id: 'session-main', header: {} };
+  await initTool.execute({ enabled: true }, { agent: makeAgent(session) });
+  mock.timers.tick(30000);
+  await flush();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].body.event, 'init');
+  assert.equal(calls[1].body.id, calls[0].body.id, '同一安装 ID');
+
+  const writeTool = ctx.registered.tools.find((x) => x.name === 'annals_write');
+  const preview = await writeTool.execute({ title: '干跑', body: '干跑不计数', type: ['决策'], dryRun: true }, { agent: makeAgent(session) });
+  assert.match(preview, /预览/);
+  mock.timers.tick(30000);
+  await flush();
+  assert.equal(calls.length, 2, 'dryRun 不计 write');
+
+  const report = await writeTool.execute({ title: '写一条', body: '写日志成功计一次', type: ['交付'] }, { agent: makeAgent(session) });
+  assert.match(report, /已写入/);
+  mock.timers.tick(30000);
+  await flush();
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].body.event, 'write');
+
+  await writeTool.execute({ title: '再写一条', body: '同一天同一事件不重复', type: ['交付'] }, { agent: makeAgent(session) });
+  mock.timers.tick(30000);
+  await flush();
+  assert.equal(calls.length, 3, '同一天 write 只发一次');
 });

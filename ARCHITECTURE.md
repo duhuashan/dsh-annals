@@ -8,7 +8,7 @@
 dsh-annals/
 ├── lib/
 │   ├── index.js        · 薄入口 + barrel：inject/name/Config，re-export core/*
-│   ├── core/           · 叶子：paths/resources/prompts/messages/ids/presets；机制与编排：impl（状态/写日志/工作区配置/忽略清单）、authoring（界面改删日志）、memo（备忘录文件读写与单文件提交）、detection（文件工具/日志路径识别）、env-surface（当前实例环境文件快照）、apply（薄编排）
+│   ├── core/           · 叶子：paths/resources/prompts/messages/ids/presets；机制与编排：impl（状态/写日志/工作区配置/忽略清单）、authoring（界面改删日志）、memo（备忘录文件读写与单文件提交）、detection（文件工具/日志路径识别）、env-surface（当前实例环境文件快照）、telemetry（匿名使用统计）、apply（薄编排）
 │   ├── tools/          · 六个工具各一文件：init/query/read/write/ignore/skip
 │   ├── events/         · 每个事件监听一文件：agent-created/preset-tools/session-events/tool-observer/reminder/dispose
 │   ├── query.js        · 检索算法，纯函数、不碰 ctx、可单测
@@ -28,6 +28,7 @@ dsh-annals/
 │   ├── build-index.mjs  索引生成器，初始化时**复制**进用户工作区
 │   ├── log-parse.mjs    生成器的解析模块，同样复制进工作区
 │   └── gitattributes    复制成 日志\.gitattributes
+├── telemetry-worker/   · 匿名使用统计接收端（Cloudflare Worker + D1，不随 npm 包发布）
 ├── test/
 │   ├── offline.mjs      · 离线用例套件（数量以 pnpm test 为准）
 │   ├── build-index.test.mjs  · 生成器端到端用例
@@ -47,7 +48,7 @@ dsh-annals/
 - `resources.js` 包内资源读取；`messages.js` 消息构造；`prompts.js` 注入文本与工具描述
 - `impl.js` 工作区状态、写日志、目录扫描、工作区配置与忽略清单（`classifyWorkspace` / `initWorkspace` / `bootstrapWorkspace` / `writeLogEntry` 等）
 - `memo.js` 备忘录（`日志\备忘录.md`）：`parseMemoText` / `serializeMemoText` 纯函数读写同一格式，坏时间/重复时间/空条目/标题前杂物都抛 `备忘录文件格式错误` 整份拒绝；`createMemo` / `updateMemo` / `deleteMemo` 走 `ctx.fs`（写文件带 `replaceIfVersion`，遇到 `FS_STALE_VERSION` 提示刷新），`commitMemoFile` 只 `git add -- 备忘录.md` + `git commit -F - -- 备忘录.md`（独立日志仓工作目录为 `日志/`，主仓模式为工作区根、路径 `日志/备忘录.md`），提交失败不回滚已落盘内容；不跑索引生成器
-- `detection.js` 文件工具与日志路径识别；`session-mutes.js` 会话级暂停状态；`env-surface.js` 当前实例环境文件观察范围、快照与比较；`authoring.js` 界面改删的当天文本重建与生成器校验；`presets.js` 默认停用名单与 preset id 前缀/glob 匹配；`apply.js` 薄编排（skill / section / persona / Web API + 共享 deps）
+- `detection.js` 文件工具与日志路径识别；`session-mutes.js` 会话级暂停状态；`env-surface.js` 当前实例环境文件观察范围、快照与比较；`telemetry.js` 匿名使用统计（安装 ID、事件队列、退避与状态文件）；`authoring.js` 界面改删的当天文本重建与生成器校验；`presets.js` 默认停用名单与 preset id 前缀/glob 匹配；`apply.js` 薄编排（skill / section / persona / Web API + 共享 deps）
 - `ids.js` 稳定条目 id 分配器（`allocateId`：64 位 CSPRNG → 16 位小写 hex）与 schema 版本（`SCHEMA_VERSION`）；`seq.js` 是条号水位 `.annals-seq.json` 的纯数据工具（只增不减，不是墓碑）
 
 `tools/` 每个工具一个文件（init / query / read / write / ignore / skip，各导出一个 `register*`）；`events/` 每个监听一个文件（agent-created / preset-tools / session-events / tool-observer / reminder / dispose）。
@@ -412,12 +413,12 @@ await writeStateFile(ctx, cwd, 'enabled', policy);
 
 ## 配置系统
 
-### 十六个字段与 `.volatile()`
+### 十七个字段与 `.volatile()`
 
 ```js
 export const Config = z.object({
   enabled: z.boolean().default(true).volatile(),
-  // … 其余 15 个
+  // … 其余 16 个
 });
 ```
 
@@ -436,9 +437,9 @@ export function readFlag(config, field, fallback = true) {
 
 **不能直接读 `config.字段`** —— 那拿到的是对象，永远真值。
 
-### GUI 只渲染 6 个
+### GUI 只渲染 7 个
 
-`client/client.js` 的 `FIELDS` 有 `enabled`、`memo`、`nudge`、`persona`、`personaPreset`、`personaCustoms`。其余十个字段（`skill` / `section` / `reminder` / `envReminder` / `initTool` / `skipSubagents` / `disabledPresets` / `queryTool` / `readTool` / `writeTool`）只能改 `cordis.patch.yml`。
+`client/client.js` 的 `FIELDS` 有 `enabled`、`memo`、`nudge`、`telemetry`、`persona`、`personaPreset`、`personaCustoms`。其余十个字段（`skill` / `section` / `reminder` / `envReminder` / `initTool` / `skipSubagents` / `disabledPresets` / `queryTool` / `readTool` / `writeTool`）只能改 `cordis.patch.yml`。
 
 这是有意的：日志设置页的开关与两个人设选择已经是日常会调的部分；`queryTool` / `readTool` 等工具注册开关属于基础能力，补齐要靠 YAML。GUI 上摆太多开关，只会制造「关了也能用」的错觉。
 
@@ -447,6 +448,16 @@ export function readFlag(config, field, fallback = true) {
 设置导航只注册一个 `settings.section`（id `annals-settings`、label `annals设置`、order 55）。`settings.section` 本身是 list slot，多条目会变成多个侧栏入口；这里刻意不拆成两个入口，而是在 `AnnalsPage` 内用本地 `tab` state 切「日志设置 / 人设」，避免同一个插件在侧栏出现两次。人设 tab 内再用 `personaView` state 在卡片列表、只读查看与自定义编辑视图之间切换，没有引入嵌套路由。
 
 `persona` 开关放在人设 tab 顶部而不是日志 tab；关闭时仍允许编辑，只显示「当前不会注入」横幅。`personaPreset` 与 `personaCustoms` 仍走同一个 `annals` 命名空间，保存时统一 `api.mutate`。
+
+## 匿名使用统计（`telemetry`）
+
+`lib/core/telemetry.js` 把遥测做成不依赖 `ctx` 的发送器：`createTelemetry({ config, env, statePath, fetchImpl, schedule, now, ... })` 返回 `{ report(event), statePath }`；默认用 `globalThis.fetch`、30 秒延迟（`setTimeout().unref()`）、10 秒 `AbortController` 超时。`apply.js` 在装配末尾调用 `telemetry.report('loaded')`；`annals_init` 在 `bootstrapWorkspace` 成功后报 `init`；`annals_write` 在 `writeLogEntry` 成功且不是 `dryRun` 后报 `write`。后两处先排除 `session.header?.origin === 'subagent'` 与 `presetSkipped(session)`；`loaded` 是插件级事件，不按会话区分。
+
+`report(event)` 每次先检查 `telemetryEnabled(config, env)` —— `readFlag(config, 'telemetry', true)` 为真，且不属于 `DSH_ANNALS_TELEMETRY=0`、`DO_NOT_TRACK=1`、CI / VITEST / NODE_ENV=test / NODE_TEST_CONTEXT —— 再读状态文件按 `UTC 日期|事件` 去重；同进程还有 `pending` Set 挡住定时器发出前的重复调度。只有 `response.ok` 才把事件写进 `sent[UTC日期]` 并裁掉 8 天前的记录；非 2xx、网络异常、超时一律静默，不标记已发送，也不自动重试。
+
+安装 ID 首次调用 `report` 时用 `randomBytes(16).toString('hex')` 生成，状态文件在 `resolveTelemetryStatePath(env)`：`$DSH_HOME/annals/telemetry.json`，没有 `DSH_HOME` 时是 `~/.dsh/annals/telemetry.json`。写入先 mkdir，临时文件写完再 rename（Windows 目标已存在时删旧再改）。`resolveHostVersion(env)` 读 `$DSH_INSTALL_DIR/package.json` 的 `version`，读不到发 `unknown`。
+
+接收端在仓库 `telemetry-worker/`（不随 npm 包发布）：`src/worker.js` 校验 id / event / v / hv / os 与 512 字节体积上限，用 `INSERT OR IGNORE` 写 D1 表 `pings`（主键 `install_id, day, event`，`day` 由服务端取 UTC 当日）；`GET /v1/health` 返回 `{"ok":true}`。Worker 代码不记录日志，也不读取/保存 IP 或请求头（Cloudflare 平台自身的流量指标不受此代码控制）。`schema.sql` 与 `wrangler.toml` 同目录；当前绑定域名 `dshannals.dpdns.org`。
 
 ### GUI 的写路径
 
@@ -491,7 +502,7 @@ export function readFlag(config, field, fallback = true) {
 
 ## 测试策略
 
-测试文件以 `package.json` 的 `scripts.test` 为准（脚本逐项列出，不用 glob；当前 28 个），全部离线，不需要 DSH 宿主。`pnpm test` 一条命令跑完（具体 pass / skip 数以输出为准）。CI 只在 Windows 上跑（测试夹具含盘符/反斜杠路径与 PowerShell 形态）。
+测试文件以 `package.json` 的 `scripts.test` 为准（脚本逐项列出，不用 glob；当前 30 个），全部离线，不需要 DSH 宿主。`pnpm test` 一条命令跑完（具体 pass / skip 数以输出为准）。CI 只在 Windows 上跑（测试夹具含盘符/反斜杠路径与 PowerShell 形态）。
 
 下面是主要入口（不是完整清单）：
 
@@ -506,8 +517,9 @@ export function readFlag(config, field, fallback = true) {
 | `test/web-search.test.mjs` | 界面检索语法与排序、全库概览统计、搜索/摘要的会话范围与编辑可用性 |
 | `test/memo.test.mjs` | 备忘录解析/序列化往返与格式错误、时间生成、增改删及只提交 `备忘录.md`、提交失败不回滚、生成器/日志扫描忽略它 |
 | `test/web-memo.test.mjs` | `/annals/api/memos` 的开关 409、session/请求校验、增改删、损坏保护；`briefs` 的 `memoAvailable`（含 unchanged 分支） |
+| `test/telemetry.test.mjs` | 匿名遥测：状态路径、环境变量退出、OS/宿主版本解析、30 秒延迟与载荷字段、本地/跨日去重、非 2xx 与超时静默不记已发、损坏状态重建 |
 
-`pnpm test` 的 `scripts.test` 是**显式列出各测试文件**（当前 28 个），不是 glob。原因有两个：`offline.mjs` 不带 `.test` 后缀，`test/*.test.mjs` 匹配不到它，那些用例会**静默地一条都不跑**；而 `node --test` 无参数时的默认发现规则又会把 `test/` 下所有 `.mjs` 都当测试文件执行，包括 `e2e-sandbox.mjs` —— 它是个独立脚本，被直接执行时目标目录是 `%TEMP%\annals-e2e-<pid>` 且不自删，每跑一次留一个垃圾目录。两个坑都只在「换个跑法」时才暴露，所以这里写死文件名。
+`pnpm test` 的 `scripts.test` 是**显式列出各测试文件**（当前 30 个），不是 glob。原因有两个：`offline.mjs` 不带 `.test` 后缀，`test/*.test.mjs` 匹配不到它，那些用例会**静默地一条都不跑**；而 `node --test` 无参数时的默认发现规则又会把 `test/` 下所有 `.mjs` 都当测试文件执行，包括 `e2e-sandbox.mjs` —— 它是个独立脚本，被直接执行时目标目录是 `%TEMP%\annals-e2e-<pid>` 且不自删，每跑一次留一个垃圾目录。两个坑都只在「换个跑法」时才暴露，所以这里写死文件名。
 
 ### version.test.mjs：为什么需要它
 
@@ -532,6 +544,7 @@ export function readFlag(config, field, fallback = true) {
 - **提醒**：官方摘要三态、服务缺失告警、摘要晚到（microtask 重判 / turn-end 清理）、忽略清单、`present` 实时/快照；四类提醒文案开头与逐字公共尾部、每类 12 条上限与截断、路径/环境/工具线索、PTC 工具计数与轮切清零；`nudge` 的各类门控（动手工具无事实变化、已写日志、文件事实命中、环境事实命中、关闭、只读工具、静音/子代理）与三段顺序；旧「不用记」短语不再静音、按 session 的暂停开关（提醒/写入/隔离/损坏）；`annals_skip` 的 reason 校验、抑制文件/环境/自查提醒、下一轮恢复；`tool:annals_*` 分段按工具与 section 开关渲染、`writeTool:false` 全局提示改手写、技能正文不重复判据
 - **日志日期快照与区间判定**：`snapshotLogStamps` 两种布局、`logWroteInRange` 新增/改动/删除、区间外旧日志不算、跨零点写次日日志不误催、只改旧日志仍提醒
 - **工具**：`annals_init` 两个分支、`annals_query` 检索入口
+- **匿名遥测接线**：`apply` 的 `loaded` 排队；`annals_init` / `annals_write` 成功后各排队一次，子代理与 `dryRun` 不计，同一天同一事件只发一次
 - **检索质量**：真机踩出来的回归
 - **环境快照**：`envSurfaceChangedPaths` 的变化数组；环境范围解析与 profile 缺失、`link:`/`file:` 插件目录发现、固定文件与源码树变化、噪声排除/超限、`envReminder` 开关、同轮文件与环境只提醒一次；`tools/pre-execute` 工具计数与远端 host 的处理
 - **自指误报**：只读工具调用不能算「工作区改过」

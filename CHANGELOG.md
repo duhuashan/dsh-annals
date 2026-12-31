@@ -12,6 +12,7 @@
 ### 新增
 
 - **适配官方 Agent 预设**：`standard` / `cordis` / `ptc` 默认完整启用；`chat` / `minimal` 默认停用（`disabledPresets` 默认 `['chat', 'minimal']`）。停用预设不注入初始化引导与项目键、不提醒，并通过 `agent.ctx.tools.restrict({ deny })` 按 Agent 隐藏六个 annals 工具（含 PTC 程序绑定）；预设切换时解除/重装，错过的会话在 `turn/start` 前补齐。
+- **匿名使用统计（`telemetry`，默认开启）**：新增 `lib/core/telemetry.js` 与 `telemetry-worker/`（Cloudflare Worker + D1，`https://dshannals.dpdns.org/v1/ping`）。只上报三类事件——`loaded`（插件加载成功）、`init`（`annals_init` 成功）、`write`（`annals_write` 成功写入一条），每安装每 UTC 日各最多一次；子代理与 `disabledPresets` 会话的 `init` / `write` 不计，`dryRun` 与界面编辑不计。载荷只有随机安装 ID（32 位小写十六进制）、事件、插件版本、DSH 版本、操作系统；不含日志内容、路径、项目名、会话 ID、账号或主机名。触发后延迟 30 秒、10 秒超时、失败静默不重试，2xx 才记已发；状态文件在 `$DSH_HOME/annals/telemetry.json`（缺省 `~/.dsh/annals/telemetry.json`）。设置页新增「匿名使用统计」开关；`DSH_ANNALS_TELEMETRY=0`、`DO_NOT_TRACK=1` 关闭；CI / `VITEST` / `NODE_ENV=test` / `node --test` 自动跳过。接收端按 `(install_id, day, event)` 主键去重，不保存 IP 或请求头。Config 字段数 16 → 17，GUI 控件数 6 → 7。
 
 ### 兼容 / 注意
 
