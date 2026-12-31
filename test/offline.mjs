@@ -53,7 +53,7 @@ import {
   isRealDate,
   localTime,
 } from '../lib/index.js';
-import { search, render, normalizeUserText, buildRefsBy, buildSupersededForRender } from '../lib/query.js';
+import { search, render, renderReadEntries, normalizeUserText, buildRefsBy, buildSupersededForRender } from '../lib/query.js';
 import { evaluateReminder } from '../lib/events/reminder.js';
 
 // 离线测试一律用一次性的 DSH home/profile，不碰本机真实环境目录。
@@ -374,14 +374,14 @@ test('Config：导出 Standard Schema，validate 填充默认值', () => {
   assert.equal(Config['~standard'].vendor, 'schemastery');
 
   // 这些字段必须都是 volatile，否则 settings.describe() 里不会出现 annals 命名空间。
-  for (const field of ['enabled', 'skill', 'section', 'persona', 'personaPreset', 'personaCustoms', 'reminder', 'nudge', 'initTool', 'skipSubagents']) {
+  for (const field of ['enabled', 'skill', 'section', 'persona', 'personaPreset', 'personaCustoms', 'reminder', 'nudge', 'initTool', 'skipSubagents', 'readTool']) {
     assert.equal(Config.dict[field].meta.volatile, true, field + ' 应为 volatile');
   }
   assert.deepEqual(
     Object.keys(Config.dict).sort(),
     [
       'disabledPresets', 'enabled', 'envReminder', 'initTool', 'linksTool', 'memo',
-      'nudge', 'persona', 'personaCustoms', 'personaPreset', 'queryTool', 'reminder', 'section',
+      'nudge', 'persona', 'personaCustoms', 'personaPreset', 'queryTool', 'readTool', 'reminder', 'section',
       'skill', 'skipSubagents', 'writeTool',
     ],
     'Config 字段集合应与文档清单一致（旧补漏开关已删除）',
@@ -390,7 +390,7 @@ test('Config：导出 Standard Schema，validate 填充默认值', () => {
   const defaults = Config['~standard'].validate({});
   assert.equal(defaults.issues, undefined);
   // volatile 字段的值是运行时引用对象（cosmokit createVolatile），要 get() 解包。
-  for (const field of ['enabled', 'skill', 'section', 'reminder', 'initTool', 'skipSubagents']) {
+  for (const field of ['enabled', 'skill', 'section', 'reminder', 'initTool', 'skipSubagents', 'readTool']) {
     assert.equal(typeof defaults.value[field].get, 'function', field + ' 应是引用对象');
     assert.equal(defaults.value[field].get(), true, field + ' 默认应为 true');
   }
@@ -616,7 +616,7 @@ test('apply 注册技能、规矩、工具', (t) => {
   assert.match(ctx.registered.sections[0].text, /简单记/, '注入段缺「用户说简单记→A」这半句');
   assert.match(ctx.registered.sections[0].text, /详细记/, '注入段缺「用户说详细记→C」这半句');
 
-  assert.equal(ctx.registered.tools.length, 5);
+  assert.equal(ctx.registered.tools.length, 6);
   // annals_keys_apply 工具已删除（回填改走 scripts/apply-project-keys.mjs），不再注册
   assert.equal(ctx.registered.tools.find((x) => x.name === 'annals_keys_apply'), undefined, 'annals_keys_apply 已删除');
   const tool = ctx.registered.tools.find((x) => x.name === 'annals_init');
@@ -634,6 +634,18 @@ test('apply 注册技能、规矩、工具', (t) => {
   assert.equal(q.output.schema.type, 'string');
   assert.equal(typeof q.output.render, 'function');
   assert.deepEqual(q.output.render(null, 'x'), [{ type: 'text', text: 'x' }]);
+
+  const read = ctx.registered.tools.find((x) => x.name === 'annals_read');
+  assert.ok(read, '没有注册 annals_read —— 按 id 读取完整条目是这一步的全部目的');
+  assert.equal(read.parameters.type, 'object');
+  assert.deepEqual(read.parameters.required, ['ids']);
+  assert.equal(read.parameters.additionalProperties, false);
+  assert.equal(read.parameters.properties.ids.type, 'array');
+  assert.equal(read.parameters.properties.ids.items.type, 'string');
+  assert.equal(read.parameters.properties.ids.minItems, 1);
+  assert.equal(read.output.schema.type, 'string');
+  assert.equal(typeof read.output.render, 'function');
+  assert.deepEqual(read.output.render(null, 'x'), [{ type: 'text', text: 'x' }]);
 
   const links = ctx.registered.tools.find((x) => x.name === 'annals_links');
   assert.ok(links, '没有注册 annals_links —— 双向链接是这一步的全部目的');
@@ -705,7 +717,7 @@ test('apply 配置开关能关掉每一项', (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const ctx = makeCtx(root);
-  apply(ctx, { skill: false, section: false, initTool: false, queryTool: false, linksTool: false, writeTool: false, reminder: false });
+  apply(ctx, { skill: false, section: false, initTool: false, queryTool: false, readTool: false, linksTool: false, writeTool: false, reminder: false });
   assert.equal(ctx.registered.skills.length, 0);
   assert.equal(ctx.registered.sections.length, 0);
   assert.deepEqual(ctx.registered.tools.map((t) => t.name), ['annals_ignore'], '忽略目录工具是常开的基础功能');
@@ -2054,6 +2066,84 @@ test('buildRefsBy / buildSupersededForRender：只收 hex id，文件路径不�
   const superseded = buildSupersededForRender([d]);
   assert.deepEqual(superseded.get('b1b2c3d4e5f60718'), { id: 'd1b2c3d4e5f60718', title: '丁' });
   assert.equal(superseded.size, 1);
+});
+
+test('renderReadEntries：输出完整正文、子项、围栏与头部', () => {
+  const entry = makeRenderEntry({
+    id: 'a1b2c3d4e5f60718',
+    title: '完整条目',
+    body: ['第一段', '第二段'],
+    items: ['  - 子项一', '子项二'],
+    fence: ['const x = 1;'],
+    time: '09:00:00',
+    tier: 'A',
+    num: 1,
+    type: ['决策', '避坑'],
+    project: 'demo',
+  });
+  const out = renderReadEntries([entry], [entry.id]);
+  assert.match(out, /^id：a1b2c3d4e5f60718　date：2026-10-20　time：09:00:00　tier：A　第 1 条　type：决策 \/ 避坑　project：demo$/m);
+  assert.match(out, /^\*\*完整条目\*\*$/m);
+  assert.match(out, /^第一段\n第二段$/m);
+  assert.match(out, /^- 子项一\n- 子项二$/m);
+  assert.match(out, /^```\nconst x = 1;\n```$/m);
+  assert.doesNotMatch(out, /引用：|被引用：|被取代：/);
+});
+
+test('renderReadEntries：批量按序分段，缺失 id 逐条标注', () => {
+  const a = makeRenderEntry({ id: 'a1b2c3d4e5f60718', title: '甲' });
+  const b = makeRenderEntry({ id: 'b1b2c3d4e5f60718', title: '乙' });
+  const out = renderReadEntries([a, b], [a.id, 'deadbeefdeadbeef', b.id]);
+  assert.match(out, /ID deadbeefdeadbeef 不存在（可能已删）/);
+  assert.ok(out.indexOf('**甲**') < out.indexOf('ID deadbeefdeadbeef 不存在（可能已删）'), '第一段应在缺失条目之前');
+  assert.ok(out.indexOf('ID deadbeefdeadbeef 不存在（可能已删）') < out.indexOf('**乙**'), '缺失条目第二段应在第三段之前');
+  assert.ok(out.includes('\n\n---\n\n'), '多条/缺失段之间应有分隔线');
+});
+
+test('renderReadEntries：缺失 id 单独请求时也显式标注', () => {
+  assert.equal(
+    renderReadEntries([], ['deadbeefdeadbeef']),
+    'ID deadbeefdeadbeef 不存在（可能已删）',
+  );
+});
+
+test('renderReadEntries：出链/入链/被取代关系都输出', () => {
+  const center = makeRenderEntry({ id: 'a1b2c3d4e5f60718', title: '中心条目', ref: ['b1b2c3d4e5f60718'] });
+  const target = makeRenderEntry({ id: 'b1b2c3d4e5f60718', title: '目标条目' });
+  const source = makeRenderEntry({ id: 'c1b2c3d4e5f60718', title: '引用方', ref: ['a1b2c3d4e5f60718'] });
+  const newer = makeRenderEntry({ id: 'd1b2c3d4e5f60718', title: '新版本', supersedes: ['a1b2c3d4e5f60718'] });
+  const out = renderReadEntries([center, target, source, newer], [center.id]);
+  assert.match(out, /^引用：b1b2c3d4e5f60718「目标条目」$/m);
+  assert.match(out, /^被引用：c1b2c3d4e5f60718「引用方」$/m);
+  assert.match(out, /^被取代：d1b2c3d4e5f60718「新版本」$/m);
+});
+
+test('renderReadEntries：旧条目缺 time/tier 也能优雅输出', () => {
+  const oldEntry = {
+    id: 'a1b2c3d4e5f60718',
+    date: '2026-10-20',
+    num: 2,
+    title: '旧条目',
+    body: ['旧正文'],
+    items: [],
+    fence: [],
+  };
+  const out = renderReadEntries([oldEntry], [oldEntry.id]);
+  assert.match(out, /\*\*旧条目\*\*/);
+  assert.match(out, /旧正文/);
+  assert.doesNotMatch(out, /time：|tier：|type：|project：/);
+});
+
+test('annals_read：ids 为空或超过 20 个时直接报错', async (t) => {
+  const root = makeRoot();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const ctx = makeCtx(root);
+  apply(ctx, {});
+  const read = ctx.registered.tools.find((x) => x.name === 'annals_read');
+  assert.ok(read);
+  await assert.rejects(() => read.execute({ ids: [] }, {}), /ids 必须是非空字符串数组/);
+  await assert.rejects(() => read.execute({ ids: Array.from({ length: 21 }, () => 'a') }, {}), /最多一次读 20 个 id/);
+  await assert.rejects(() => read.execute({ ids: [''] }, {}), /ids 里每个元素都必须是非空字符串/);
 });
 
 test('normalizeUserText：剥掉寒暄，留下实质内容', () => {

@@ -9,7 +9,7 @@ dsh-annals/
 ├── lib/
 │   ├── index.js        · 薄入口 + barrel：inject/name/Config，re-export core/*
 │   ├── core/           · 叶子：paths/resources/prompts/messages/ids；机制与编排：impl（状态/写日志/工作区配置/忽略清单）、authoring（界面改删日志）、memo（备忘录文件读写与单文件提交）、detection（文件工具/日志路径识别）、env-surface（当前实例环境文件快照）、apply（薄编排）
-│   ├── tools/          · 五个工具各一文件：init/query/links/write/ignore
+│   ├── tools/          · 六个工具各一文件：init/query/read/links/write/ignore
 │   ├── events/         · 每个事件监听一文件：agent-created/session-events/tool-observer/reminder/dispose
 │   ├── query.js        · 检索算法，纯函数、不碰 ctx、可单测
 │   ├── links.js        · 双向链接：解析反引号引用、建索引、出链入链
@@ -40,7 +40,7 @@ dsh-annals/
 └── package.json
 ```
 
-`lib/index.js` 原先是一个大单文件（技能注册、常驻规矩、小鲸鱼人设、五个工具、引导注入、提醒引擎全挤在里面）。现在按职能拆开：`lib/index.js` 只留 `inject`/`name`/`Config` 等宿主契约并 `export *` 再导出，外部 import 的路径与符号名保持不变；实现沉到 `core/`（叶子：paths/resources/prompts/messages；机制：impl/detection；编排：apply）、`tools/`（每个工具一个文件）、`events/`（每个事件监听一个文件）。收益是「加/删一个工具或事件只碰一个文件」；代价是 import 变多，所以各文件头部导入不追求精简。历史上曾有意保持单文件（拆了要在 import 间跳来跳去），2026-12 重构改判：职责已多到单文件的维护成本反过来超过跳转成本。
+`lib/index.js` 原先是一个大单文件（技能注册、常驻规矩、小鲸鱼人设、六个工具、引导注入、提醒引擎全挤在里面）。现在按职能拆开：`lib/index.js` 只留 `inject`/`name`/`Config` 等宿主契约并 `export *` 再导出，外部 import 的路径与符号名保持不变；实现沉到 `core/`（叶子：paths/resources/prompts/messages；机制：impl/detection；编排：apply）、`tools/`（每个工具一个文件）、`events/`（每个事件监听一个文件）。收益是「加/删一个工具或事件只碰一个文件」；代价是 import 变多，所以各文件头部导入不追求精简。历史上曾有意保持单文件（拆了要在 import 间跳来跳去），2026-12 重构改判：职责已多到单文件的维护成本反过来超过跳转成本。
 
 > 注：2026-12 重构后，本文一律用**模块 + 符号名**定位，不再标行号（行号随改动必腐）。`docs.test` 会拦住再写出「文件路径:行号」这类引用。
 
@@ -70,7 +70,7 @@ export const inject = ['skills', 'systemPrompt', 'tools', 'fs', 'shell', 'workin
 |---|---|---|
 | `ctx.skills.register()` | 注册 `annals` 技能 | **必须带 `source`**，否则加载时抛 `loaded skill "annals" source must be a string` |
 | `ctx.systemPrompt.section()` | 注入常驻规矩，`order: 150`；`persona: true` 时按 `personaPreset` 选标准/精简/自定义文本，另注入人设 section，`order: 100` | 不依赖技能加载；每轮都在系统提示里 |
-| `ctx.tools.register()` | 注册 `annals_init` / `annals_query` / `annals_links` / `annals_ignore` / `annals_write`；项目键一次性回填改走 `scripts/apply-project-keys.mjs`（不再是工具） | 描述文字是「装门」的一半 —— 模型只在读到它时才知道有这个工具 |
+| `ctx.tools.register()` | 注册 `annals_init` / `annals_query` / `annals_read` / `annals_links` / `annals_ignore` / `annals_write`；项目键一次性回填改走 `scripts/apply-project-keys.mjs`（不再是工具） | 描述文字是「装门」的一半 —— 模型只在读到它时才知道有这个工具 |
 | `ctx.fs.*` | 读写文件、判存在 | 直调时**必须传沙箱策略**，否则退回 `workspace-write` + 进程 cwd |
 | `ctx.shell.resolve()/execute()` | 跑 `git init` | 同样必须传会话策略 |
 | `ctx.workingDirectory.get(session)` | 拿工作区根 | 拿不到时抛错，所有调用点都包了 try |
@@ -314,11 +314,12 @@ for (const part of raw.split(/[\s,，、;；|]+/)) {
 
 全在 `lib/links.js`。
 
-### `annals_query` 与 `annals_links` 的分工
+### `annals_query`、`annals_read` 与 `annals_links` 的分工
 
 | | 按什么找 | 用在什么时候 |
 |---|---|---|
 | `annals_query` | **内容** —— 忘了一件事在哪 | 做一件「感觉做过」的事之前 |
+| `annals_read` | **id 展开** —— 命中后要完整正文、子项、代码块与关系 | `annals_query` 拿到 id 后 |
 | `annals_links` | **关系** —— 知道是哪一条 | 改文件前想知道以前哪些条目碰过它 |
 
 两者不重叠，选错的代价是拿到一堆不相干的结果。
@@ -444,12 +445,12 @@ await writeStateFile(ctx, cwd, 'enabled', policy);
 
 ## 配置系统
 
-### 十六个字段与 `.volatile()`
+### 十七个字段与 `.volatile()`
 
 ```js
 export const Config = z.object({
   enabled: z.boolean().default(true).volatile(),
-  // … 其余 15 个
+  // … 其余 16 个
 });
 ```
 
@@ -468,11 +469,11 @@ export function readFlag(config, field, fallback = true) {
 
 **不能直接读 `config.字段`** —— 那拿到的是对象，永远真值。
 
-### GUI 只渲染 5 个
+### GUI 只渲染 6 个
 
-`client/client.js` 的 `FIELDS` 有 `enabled`、`memo`、`nudge`、`persona`、`personaPreset`、`personaCustoms`。其余十个字段（`skill` / `section` / `reminder` / `envReminder` / `initTool` / `skipSubagents` / `disabledPresets` / `queryTool` / `linksTool` / `writeTool`）只能改 `cordis.patch.yml`。
+`client/client.js` 的 `FIELDS` 有 `enabled`、`memo`、`nudge`、`persona`、`personaPreset`、`personaCustoms`。其余十一个字段（`skill` / `section` / `reminder` / `envReminder` / `initTool` / `skipSubagents` / `disabledPresets` / `queryTool` / `readTool` / `linksTool` / `writeTool`）只能改 `cordis.patch.yml`。
 
-这是有意的：日志设置页的开关与两个人设选择已经是日常会调的部分；`queryTool` / `linksTool` 等工具注册开关属于基础能力，补齐要靠 YAML。GUI 上摆太多开关，只会制造「关了也能用」的错觉。
+这是有意的：日志设置页的开关与两个人设选择已经是日常会调的部分；`queryTool` / `readTool` / `linksTool` 等工具注册开关属于基础能力，补齐要靠 YAML。GUI 上摆太多开关，只会制造「关了也能用」的错觉。
 
 ### 设置页：单入口 + 页内 tab
 

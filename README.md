@@ -169,6 +169,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 | 自查提醒 | `nudge` 默认开启；每轮调用过动手类工具却没写日志时，收尾再提醒模型自查一次（有值得记的就写一条，没有就跳过） | 只靠文件事实怕漏掉「定了什么 / 踩了什么坑」时；可在设置页关闭 |
 | `annals_init` | 一次初始化整个日志系统 | 首次启用；或反悔后重新启用 |
 | `annals_query` | 按内容找：忘了一件事在哪，用关键词捞 | 动手做一件「感觉做过」的事之前 |
+| `annals_read` | 按 id 批量读完整条目：正文、子项、代码块与引用/被引用/被取代关系（一次最多 20 个 id） | `annals_query` 命中后想展开某几条时 |
 | `annals_links` | 按关系找：知道是哪一条，看它引了谁、谁引了它 | 改文件前想知道以前哪些条目碰过它 |
 | `annals_ignore` | 把一个目录加进工作区忽略清单（只过滤官方文件变化，不是免提醒开关） | 某个目录的官方文件变化总在提醒里出现时 |
 | 会话级开关 | 会话标题栏的小图标，按 session 暂停写日志与提醒；持久化在工作区 | 某个会话临时不想记日志，又不想改全局设置时 |
@@ -176,7 +177,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 | 日志视图 | 会话里的 annals 页：日志 / 检索 / 概览三页签（设置里开「备忘录」后多一个「备忘录」页签）；日志和检索可切「本会话 / 全部」 | 翻日志、找全文、看全库统计 |
 | 界面新建 / 编辑 / 删除 | 在日志视图里追加、修改（标题 / 正文 / 子项 / 项目键）或删除 v3 条目；删当天唯一一条会移除整份当天文件（需二次确认），其余删除后不补号、id 不变，头部悬空引用自动清理、正文旧引用标失效 | 改错字、补一条、删掉作废条目 |
 
-`annals_query` 和 `annals_links` 分工不同。前者是「记得做过、忘了在哪」，后者是「知道是哪条、想看它牵到谁」。
+`annals_query` 和 `annals_links` 分工不同。前者是「记得做过、忘了在哪」，后者是「知道是哪条、想看它牵到谁」。`annals_read` 用来把 `annals_query` 命中的 id 展开成完整条目。
 
 ## 日志视图：日志、检索、概览、备忘录
 
@@ -234,7 +235,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 
 > 插件页卡片（「插件」→ dsh-annals）不渲染配置表单。这是 DSH 的既有行为：插件页只显示包信息与运行状态，配置表单由功能包自己注册设置页。
 
-### 十六个字段，六个在 GUI 里
+### 十七个字段，六个在 GUI 里
 
 | 字段 | 默认 | 含义 | GUI |
 |---|---|---|---|
@@ -252,6 +253,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 | `skipSubagents` | `true` | 子代理会话不提醒 | ❌ 只能改 YAML |
 | `disabledPresets` | `[]` | 在这些 preset 的会话里不启用本插件（不提醒/不注入）；按 preset id 前缀匹配，含 `*` 时按 glob，具体预设名在 `cordis.patch.yml` 里配 | ❌ 只能改 YAML |
 | `queryTool` | `true` | 注册 `annals_query` 工具 | ❌ 只能改 YAML |
+| `readTool` | `true` | 注册 `annals_read` 工具（按 id 批量读取完整条目与关系） | ❌ 只能改 YAML |
 | `linksTool` | `true` | 注册 `annals_links` 工具 | ❌ 只能改 YAML |
 | `writeTool` | `true` | 注册 `annals_write` 工具（写一条、算档位、跑生成器校验、失败回滚并提交；独立日志仓提交仓内全部改动，主仓只提交当天文件；`commit:false` 可关） | ❌ 只能改 YAML |
 
@@ -271,7 +273,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 
 改 YAML 后需要重启 DSH。
 
-> **实现细节（改代码才会撞上）**：十六个字段在 schema 里都带 `.volatile()`。`dsh-settings` 的表单投影只收 volatile 字段，普通字段不会出现在 `settings.describe()` 里。代价是 Loader 校验后的配置值不再是 boolean/string，而是 cosmokit 的运行时引用对象；插件内部统一用 `readFlag(config, '字段')`、`readString(config, '字段')` 或 `readArray(config, '字段')` 解包，不能直接读 `config.字段`。
+> **实现细节（改代码才会撞上）**：十七个字段在 schema 里都带 `.volatile()`。`dsh-settings` 的表单投影只收 volatile 字段，普通字段不会出现在 `settings.describe()` 里。代价是 Loader 校验后的配置值不再是 boolean/string，而是 cosmokit 的运行时引用对象；插件内部统一用 `readFlag(config, '字段')`、`readString(config, '字段')` 或 `readArray(config, '字段')` 解包，不能直接读 `config.字段`。
 
 ## 从 0.8.1 升级到 0.9.0（一键）
 
