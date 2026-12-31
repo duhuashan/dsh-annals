@@ -53,7 +53,7 @@ import {
   isRealDate,
   localTime,
 } from '../lib/index.js';
-import { tokenize, buildIdf, search, render, normalizeUserText } from '../lib/query.js';
+import { search, render, normalizeUserText } from '../lib/query.js';
 import { evaluateReminder } from '../lib/events/reminder.js';
 
 // 离线测试一律用一次性的 DSH home/profile，不碰本机真实环境目录。
@@ -1762,19 +1762,13 @@ test('annals_query：limit 被夹在 1..20', async (t) => {
 
 test('检索：无意义的 bigram 不该把整批命中拖到看不见', async () => {
   // 真机 bug：搜「重启插件」返回 0 条，而日志里明明有 24 条标题含这些词。
-  // 当时的覆盖率分母是「所有词条 idf 之和」，切词切出的「重启插件」「启插」
-  // 这两个全库 0 命中的词各拿满权重 1.0，把分母撑到 2.03，真实命中
-  // （重启 0.27 + 插件 0.20）覆盖率只剩 0.19，乘下限后整批落到 ABS_FLOOR 以下。
-  // 现在 search() 用 BM25F，无意义 bigram 的 idf 为 0、不贡献分数；
+  // 现在 search() 用 BM25F；无意义 bigram「重启插件」「启插」在条目里 tf=0，
+  // 不进 pseudo-tf、不贡献分数（标准 BM25 idf 对 df=0 的词不是 0，关键是 tf=0）；
   // 这条真实命中必须能拿到正分（测试关闭绝对弃权，避免合成小语料尺度干扰）。
   const entries = [
     { date: '2026-10-24', file: 'x.md', line: 1, num: 1, title: '改插件源码必须重启 DSH 才生效',
       body: ['正文'], items: [], fence: [], time: '00:00:00', tier: 'A', chars: 10 },
   ];
-  const tokens = tokenize('重启插件');
-  const idf = buildIdf(entries, tokens);
-  assert.equal(idf.get('重启插件'), 0, '全库 0 出现的词权重必须是 0');
-  assert.equal(idf.get('启插'), 0, '同上');
 
   const r = search(entries, '重启插件', 3, 0);
   assert.equal(r.hits.length, 1, '该命中却没命中 —— BM25F 打分或词条切分坏了');
