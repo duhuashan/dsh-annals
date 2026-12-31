@@ -61,6 +61,31 @@ test('searchView：匹配规则、总数与三种排序', () => {
   assert.equal(searchView(entries, '   ').total, 0);
 });
 
+test('searchView：relevance 按 BM25F 打分，罕见词命中排在高频词命中之前，-排除仍生效', () => {
+  const entries = [
+    { date: '2026-12-01', num: 1, title: '罕见词记录', body: ['只有这一条提到罕见词'], items: [], fence: [], chars: 20, session: '' },
+    { date: '2026-12-02', num: 1, title: '高频词记录', body: ['这里出现高频词'], items: [], fence: [], chars: 20, session: '' },
+  ];
+  for (let i = 1; i <= 6; i++) {
+    entries.push({
+      date: `2026-12-0${i + 2}`, num: 1, title: `背景记录 ${i}`, body: ['高频词在背景里反复出现'],
+      items: [], fence: [], chars: 20, session: '',
+    });
+  }
+  entries.push({
+    date: '2026-12-09', num: 1, title: '带排除词的记录', body: ['罕见词和排除词都在这里'],
+    items: [], fence: [], chars: 20, session: '',
+  });
+
+  const r = searchView(entries, '罕见词 OR 高频词 -排除词', { sort: 'relevance' });
+  const rareAt = r.hits.findIndex((h) => h.title === '罕见词记录');
+  const frequentAt = r.hits.findIndex((h) => h.title === '高频词记录');
+  assert.ok(rareAt >= 0, '含罕见词的条目应命中');
+  assert.ok(frequentAt >= 0, '含高频词的条目应命中');
+  assert.ok(rareAt < frequentAt, '罕见词的 idf 更高，relevance 应排在只含高频词的条目之前');
+  assert.ok(!r.hits.some((h) => h.title === '带排除词的记录'), '-排除词仍由布尔匹配过滤掉');
+});
+
 test('buildOverview：全库统计、分布与每日趋势', () => {
   const entries = [
     { date: '2026-12-01', num: 1, title: 'Alpha beta', body: ['hello world'], items: [], fence: [], chars: 50 },
