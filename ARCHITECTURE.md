@@ -330,7 +330,7 @@ for (const part of raw.split(/[\s,，、;；|]+/)) {
 | `annals_query` | **内容** —— 忘了一件事在哪 | 做一件「感觉做过」的事之前 |
 | `annals_read` | **id 展开** —— 命中后的完整正文、子项、代码块与关系 | `annals_query` 拿到 id 后 |
 
-两者不重叠：`annals_query` 的结果已折叠 引用 / 被引用 / 被取代 关系，`annals_read` 用 id 拉完整条目与全部关系。旧的文件级双向链接反查已移除。
+两者不重叠：`annals_query` 的结果已折叠 引用 / 被引用 / 取代 / 被取代 关系，`annals_read` 用 id 拉完整条目与全部关系。旧的文件级双向链接反查已移除。
 
 ---
 
@@ -591,5 +591,5 @@ export const BLANK_OK = new Set(['date→entry', 'entry→body', 'body→item', 
 - 0.8.1→0.9.0 一键：`scripts/upgrade-0.9.mjs` 顺序调 `scripts/migrate-layout.js`（布局）再 spawn `scripts/migrate-v2-to-v3.mjs`（条目），默认 dry-run、`--apply` 落盘，两段各自幂等。`package.json` 的 `files` 已含 `scripts`，迁移脚本随包发布，`pnpm migrate:0.9` 即可。
 - 字段：`[id=]` 创建时一次性随机分配的稳定标识（64 位 CSPRNG → 16 位小写十六进制；存量 6–16 位合法 id 全部冻结；旧条目可缺省），位置固定在编号之后、`[time=]` 之前（`N. [id=…] [time=…][tier=…][project=…][fmt=v3][type=…][session=…]`；v3 的 `**标题**` 另起下一行，v2 存量标题与字段同行）。生成器绝不重算 id、不连坐改引用；非法形状 W06 只 WARN、重复 id W14 只 WARN 且两条都原样保留。方括号字段注册表 `{time,tier,project,id,fmt,session,type}` + 多值键 `{type,ref,supersedes}`（同名聚合为列表），未知字段 WARN 不再静默。`session` 只写根会话 id，旧条目缺省为空；界面「本会话」按它筛选。`type` 取 `发现`/`决策`/`避坑`/`交付`（可多选，重复方括号 `[type=发现][type=决策]`，定义见系统提示「日志系统」一节）；`annals_write` 工具层必填、界面新建必填，`build-index` 只校验写了 `type` 的条目（非法值 E45），缺 `type` 的老条目放行。
 - v3 条目（2026-12 结构层改造，新建默认）：条目行带 `[fmt=v3]`，标题独立成行（条目行与 `**标题**` 之间空一行），其后到下一个条目之间是自由 Markdown 正文 —— 不要求 `正文：` 前缀、不校验子项缩进/空行位置/行种类。存量 v2（有 `正文：`）仍严格校验；两套按条目是否带 `[fmt=v3]` 自动识别、双读，`chars` 同口径。实现点：build-index 的 v3 分支、log-parse `parseLog` 的 v3 兜底、`query.loadLogs` 的 v3 body。
-- ref/supersedes 关系消费（2026-12-09）：`log-parse.parseLog`/`query.loadLogs`/build-index 均用 `collectFields` 收进 entry 的 `ref[]`/`supersedes[]`；`annals_query` 的渲染按 hex id 折叠出 `引用`/`被引用`/`被取代` 关系，`annals_read` 按 id 展开完整条目并显示全部关系；build-index 索引条目行尾加 `↪n`/`⟲n`。头部路径引用在默认修复校验前解析为目标**已存** id（目标无 id 保留路径）；全库解析无错误且默认语义修复时，自动清理头部指向已删条目的 `ref`/`supersedes`（`--no-fix` / `--no-fix-semantic` / `--explain` 只发 W13 不写）。W14 报重复 id、不自动修。
+- ref/supersedes 关系消费（2026-12-09）：`log-parse.parseLog`/`query.loadLogs`/build-index 均用 `collectFields` 收进 entry 的 `ref[]`/`supersedes[]`；`annals_query` 的渲染按 hex id 折叠出 `引用`/`被引用`/`取代`/`被取代` 关系，`annals_read` 按 id 展开完整条目并显示全部关系；build-index 索引条目行尾加 `↪n`/`⟲n`。头部路径引用只认指向本工作区 `日志\` 目录的路径写法，解析为目标**已存** id（目标无 id 保留路径，外部路径与其它写法不转 id、不参与悬空清理）；全库解析无错误且默认语义修复时，自动清理头部指向已删条目的 `ref`/`supersedes`（`--no-fix` / `--no-fix-semantic` / `--explain` 只发 W13 不写）。W14 报重复 id、不自动修。
 - 条号与水位（2026-12-31）：删除后不补号、不重编号，`日志\.annals-seq.json` 记录 `{version:1, days:{'YYYY-MM-DD':{next:N}}}`，只增不减；`writeLogEntry` 取 `max(水位.next, 现有最后号+1)`，删除前必须先把水位抬到被删号之后，生成器默认修复成功时同步。它是号码水位，不是墓碑，不存删掉的条目内容，也不参与任何引用解析。

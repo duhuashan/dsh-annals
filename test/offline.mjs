@@ -55,6 +55,8 @@ import {
 } from '../lib/index.js';
 import { search, render, renderReadEntries, normalizeUserText, buildRefsBy, buildSupersededForRender } from '../lib/query.js';
 import { evaluateReminder } from '../lib/events/reminder.js';
+import { parseLog } from '../assets/log-parse.mjs';
+import { updateLogEntry, deleteLogEntry } from '../lib/core/authoring.js';
 
 // 离线测试一律用一次性的 DSH home/profile，不碰本机真实环境目录。
 // 需要验证环境观察的用例可在自己的 t.after 里临时换到另一套目录再恢复。
@@ -2019,21 +2021,29 @@ test('render：被取代显示为「被取代：id「标题」」', () => {
   assert.doesNotMatch(out, /已被|第 \d+ 条/);
 });
 
-test('render：关系行按 引用→被引用→被取代 排序，多个用顿号连接', () => {
-  const hit = makeRenderEntry({ id: 'a1b2c3d4e5f60718', title: '中心条目', ref: ['b1b2c3d4e5f60718', 'b2b2c3d4e5f60718'] });
+test('render：关系行按 引用→被引用→取代→被取代 排序，多个用顿号连接', () => {
+  const hit = makeRenderEntry({
+    id: 'a1b2c3d4e5f60718',
+    title: '中心条目',
+    ref: ['b1b2c3d4e5f60718', 'b2b2c3d4e5f60718'],
+    supersedes: ['e1b2c3d4e5f60718'],
+  });
   const t1 = makeRenderEntry({ id: 'b1b2c3d4e5f60718', title: '目标甲' });
   const t2 = makeRenderEntry({ id: 'b2b2c3d4e5f60718', title: '目标乙' });
   const src1 = makeRenderEntry({ id: 'c1b2c3d4e5f60718', title: '来源甲', ref: ['a1b2c3d4e5f60718'] });
   const src2 = makeRenderEntry({ id: 'c2b2c3d4e5f60718', title: '来源乙', ref: ['a1b2c3d4e5f60718'] });
   const newer = makeRenderEntry({ id: 'd1b2c3d4e5f60718', title: '新版本', supersedes: ['a1b2c3d4e5f60718'] });
-  const out = renderOne({ ...hit, snippet: '' }, [hit, t1, t2, src1, src2, newer]);
+  const older = makeRenderEntry({ id: 'e1b2c3d4e5f60718', title: '旧版本' });
+  const out = renderOne({ ...hit, snippet: '' }, [hit, t1, t2, src1, src2, newer, older]);
   assert.match(out, /^  引用：b1b2c3d4e5f60718「目标甲」、b2b2c3d4e5f60718「目标乙」$/m);
   assert.match(out, /^  被引用：c1b2c3d4e5f60718「来源甲」、c2b2c3d4e5f60718「来源乙」$/m);
+  assert.match(out, /^  取代：e1b2c3d4e5f60718「旧版本」$/m);
   assert.match(out, /^  被取代：d1b2c3d4e5f60718「新版本」$/m);
   const refAt = out.indexOf('  引用：');
   const inAt = out.indexOf('  被引用：');
+  const outSupAt = out.indexOf('  取代：');
   const supAt = out.indexOf('  被取代：');
-  assert.ok(refAt >= 0 && refAt < inAt && inAt < supAt, '关系行顺序应为 引用 → 被引用 → 被取代');
+  assert.ok(refAt >= 0 && refAt < inAt && inAt < outSupAt && outSupAt < supAt, '关系行顺序应为 引用 → 被引用 → 取代 → 被取代');
 });
 
 test('render：零命中合并到命中分支，表头 N=0 并保留两句引导', () => {
@@ -2128,15 +2138,71 @@ test('renderReadEntries：缺失 id 单独请求时也显式标注', () => {
   );
 });
 
-test('renderReadEntries：出链/入链/被取代关系都输出', () => {
-  const center = makeRenderEntry({ id: 'a1b2c3d4e5f60718', title: '中心条目', ref: ['b1b2c3d4e5f60718'] });
+test('renderReadEntries：出链/入链/取代/被取代关系都输出并按序排列', () => {
+  const center = makeRenderEntry({
+    id: 'a1b2c3d4e5f60718',
+    title: '中心条目',
+    ref: ['b1b2c3d4e5f60718'],
+    supersedes: ['e1b2c3d4e5f60718'],
+  });
   const target = makeRenderEntry({ id: 'b1b2c3d4e5f60718', title: '目标条目' });
   const source = makeRenderEntry({ id: 'c1b2c3d4e5f60718', title: '引用方', ref: ['a1b2c3d4e5f60718'] });
   const newer = makeRenderEntry({ id: 'd1b2c3d4e5f60718', title: '新版本', supersedes: ['a1b2c3d4e5f60718'] });
-  const out = renderReadEntries([center, target, source, newer], [center.id]);
+  const older = makeRenderEntry({ id: 'e1b2c3d4e5f60718', title: '旧版本' });
+  const out = renderReadEntries([center, target, source, newer, older], [center.id]);
   assert.match(out, /^引用：b1b2c3d4e5f60718「目标条目」$/m);
   assert.match(out, /^被引用：c1b2c3d4e5f60718「引用方」$/m);
+  assert.match(out, /^取代：e1b2c3d4e5f60718「旧版本」$/m);
   assert.match(out, /^被取代：d1b2c3d4e5f60718「新版本」$/m);
+  assert.ok(
+    out.indexOf('引用：') < out.indexOf('被引用：')
+    && out.indexOf('被引用：') < out.indexOf('取代：')
+    && out.indexOf('取代：') < out.indexOf('被取代：'),
+    'renderReadEntries 行序应为 引用 → 被引用 → 取代 → 被取代',
+  );
+});
+
+test('renderReadEntries：v3 自由正文按源行号还原顺序、缩进与块间空行', () => {
+  const text = [
+    '# 2026-12-12',
+    '',
+    '1. [id=0123456789abcdef] [time=09:00:00][tier=B][fmt=v3][type=发现]',
+    '',
+    '**带嵌套与代码块的条目**',
+    '',
+    '第一段',
+    '第二行续段',
+    '',
+    '  - 嵌套项',
+    '- 顶层项',
+    '```js',
+    'const x = 1;',
+    '  const y = 2;',
+    '```',
+    '尾段',
+    '',
+  ].join('\n');
+  const entries = parseLog(text).entries;
+  assert.equal(entries.length, 1);
+  const out = renderReadEntries(entries, [entries[0].id]);
+  const expectedBody = [
+    '第一段',
+    '第二行续段',
+    '',
+    '  - 嵌套项',
+    '- 顶层项',
+    '```js',
+    'const x = 1;',
+    '  const y = 2;',
+    '```',
+    '尾段',
+  ].join('\n');
+  assert.ok(out.endsWith(`\n\n${expectedBody}`), out);
+  assert.ok(out.indexOf('第一段') < out.indexOf('  - 嵌套项'), '正文按源顺序，不把列表提到段落前');
+  assert.ok(out.indexOf('  - 嵌套项') < out.indexOf('```js'), '嵌套列表在代码块之前');
+  assert.ok(out.indexOf('```') < out.indexOf('尾段'), '代码块后的段落不能被搬到代码块前');
+  assert.ok(out.includes('  - 嵌套项'), '嵌套列表缩进保留');
+  assert.ok(out.includes('  const y = 2;'), '代码块行内缩进保留');
 });
 
 test('renderReadEntries：旧条目缺 time/tier 也能优雅输出', () => {
