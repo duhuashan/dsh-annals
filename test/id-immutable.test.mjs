@@ -101,6 +101,37 @@ test('build-index：重复 id 报 W14，不擅自改任何一条', () => {
   }
 });
 
+test('build-index：外部同形路径引用不转本库 id，也不按悬空清理', () => {
+  const { root, gen } = setupGenerator();
+  try {
+    const dir = join(root, '日志', '2026-12');
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, `${DATE}.md`);
+    const extExisting = 'D:\\other\\日志\\2026-12\\2026-12-12.md 第 1 条';
+    const extDangling = 'D:\\other\\日志\\2026-12\\2026-12-13.md 第 9 条';
+    const body = [
+      `# ${DATE}`,
+      '',
+      entry(1, 'aaaaaaaa', '本库甲'),
+      '',
+      entry(2, 'bbbbbbbb', '乙', `[ref=${extExisting}][ref=${extDangling}]`),
+      '',
+    ].join('\n');
+    writeFileSync(file, body, 'utf8');
+
+    const r = run(gen);
+    assert.equal(r.status, 0, `${r.stdout}${r.stderr}`);
+    const text = readFileSync(file, 'utf8');
+    const line2 = text.split(/\r?\n/).find((l) => l.startsWith('2. ')) ?? '';
+    assert.ok(line2.includes(`[ref=${extExisting}]`), '外部同 date#num 路径不能转成本库 id：' + line2);
+    assert.ok(line2.includes(`[ref=${extDangling}]`), '外部悬空路径不能当本库悬空引用删除：' + line2);
+    assert.ok(!line2.includes('[ref=aaaaaaaa]'), '外部路径不应被解析成本库第 1 条 id');
+    assert.doesNotMatch(r.stdout, /W13|清理头部悬空引用/, '没有本库悬空头部引用时不应清理/告警');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('build-index：全库有 FAIL 时不做头部悬空清理', () => {
   const { root, gen } = setupGenerator();
   try {

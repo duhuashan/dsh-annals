@@ -32,7 +32,7 @@
 // 归不进这 6 类的行一律 FAIL「未归类行」—— 这是「每一行都有定义」的机器保证。
 
 import { existsSync, readdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
-import { join, dirname, basename } from 'node:path';
+import { join, dirname, basename, resolve, relative, isAbsolute, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 // 词法定义只有一份，在 log-parse.mjs —— 检索、看板、一致性测试都读同一份。
 // 这里 import 而不是抄一遍：抄的那份改格式时不会喊，只会静默解析出 0 条。
@@ -80,7 +80,23 @@ const FIX_SEMANTIC = DO_FIX && !process.argv.includes('--no-fix-semantic');
 // 目标已被删除的悬空头部关系在解析完整个库后统一清理（正文永远不动）。
 const ID_RE = /^[0-9a-f]{6,16}$/;
 const isId = (v) => ID_RE.test(String(v ?? ''));
-const ENTRY_REF_RE = /(\d{4}-\d{2}-\d{2})\.md\s*第\s*(\d+)\s*条/;
+const ENTRY_REF_RE = /^(.*?)(\d{4}-\d{2}-\d{2})\.md\s*第\s*(\d+)\s*条$/;
+
+// 只认指向本工作区日志目录的「路径 + 第 N 条」引用；外部路径/其它写法一律不碰。
+// normalizeAnchors 不把外部路径换成本库 id，悬空清理也不把外部路径当已删条目删掉。
+function localEntryRef(v) {
+  const mm = ENTRY_REF_RE.exec(String(v ?? '').trim());
+  if (!mm) return null;
+  const prefix = mm[1];
+  if (prefix === '' || !/[\\/]$/.test(prefix)) return null;
+  const date = mm[2];
+  const num = Number(mm[3]);
+  const filePart = `${prefix}${date}.md`;
+  const abs = isAbsolute(filePart) ? resolve(filePart) : resolve(WORK_ROOT, filePart);
+  const rel = relative(LOG_DIR, abs);
+  if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return null;
+  return { date, num };
+}
 
 function normalizeAnchors(fileList) {
   const datas = [];
@@ -96,9 +112,9 @@ function normalizeAnchors(fileList) {
   const byDateNum = new Map();
   for (const x of all) byDateNum.set(`${x.date}#${x.num}`, x);
   const resolvePathRef = (v) => {
-    const mm = ENTRY_REF_RE.exec(v);
-    if (!mm) return null;
-    const t = byDateNum.get(`${mm[1]}#${Number(mm[2])}`);
+    const ref = localEntryRef(v);
+    if (!ref) return null;
+    const t = byDateNum.get(`${ref.date}#${ref.num}`);
     return t ? (isId(t.id) ? t.id : null) : null;
   };
   // 按标题补 [supersedes]：唯一真源是 supersedes 字段（折叠只读它）。
@@ -1266,12 +1282,9 @@ for (const fobj of files) {
   const byDateNum = new Map(entries.map((e) => [`${e.date}#${e.num}`, e]));
   const classifyRef = (key, v) => {
     if (isId(v)) return { kind: 'id', dangling: !idSet.has(v) };
-    const mm = ENTRY_REF_RE.exec(v);
-    if (mm) {
-      const d = `${mm[1]}#${Number(mm[2])}`;
-      return { kind: 'path', dangling: !byDateNum.has(d) };
-    }
-    return null; // 文档路径/其它值不按条目标识判悬空
+    const ref = localEntryRef(v);
+    if (ref) return { kind: 'path', dangling: !byDateNum.has(`${ref.date}#${ref.num}`) };
+    return null; // 外部路径/文档路径/其它值不按本库条目标识判悬空
   };
 
   if (FIX_SEMANTIC && errors.length === 0) {
