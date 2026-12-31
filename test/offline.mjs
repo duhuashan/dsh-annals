@@ -1406,8 +1406,8 @@ test('annals_write：type 参数必填、枚举四类（可多选），描述写
   assert.deepEqual(type.items.enum, ['发现', '决策', '避坑', '交付']);
   assert.equal(type.minItems, 1);
   assert.ok(tool.parameters.required.includes('type'), 'type 应必填');
-  assert.match(type.description, /发现 = .*决策 = .*避坑 = .*交付 = /);
-  assert.match(type.description, /写之前必须先归入至少一类；四类都不像就不写（见 annals 技能 §1）/);
+  assert.match(type.description, /发现（.*决策（.*避坑（.*交付（/);
+  assert.match(type.description, /四类都不像就不写（见 annals 技能 §1）/);
 });
 
 test('annals_write：缺 type / 类型非法 / 不是数组都友好拒绝且不落盘', async (t) => {
