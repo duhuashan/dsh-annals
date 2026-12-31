@@ -1,4 +1,4 @@
-// ID 一次分配永不改、条号删除不补、头部悬空关系清理、正文失效标记、迁移冻结合法 id。
+// ID 一次分配永不改、条号删除不补、头部悬空关系清理、迁移冻结合法 id。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, copyFileSync, rmSync, existsSync } from 'node:fs';

@@ -109,7 +109,7 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 
 提醒不进 GUI 对话流。它通过 `agent.steer()` 注入给模型，界面上看不到，你只会发现 AI 突然回头补了日志。
 
-提醒是**兜底**，不是主流程。系统提示「日志系统」一节要求模型每轮收尾前先判断：该写就调 `annals_write`，不该写就调 `annals_skip` 记下理由；只有两样都没做，收尾时才由下面的提醒补一次。
+提醒是**兜底**，不是主流程。系统提示「日志系统」一节要求模型每轮收尾前先判断：该写就调 `annals_write`，不该写就调 `annals_skip` 记下理由；只有两样都没做，收尾时才由下面的提醒补一次。`reminder: false` 时不注册 `annals_skip`，常驻提示也不提它和收尾兜底，改为要求直接不写并用一句话说明「不记：原因是…」。
 
 默认认两类事实：
 
@@ -122,11 +122,11 @@ dsh plugin --profile web add link:C:/path/to/dsh-annals
 
 官方清单由宿主 `dsh-workspace-changes` 服务给出：git 工作区里，仓库内任何来源的改动（含 shell）都在清单里；仓库外只有文件工具（`write` / `edit` / `apply_patch` 等）的改动才看得到。仓库外纯 shell/脚本写文件默认看不到，插件也不再用命令路径补这部分。
 
-环境事实由 `envReminder` 单独控制（默认开启，不需要其他开关）：比较轮首/轮尾快照，观察当前 profile 的 `cordis.patch.yml`、`package.json`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`、`compatibility.json`，DSH home 的 `cordis.patch.yml`，以及 profile 清单里 `link:` / `file:` 指向目录的本地插件源码。`envReminder` 关掉时不拍环境快照也不发。
+环境事实由 `envReminder` 控制（默认开启；需总开关 `reminder` 开着，`reminder: false` 时它也不会发）：比较轮首/轮尾快照，观察当前 profile 的 `cordis.patch.yml`、`package.json`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`、`compatibility.json`，DSH home 的 `cordis.patch.yml`，以及 profile 清单里 `link:` / `file:` 指向目录的本地插件源码。`envReminder` 关掉时不拍环境快照也不发。
 
 官方 `workspaceChanges` 服务不可用时，基础文件提醒停用并只在日志里告警一次，不再拿 annals 自己拍的工作区快照顶替；`present` 和环境提醒仍照常工作。官方摘要是异步写入时，插件会等 `workspace/changes` 事件到达后补判当前轮。
 
-`nudge` 默认开启。每轮收尾在文件与环境事实之后再看一眼本轮工具调用：调用过动手类工具（`bash` / `pwsh` / `write` / `edit` / `apply_patch` / `present` / `subagent` 等，按工具名精确匹配）、没写今天日志、没调 `annals_skip` 且前面两段都没发过提醒时，发一条简短的自查提醒——有值得记的（按「日志系统」的四类：发现 / 决策 / 避坑 / 交付）就写一条，没有就跳过。只读工具（如 `web_search`）不触发；顺序固定为文件 → 环境 → 自查，每轮至多一条。可在设置页「日志设置」里关闭。
+`nudge` 默认开启。每轮收尾在文件与环境事实之后再看一眼本轮工具调用：调用过动手类工具（`bash` / `pwsh` / `write` / `edit` / `str_replace_editor` / `apply_patch` / `present` / `subagent` 等，按工具名精确匹配；文件写入类工具直接复用 `WRITE_TOOLS` 名单）、没写今天日志、没调 `annals_skip` 且前面两段都没发过提醒时，发一条简短的自查提醒——有值得记的（按「日志系统」的四类：发现 / 决策 / 避坑 / 交付）就写一条，没有就跳过。只读工具（如 `web_search`）不触发；顺序固定为文件 → 环境 → 自查，每轮至多一条。可在设置页「日志设置」里关闭。
 
 默认只提醒，不代劳。该不该记、记什么，模型判断，插件不替它决定。想让插件把「写文件」也包了，可以开 `annals_write`（见「能力一览」）：它负责排版、算档位、跑生成器校验、失败回滚并提交（日志目录是独立仓时提交仓内全部待提交改动，含生成器自动修复的历史文件与索引；日志目录在主仓里时只提交当天日志与条号水位文件）。仍然不判断该不该记。
 

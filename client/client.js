@@ -2158,7 +2158,7 @@ window.__ModuleLoader__.load({
             setSelectedHit(null);
             setDataEpoch((x) => x + 1);
             if (q) doSearch(q, searchSort, scope);
-            flash(cur.mode === 'delete' ? (cur.deleteWholeDay ? '已删除当天唯一一条，日志文件已移除' : '已删除；头部引用已清理，正文旧引用已标失效') : cur.mode === 'create' ? '已新建日志' : '已保存修改');
+            flash(cur.mode === 'delete' ? (cur.deleteWholeDay ? '已删除当天唯一一条，日志文件已移除' : '已删除；头部引用已清理，正文旧引用保留原文') : cur.mode === 'create' ? '已新建日志' : '已保存修改');
           })
           .catch((e) => {
             setEditor((prev) => (prev ? { ...prev, busy: false, error: String((e && e.message) || e) } : prev));
@@ -2574,7 +2574,7 @@ window.__ModuleLoader__.load({
                 : null,
               editableEntry
                 ? h('button', {
-                    type: 'button', disabled: !full, title: full ? '删除后不补号、不改 id；头部引用自动清理，正文旧引用标失效' : '正文还在加载',
+                    type: 'button', disabled: !full, title: full ? '删除后不补号、不改 id；头部引用自动清理，正文旧引用保留原文' : '正文还在加载',
                     onClick: () => openEditEntry(full, date, 'delete'),
                     style: { padding: '5px 10px', borderRadius: 7, border: '1px solid ' + COLORS.line, background: COLORS.canvas, color: COLORS.danger, fontSize: 12, lineHeight: 1.4, fontFamily: 'inherit', cursor: full ? 'pointer' : 'default', opacity: full ? 1 : 0.4 },
                   }, '删除')
@@ -2874,7 +2874,7 @@ window.__ModuleLoader__.load({
                       ? (editor.confirmDeleteDay
                           ? '再次确认：当天只有这一条，确认后会删除当天整份日志文件（不是只删这一条）；历史仍可从日志仓的 git 里找回。' + (editor.date + ' · 第 ' + editor.num + ' 条')
                           : '当天只有这一条。继续后会再确认一次；确认删除会移除当天整份日志文件，不是只删这一条。' + (editor.date + ' · 第 ' + editor.num + ' 条'))
-                      : '删除后后续条目不补号、id 不变；头部悬空引用自动清理，正文旧引用保留并标失效，手写的「第 N 条」不改。' + (editor.date + ' · 第 ' + editor.num + ' 条'),
+                      : '删除后后续条目不补号、id 不变；头部悬空引用自动清理，正文旧引用保留原文，手写的「第 N 条」不改。' + (editor.date + ' · 第 ' + editor.num + ' 条'),
               ),
               editor.mode === 'delete'
                 ? h('div', { style: { padding: '12px 14px', borderRadius: 8, background: COLORS.surfaceSoft, fontSize: 14, lineHeight: 1.6 } }, editor.title || '（无标题）')

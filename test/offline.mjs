@@ -3642,6 +3642,13 @@ test('环境提醒开关：envReminder 关闭时不看环境、不提醒', async
   assert.equal(h.agent.steers.length, 0);
 });
 
+test('环境提醒受总开关 reminder 控制：reminder:false + envReminder:true 不发', async (t) => {
+  const h = await openEnvTurn(t, { reminder: false, envReminder: true });
+  writeFileSync(join(h.profile, 'cordis.patch.yml'), '[]\n# total switch off\n', 'utf8');
+  emit(h.ctx, 'agent/turn-stopping', { agent: h.agent, turn: 1 });
+  assert.equal(h.agent.steers.length, 0);
+});
+
 test('普通文件变更与环境变更同轮：一次提醒，普通文件文案优先', async (t) => {
   const h = await openEnvTurn(t, {});
   writeFileSync(join(h.root, 'ordinary.txt'), 'ordinary\n', 'utf8');
@@ -3874,6 +3881,16 @@ test('nudge：已写当天日志 → 不发自查提醒', async (t) => {
   assert.equal(h.agent.steers.length, 0);
 });
 
+test('nudge：str_replace_editor 等 WRITE_TOOLS 成员也算动手类工具', async (t) => {
+  const h = await openNudgeTurn(t, { nudge: true });
+  emitPreExecute(h.ctx, h.agent, 'str_replace_editor', { command: 'str_replace' }, { callId: 'nudge-str-1' });
+  emit(h.ctx, 'agent/turn-stopping', { agent: h.agent, turn: 1 });
+
+  assert.equal(h.agent.steers.length, 1);
+  assert.match(h.agent.steers[0].content[0].text, /本轮调用过动手类工具/);
+  assert.match(h.agent.steers[0].content[0].text, /`str_replace_editor`×1/);
+});
+
 test('nudge：文件事实命中 → 只发文件提醒，不发自查提醒', async (t) => {
   const h = await openNudgeTurn(t, { nudge: true });
   writeFileSync(join(h.root, 'work.txt'), 'x\n', 'utf8');
@@ -3992,6 +4009,11 @@ test('工具策略分段：随工具开关与 section 开关渲染；reminder �
   apply(off, { reminder: false });
   assert.equal(off.registered.tools.find((x) => x.name === 'annals_skip'), undefined, 'reminder=false 时无需 annals_skip');
   assert.equal(off.registered.sections.find((x) => x.name === 'tool:annals_skip'), undefined);
+  const offGlobal = off.registered.sections.find((x) => x.name === 'annals').text();
+  assert.doesNotMatch(offGlobal, /annals_skip/, 'reminder=false 时全局提示不应教调用不存在的 annals_skip');
+  assert.doesNotMatch(offGlobal, /两样都没做|收尾提醒会兜底/, 'reminder=false 时不应承诺收尾提醒兜底');
+  assert.match(offGlobal, /直接不写/, 'reminder=false 时应要求直接不写');
+  assert.match(offGlobal, /不记：原因是…/);
 });
 
 test('该不该写的判据只在常驻系统提示里；技能正文不重复', (t) => {

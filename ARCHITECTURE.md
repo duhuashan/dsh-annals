@@ -67,7 +67,7 @@ export const inject = ['skills', 'systemPrompt', 'tools', 'fs', 'shell', 'workin
 | 服务 / 钩子 | 用途 | 关键约束 |
 |---|---|---|
 | `ctx.skills.register()` | 注册 `annals` 技能 | **必须带 `source`**，否则加载时抛 `loaded skill "annals" source must be a string` |
-| `ctx.systemPrompt.section()` | 常驻规矩 `annals`（order 150，文本由 `buildSectionText({ writeTool })` 生成）；`persona: true` 时另注入 `annals-persona`（order 100）；`agent/created` 注入 `annals-projects`（order 160）；各工具模块在工具可见且 `section` 开启时注册 `tool:annals_query/read/write/ignore/skip`（order 2600–2640） | 不依赖技能加载；每轮都在系统提示里；工具关闭时对应 `tool:annals_*` 段不注册 |
+| `ctx.systemPrompt.section()` | 常驻规矩 `annals`（order 150，文本由 `buildSectionText({ writeTool, skipTool, reminder })` 生成）；`persona: true` 时另注入 `annals-persona`（order 100）；`agent/created` 注入 `annals-projects`（order 160）；各工具模块在工具可见且 `section` 开启时注册 `tool:annals_query/read/write/ignore/skip`（order 2600–2640） | 不依赖技能加载；每轮都在系统提示里；工具关闭时对应 `tool:annals_*` 段不注册；`reminder: false` 时不提 `annals_skip` 与收尾兜底，改为直接不写并说明理由 |
 | `ctx.tools.register()` | 注册 `annals_init` / `annals_query` / `annals_read` / `annals_ignore` / `annals_write` / `annals_skip`；项目键一次性回填改走 `scripts/apply-project-keys.mjs`（不再是工具） | 工具描述只写「做什么 + 返回什么 + 硬限制」；何时用、和别的工具的分工放 `tool:annals_*` 系统提示段 |
 | `ctx.fs.*` | 读写文件、判存在 | 直调时**必须传沙箱策略**，否则退回 `workspace-write` + 进程 cwd |
 | `ctx.shell.resolve()/execute()` | 跑 `git init` | 同样必须传会话策略 |
@@ -93,7 +93,7 @@ export const inject = ['skills', 'systemPrompt', 'tools', 'fs', 'shell', 'workin
 |---|---|---|
 | 工具 description + 参数 schema | 只写「做什么 + 返回什么 + 硬限制」；参数格式、默认值、上限放参数描述 | 每轮（工具可见时） |
 | `tool:annals_*` 系统提示段 | 单工具使用策略：何时用、和别的工具的分工、用户说法（如忽略目录） | 每轮（工具可见且 `section: true`） |
-| 全局 `annals` 段（order 150） | 总判据、四类事件、每轮收尾判断；该写调 `annals_write`、不该写调 `annals_skip` | 每轮（`section: true`） |
+| 全局 `annals` 段（order 150） | 总判据、四类事件、每轮收尾判断；该写调 `annals_write`、不该写调 `annals_skip`（`reminder: false` 时改为直接不写并说明理由，不提 `annals_skip`/兜底） | 每轮（`section: true`） |
 | `annals` 技能 | 决定要写后的写法与判据：引用/取代、标题、正文、档位、校验与提交 | 模型调用 `skill` 加载时 |
 
 ### 为什么 `agent.steer()` 能当场生效
@@ -227,7 +227,7 @@ return hasGen ? 'enabled' : 'undecided';
 
 ### 自查提醒（`nudge`，默认开启）
 
-`nudge` 开启（默认）时，轮尾在文件与环境事实之后再看一眼本轮工具调用：`sawAction` 为真（`state.toolCounts` 的键里至少有一个在动手类工具白名单里）、`!wroteLog`、且 `state.reminded` 没记过本轮，就用 `buildReminderMessage('nudge', { tools: state.toolCounts })` 发一条简短的自查提醒并记 `reminded`。白名单按实际工具名精确匹配：`bash`、`shell`、`pwsh`、`exec`、`run`、`terminal`、`terminal_send`、`cua`、`cua_run_code`、`edit`、`write`、`apply_patch`、`present`、`subagent`、`subagent_fork`、`send_message`；取不到 `toolCounts` 时 `sawAction=false`。它不依据文件事实，也不判断工具改了什么，只给「动了手却没落进官方清单」的轮次一次自查机会。可在设置页关闭，不做退避；每轮至多一条 steer，前面任一段发过提醒就不再发。
+`nudge` 开启（默认）时，轮尾在文件与环境事实之后再看一眼本轮工具调用：`sawAction` 为真（`state.toolCounts` 的键里至少有一个在动手类工具白名单里）、`!wroteLog`、且 `state.reminded` 没记过本轮，就用 `buildReminderMessage('nudge', { tools: state.toolCounts })` 发一条简短的自查提醒并记 `reminded`。白名单按实际工具名精确匹配：`...WRITE_TOOLS`（含 `write`、`edit`、`str_replace_editor`、`apply_patch` 等）、`bash`、`shell`、`pwsh`、`exec`、`run`、`terminal`、`terminal_send`、`cua`、`cua_run_code`、`present`、`subagent`、`subagent_fork`、`send_message`；取不到 `toolCounts` 时 `sawAction=false`。它不依据文件事实，也不判断工具改了什么，只给「动了手却没落进官方清单」的轮次一次自查机会。可在设置页关闭，不做退避；每轮至多一条 steer，前面任一段发过提醒就不再发。
 
 ---
 

@@ -264,6 +264,16 @@ test('工具描述只写做什么/返回什么/硬限制：不写使用策略，
   }
 });
 
+test('措辞与名单口径：query 空结果描述、envReminder 总开关文档、nudge 复用 WRITE_TOOLS', () => {
+  assert.doesNotMatch(PROMPTS.QUERY_TOOL_DESCRIPTION, /相关度不足时返回空/);
+  assert.match(PROMPTS.QUERY_TOOL_DESCRIPTION, /全库没有任何查询词命中时才返回空/);
+  assert.doesNotMatch(M, /不需要其他开关/, 'README 不应把 envReminder 写成不受 reminder 总开关影响');
+  assert.match(M, /需总开关 `reminder` 开着/);
+  assert.match(read('lib/events/reminder.js'), /\.\.\.WRITE_TOOLS/);
+  assert.match(L, /str_replace_editor/);
+  assert.match(M, /str_replace_editor/);
+});
+
 test('annals_skip 接线：工具描述、系统提示段、提醒抑制与文档都在', () => {
   const P = read('lib/core/prompts.js');
   assert.match(P, /SKIP_TOOL_DESCRIPTION/);

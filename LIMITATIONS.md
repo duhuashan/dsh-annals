@@ -101,7 +101,7 @@
 
 ### 10. 自查提醒（`nudge`）：只看工具名，不当作文件事实
 
-`nudge` 开启（默认开启，可在设置页或配置关闭）时生效。轮尾在文件与环境事实之后看 `state.toolCounts` 的键：至少有一个在动手类工具白名单里（`bash` / `shell` / `pwsh` / `exec` / `run` / `terminal` / `terminal_send` / `cua` / `cua_run_code` / `edit` / `write` / `apply_patch` / `present` / `subagent` / `subagent_fork` / `send_message`，按 `exec.name` 精确匹配；取不到 `toolCounts` 时 `sawAction=false`）、没写日志且本轮尚未提醒，就发一条 `nudge` 文案并记 `reminded`。本轮已调 `annals_skip` 时在 `evaluateReminder` 前置检查直接返回，不会走到这里。同一轮顺序为文件 → 环境 → 自查，`reminded` 保证至多一条 steer；不做退避。它不检测任何文件，也不把工具和文件改动归因——只是给只看到工具调用、没看到官方文件变化的轮次一次自查机会；因此它不能补官方清单的盲区，只影响提醒频率。忽略清单不作用于它。
+`nudge` 开启（默认开启，可在设置页或配置关闭）时生效。轮尾在文件与环境事实之后看 `state.toolCounts` 的键：至少有一个在动手类工具白名单里（`...WRITE_TOOLS` 含 `edit` / `write` / `str_replace_editor` / `apply_patch` 等，另加 `bash` / `shell` / `pwsh` / `exec` / `run` / `terminal` / `terminal_send` / `cua` / `cua_run_code` / `present` / `subagent` / `subagent_fork` / `send_message`，按 `exec.name` 精确匹配；取不到 `toolCounts` 时 `sawAction=false`）、没写日志且本轮尚未提醒，就发一条 `nudge` 文案并记 `reminded`。本轮已调 `annals_skip` 时在 `evaluateReminder` 前置检查直接返回，不会走到这里。同一轮顺序为文件 → 环境 → 自查，`reminded` 保证至多一条 steer；不做退避。它不检测任何文件，也不把工具和文件改动归因——只是给只看到工具调用、没看到官方文件变化的轮次一次自查机会；因此它不能补官方清单的盲区，只影响提醒频率。忽略清单不作用于它。
 
 ---
 
