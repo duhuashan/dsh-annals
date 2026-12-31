@@ -1677,7 +1677,7 @@ function logEntry(num, time, tier, title, body) {
   return `${num}. [time=${time}][tier=${tier}] **${title}**\n\n   W 正文：${body}\n`;
 }
 
-test('annals_query：小语料在默认阈值下整条弃权，统一表头并保留引导', async (t) => {
+test('annals_query：小语料短关键词照常返回命中，不再整条弃权', async (t) => {
   const root = makeRoot();
   t.after(() => rmSync(root, { recursive: true, force: true }));
   makeLogDir(root, {
@@ -1696,23 +1696,24 @@ test('annals_query：小语料在默认阈值下整条弃权，统一表头并�
   const agent = makeAgent({ header: {} });
 
   const out = await tool.execute({ query: '时间戳' }, { agent });
-  // ABSTAIN_FLOOR 是按真实语料校准的绝对 BM25F 分；两条合成日志的命中分数远低于它。
-  // 工具必须走默认阈值、不能带测试旁路，所以这里验证弃权后的零结果形状。
-  assert.match(out, /^匹配「时间戳」：0 条（范围 标题 \+ 正文，日志全库 2 条）/);
-  assert.match(out, /这里搜不到不代表从未做过/);
+  // 回归：曾有 `ABSTAIN_FLOOR = 10.2` 的绝对分数线，两条合成日志的命中分远低于它，
+  // 整条查询返回 0 条。分数线已删除 —— 库里有命中的条目就该列出来。
+  assert.match(out, /^匹配「时间戳」：1 条（范围 标题 \+ 正文，日志全库 2 条）/);
+  assert.match(out, /\*\*生成器加了时间戳字段\*\*/);
+  assert.doesNotMatch(out, /这里搜不到不代表从未做过/);
   assert.doesNotMatch(out, /检索范围/);
   assert.doesNotMatch(out, /没有匹配/);
 });
 
-test('检索：abstainFloor=0 关闭弃权时，小语料命中照常返回并给出锚点所需字段', () => {
+test('检索：小语料命中返回锚点所需字段', () => {
   const entries = [
     { date: '2026-10-20', file: '2026-10-20.md', line: 4, num: 1, title: '生成器加了时间戳字段',
       body: ['正文讲的是写入时刻怎么取。'], items: [], fence: [], time: '09:00:00', tier: 'A', chars: 20 },
     { date: '2026-10-20', file: '2026-10-20.md', line: 8, num: 2, title: '日志看板交付',
       body: ['四屏全部真机验收通过。'], items: [], fence: [], time: '10:00:00', tier: 'A', chars: 20 },
   ];
-  const r = search(entries, '时间戳', 3, 0);
-  assert.ok(r.hits.length > 0, '显式传 0 时不应弃权');
+  const r = search(entries, '时间戳', 3);
+  assert.ok(r.hits.length > 0, '有命中就该返回');
   assert.equal(r.hits[0].title, '生成器加了时间戳字段');
   assert.equal(r.hits[0].file, '2026-10-20.md');
   assert.ok(r.hits[0].line > 0);
@@ -1766,10 +1767,6 @@ test('annals_query：limit 被夹在 1..20', async (t) => {
     const mm = String(i).padStart(2, '0');
     files['2026-10-20.md'].push(logEntry(i, `09:${mm}:00`, 'A', `第 ${i} 条讲同一件事`, '同一件事的正文。'), '');
   }
-  // 补足到一个够大的合成语料，让默认 ABSTAIN_FLOOR 不会把 30 条真命中整条弃权。
-  for (let i = 1; i <= 200; i++) {
-    files['2026-10-20.md'].push(logEntry(i + 30, `10:${String(i % 60).padStart(2, '0')}:00`, 'A', `第 ${i} 号无关记录`, '其他内容正文。'), '');
-  }
   makeLogDir(root, { '2026-10-20.md': files['2026-10-20.md'].join('\n') });
   const ctx = makeCtx(root);
   apply(ctx, {});
@@ -1789,13 +1786,13 @@ test('检索：无意义的 bigram 不该把整批命中拖到看不见', async 
   // 真机 bug：搜「重启插件」返回 0 条，而日志里明明有 24 条标题含这些词。
   // 现在 search() 用 BM25F；无意义 bigram「重启插件」「启插」在条目里 tf=0，
   // 不进 pseudo-tf、不贡献分数（标准 BM25 idf 对 df=0 的词不是 0，关键是 tf=0）；
-  // 这条真实命中必须能拿到正分（测试关闭绝对弃权，避免合成小语料尺度干扰）。
+  // 这条真实命中必须能拿到正分。
   const entries = [
     { date: '2026-10-24', file: 'x.md', line: 1, num: 1, title: '改插件源码必须重启 DSH 才生效',
       body: ['正文'], items: [], fence: [], time: '00:00:00', tier: 'A', chars: 10 },
   ];
 
-  const r = search(entries, '重启插件', 3, 0);
+  const r = search(entries, '重启插件', 3);
   assert.equal(r.hits.length, 1, '该命中却没命中 —— BM25F 打分或词条切分坏了');
 });
 
@@ -1803,8 +1800,8 @@ test('检索：半覆盖查询仍能被 BM25F 召回，不再被旧乘子压没'
   // 真机 bug：搜「机器学习模型训练」时切出「机器」「模型」两个通用 bigram，
   // 它们在某条日志里都出现过，字符覆盖率算到 0.5。线性折算还剩 0.57 的分数，
   // 足够越过 ABS_FLOOR 混进结果。现在覆盖率按平方折算，0.5 只剩 0.29。
-  // T-3b 已移除覆盖率召回门；分数由 BM25F 裸分与绝对弃权阈值决定。
-  // 这里只验证半覆盖查询在关闭弃权时仍有正分（合成语料的绝对分数不代表真实库尺度）。
+  // T-3b 已移除覆盖率召回门，2026-12-31 又删掉了绝对分数线；现在只剩 BM25F 裸分与 REL_FLOOR。
+  // 这里只验证半覆盖查询仍有正分。
   const entries = [];
   for (let i = 1; i <= 20; i++) {
     entries.push({
@@ -1814,7 +1811,7 @@ test('检索：半覆盖查询仍能被 BM25F 召回，不再被旧乘子压没'
       items: [], fence: [], time: '00:00:00', tier: 'A', chars: 10,
     });
   }
-  const r = search(entries, '机器学习模型训练', 3, 0);
+  const r = search(entries, '机器学习模型训练', 3);
   assert.ok(r.hits.length > 0, '半覆盖查询应被 BM25F 召回，不再被旧覆盖率平方乘子压没');
 });
 
@@ -1827,13 +1824,14 @@ test('检索：常见词不该盖过稀有词', async () => {
     { date: '2026-10-21', file: 'x.md', line: 5, num: 2, title: 'tierOf 的边界改成 <=',
       body: ['正文'], items: [], fence: [], time: '00:00:00', tier: 'A', chars: 10 },
   ];
-  const r = search(entries, 'tierOf', 3, 0);
+  const r = search(entries, 'tierOf', 3);
   assert.equal(r.hits[0].num, 2, '稀有词命中应当排在前面');
 });
 
-test('检索：全库都没有的词返回 0 条，不硬凑', async () => {
-  // 「完全不存在的词xyz」会切出「存在」这个 bigram。它不该把无关条目捞上来。
-  // 现在靠分数阈值弃权：合成语料只有通用 bigram 蹭出的分数低于 ABSTAIN_FLOOR，整条查询返回空。
+test('检索：全库一个词都没命中时返回 0 条，不硬凑', async () => {
+  // 删掉绝对分数线后，「返回空」只剩一种成因：全库没有任何查询词命中。
+  // 这里用一个全库都不出现的英文串，保证切出的词条一个都碰不上 ——
+  // 换成中文串不行：「完全不存在的词xyz」会切出「存在」，反而必然命中。
   const entries = [];
   for (let i = 1; i <= 20; i++) {
     entries.push({
@@ -1843,21 +1841,32 @@ test('检索：全库都没有的词返回 0 条，不硬凑', async () => {
       items: [], fence: [], time: '00:00:00', tier: 'A', chars: 10,
     });
   }
-  const r = search(entries, '完全不存在的词xyz', 3);
-  assert.equal(r.hits.length, 0, '只靠一个通用 bigram 蹭上的低分命中应当被弃权阈值挡掉');
-  assert.equal(r.candidateCount, 0, '弃权时不应留下候选计数');
+  const r = search(entries, 'zzzqqq', 3);
+  assert.equal(r.hits.length, 0, '没有任何词命中时不该硬凑');
+  assert.equal(r.candidateCount, 0, '零候选时不应留下候选计数');
 });
 
-test('检索：top-1 裸分低于 abstainFloor 时整条查询弃权，传 0 可关闭', () => {
-  const entries = [
-    { date: '2026-10-20', file: 'x.md', line: 1, num: 1, title: '门控开关改造记录',
-      body: ['正文'], items: [], fence: [], time: '00:00:00', tier: 'A', chars: 10 },
-  ];
-  const abstained = search(entries, '门控开关', 5, 1e9);
-  assert.deepEqual(abstained, { hits: [], candidateCount: 0 });
-  const kept = search(entries, '门控开关', 5, 0);
-  assert.ok(kept.hits.length > 0, '传 0 关闭弃权后应返回命中');
-  assert.ok(kept.candidateCount > 0, '传 0 关闭弃权后应保留候选计数');
+test('检索：短关键词查询不再被绝对分数线整条判没（回归）', () => {
+  // 真机 bug：`ABSTAIN_FLOOR = 10.2` 是按整句题面校准的绝对 BM25F 分。
+  // 短查询（「缓存」「重启」）全库 top-1 只有 1～8 分，整批判成「库里没有」。
+  // 分数线已删除：撞上查询词就该有返回，弱不弱交给 REL_FLOOR 与 render 的提示。
+  const entries = [];
+  for (let i = 1; i <= 40; i++) {
+    entries.push({
+      date: '2026-10-20', file: 'x.md', line: i, num: i,
+      title: `第 ${i} 条别的事`,
+      body: ['这条只讲部署与回滚，跟查询无关。'],
+      items: [], fence: [], time: '00:00:00', tier: 'A', chars: 10,
+    });
+  }
+  entries.push({
+    date: '2026-10-21', file: 'x.md', line: 41, num: 41,
+    title: 'Service Worker 壳缓存：改了前端看不到变化',
+    body: ['缓存判断撤回后恢复正常。'], items: [], fence: [], time: '00:00:00', tier: 'A', chars: 10,
+  });
+  const r = search(entries, '缓存', 5);
+  assert.ok(r.hits.length > 0, '短关键词查询应当有返回');
+  assert.equal(r.hits[0].num, 41, '含「缓存」的条目应排第一');
 });
 
 test('检索：标题不含查询词、正文原样含整句也能命中并获得短语加成', () => {
@@ -1876,7 +1885,7 @@ test('检索：标题不含查询词、正文原样含整句也能命中并获�
     { date: '2026-10-20', file: 'x.md', line: 4, num: 4, title: '另一件无关的事',
       body: ['这一句里原样写着门控开关四个字'], items: [], fence: [], time: '00:00:00', tier: 'A', chars: 10 },
   ];
-  const r = search(entries, '门控开关', 5, 0);
+  const r = search(entries, '门控开关', 5);
   const hit = r.hits.find((h) => h.num === 4);
   assert.ok(hit, '标题不含查询词、正文含整句查询的条目必须被扫到');
   assert.equal(hit.where, '正文');
@@ -1891,7 +1900,7 @@ test('检索片段：多词分散时取覆盖不同查询词最多的窗口', ()
     body: ['·'.repeat(20) + 'aa' + '·'.repeat(400) + 'bbbb' + '·'.repeat(10) + 'cccc' + '·'.repeat(300)],
     items: [], fence: [], time: '00:00:00', tier: 'A', chars: 800,
   }];
-  const r = search(entries, 'aa bbbb cccc', 5, 0);
+  const r = search(entries, 'aa bbbb cccc', 5);
   const snippet = r.hits[0].snippet;
   assert.ok(snippet.includes('bbbb') && snippet.includes('cccc'), '应选同时覆盖 bbbb 与 cccc 的窗口');
   assert.ok(!snippet.includes('aa'), '不应再锚在最短词 aa 的孤立出现位置上');
@@ -1903,7 +1912,7 @@ test('检索片段：单 token 命中返回该词附近窗口', () => {
     body: ['x'.repeat(300) + 'needle' + 'x'.repeat(300)],
     items: [], fence: [], time: '00:00:00', tier: 'A', chars: 800,
   }];
-  const r = search(entries, 'needle', 5, 0);
+  const r = search(entries, 'needle', 5);
   const snippet = r.hits[0].snippet;
   assert.ok(snippet.includes('needle'), '片段应包含命中词');
   assert.ok(snippet.length > 200, '应带命中词附近上下文，而不是只返回词本身');
@@ -1915,7 +1924,7 @@ test('检索片段：标题命中但正文无词时返回空串', () => {
     date: '2026-10-20', file: 'x.md', line: 1, num: 1, title: 'needle 只在标题',
     body: ['正文里没有这个词'], items: [], fence: [], time: '00:00:00', tier: 'A', chars: 20,
   }];
-  const r = search(entries, 'needle', 5, 0);
+  const r = search(entries, 'needle', 5);
   assert.equal(r.hits.length, 1);
   assert.equal(r.hits[0].snippet, '');
 });
@@ -1926,7 +1935,7 @@ test('检索片段：空白归一并在截断处补省略号', () => {
     body: ['  前缀   内容\t\t带空白 ' + '·'.repeat(200) + 'needle' + '  尾巴   更多\t内容 '.repeat(40)],
     items: [], fence: [], time: '00:00:00', tier: 'A', chars: 800,
   }];
-  const r = search(entries, 'needle', 5, 0);
+  const r = search(entries, 'needle', 5);
   const snippet = r.hits[0].snippet;
   assert.ok(snippet.includes('needle'));
   assert.ok(!/[\n\t]/.test(snippet), '片段中不应残留换行或制表符');
@@ -1940,7 +1949,7 @@ test('检索片段：宽度上限 320 字生效', () => {
     body: ['x'.repeat(1000) + 'needle' + 'x'.repeat(1000)],
     items: [], fence: [], time: '00:00:00', tier: 'A', chars: 2100,
   }];
-  const r = search(entries, 'needle', 5, 0);
+  const r = search(entries, 'needle', 5);
   const snippet = r.hits[0].snippet;
   assert.ok(snippet.includes('needle'));
   const core = snippet.replace(/^…/, '').replace(/…$/, '');
@@ -1960,7 +1969,7 @@ test('检索：render 恒报「标题 + 正文」范围，残余提示按候选�
     date: '2026-10-20', file: 'x.md', line: 4, num: 4, id: 'a'.repeat(15) + 4, title: '另一件无关的事',
     body: ['这一句里原样写着门控开关四个字'], items: [], fence: [], time: '00:00:00', tier: 'A', chars: 10,
   });
-  const result = search(entries, '门控开关', 2, 0);
+  const result = search(entries, '门控开关', 2);
   const text = render(result, { query: '门控开关', limit: 2, entries, fileCount: 1, charTotal: 100 });
   assert.match(text, /^匹配「门控开关」：2 条（范围 标题 \+ 正文，日志全库 4 条）/);
   assert.match(text, /^- 2026-10-20 [0-9a-f]{16} \*\*门控开关记录 \d\*\*$/m);
